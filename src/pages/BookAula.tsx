@@ -18,10 +18,12 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Presentation,
   Pencil,
   Plus,
   Search,
   Trash2,
+  UsersRound,
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
@@ -75,6 +77,17 @@ const SHEET_HEADERS = [
 ];
 
 const formatDateForInput = (date: Date) => format(date, 'yyyy-MM-dd');
+
+const ROOM_CALENDAR_MARKERS = {
+  'Aula Sinergi': {
+    Icon: Presentation,
+    className: 'bg-blue-100 text-blue-700',
+  },
+  'Ruang Kolaborasi': {
+    Icon: UsersRound,
+    className: 'bg-emerald-100 text-emerald-700',
+  },
+} satisfies Record<AulaRoom, { Icon: typeof Presentation; className: string }>;
 
 function normalizeSheetDate(value: string): string {
   const raw = value.trim();
@@ -145,6 +158,10 @@ function parseBookings(values: string[][]): AulaBooking[] {
   });
 }
 
+function isAulaRoom(value: string): value is AulaRoom {
+  return AULA_ROOMS.some((room) => room.name === value);
+}
+
 const newDraft = (): AulaBookingDraft => ({
   borrower: '',
   room: 'Aula Sinergi',
@@ -172,6 +189,7 @@ export default function BookAula() {
   const [pendingEdit, setPendingEdit] = useState<AulaBookingDraft | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AulaBooking | null>(null);
   const [bookingSearch, setBookingSearch] = useState('');
+  const [filterRoom, setFilterRoom] = useState<'all' | AulaRoom>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [calendarMonth, setCalendarMonth] = useState(new Date());
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(new Date());
@@ -226,18 +244,23 @@ export default function BookAula() {
   }, [bookingSheetId, masterOrganikSheetId, refreshData]);
 
   const sortedBookings = useMemo(
-    () => [...bookings].sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`)),
+    () => [...bookings].sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`)),
     [bookings],
+  );
+
+  const roomFilteredBookings = useMemo(
+    () => filterRoom === 'all' ? sortedBookings : sortedBookings.filter((booking) => booking.room === filterRoom),
+    [filterRoom, sortedBookings],
   );
 
   const filteredBookings = useMemo(() => {
     const query = bookingSearch.trim().toLocaleLowerCase('id');
-    if (!query) return sortedBookings;
-    return sortedBookings.filter((booking) =>
+    if (!query) return roomFilteredBookings;
+    return roomFilteredBookings.filter((booking) =>
       booking.borrower.toLocaleLowerCase('id').includes(query)
       || booking.activity.toLocaleLowerCase('id').includes(query)
     );
-  }, [bookingSearch, sortedBookings]);
+  }, [bookingSearch, roomFilteredBookings]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBookings.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -250,8 +273,8 @@ export default function BookAula() {
   }, [calendarMonth]);
 
   const calendarBookings = useMemo(
-    () => sortedBookings.filter((booking) => booking.date === formatDateForInput(selectedCalendarDate)),
-    [selectedCalendarDate, sortedBookings],
+    () => roomFilteredBookings.filter((booking) => booking.date === formatDateForInput(selectedCalendarDate)),
+    [roomFilteredBookings, selectedCalendarDate],
   );
 
   const resetForm = () => {
@@ -501,10 +524,10 @@ export default function BookAula() {
         ))}
       </div>
 
-      <Tabs defaultValue="daftar">
+      <Tabs defaultValue="kalender">
         <TabsList>
-          <TabsTrigger value="daftar">Daftar</TabsTrigger>
           <TabsTrigger value="kalender">Kalender</TabsTrigger>
+          <TabsTrigger value="daftar">Daftar</TabsTrigger>
         </TabsList>
         <TabsContent value="daftar">
           <Card>
@@ -514,18 +537,36 @@ export default function BookAula() {
             </CardHeader>
             <CardContent>
               <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="relative w-full sm:max-w-sm">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={bookingSearch}
-                    onChange={(event) => {
-                      setBookingSearch(event.target.value);
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <div className="relative w-full sm:w-72">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={bookingSearch}
+                      onChange={(event) => {
+                        setBookingSearch(event.target.value);
+                        setCurrentPage(1);
+                      }}
+                      placeholder="Cari kegiatan atau nama pemesan..."
+                      aria-label="Cari kegiatan atau nama pemesan"
+                      className="pl-9"
+                    />
+                  </div>
+                  <Select
+                    value={filterRoom}
+                    onValueChange={(value) => {
+                      if (value === 'all') setFilterRoom('all');
+                      else if (isAulaRoom(value)) setFilterRoom(value);
                       setCurrentPage(1);
                     }}
-                    placeholder="Cari kegiatan atau nama pemesan..."
-                    aria-label="Cari kegiatan atau nama pemesan"
-                    className="pl-9"
-                  />
+                  >
+                    <SelectTrigger aria-label="Filter ruangan" className="w-full sm:w-52">
+                      <SelectValue placeholder="Semua ruangan" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Semua ruangan</SelectItem>
+                      {AULA_ROOMS.map((room) => <SelectItem key={room.name} value={room.name}>{room.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <span className="text-sm text-muted-foreground">
                   {filteredBookings.length} pemesanan
@@ -533,7 +574,9 @@ export default function BookAula() {
               </div>
               {filteredBookings.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">
-                  {sortedBookings.length === 0 ? 'Belum ada pemesanan ruang.' : 'Tidak ada pemesanan yang sesuai pencarian.'}
+                  {roomFilteredBookings.length === 0
+                    ? (sortedBookings.length === 0 ? 'Belum ada pemesanan ruang.' : 'Tidak ada pemesanan untuk ruangan ini.')
+                    : 'Tidak ada pemesanan yang sesuai pencarian.'}
                 </p>
               ) : (
                 <>
@@ -615,13 +658,46 @@ export default function BookAula() {
               </div>
             </CardHeader>
             <CardContent className="space-y-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <Select
+                  value={filterRoom}
+                  onValueChange={(value) => {
+                    if (value === 'all') setFilterRoom('all');
+                    else if (isAulaRoom(value)) setFilterRoom(value);
+                  }}
+                >
+                  <SelectTrigger aria-label="Filter ruangan kalender" className="w-full sm:w-56">
+                    <SelectValue placeholder="Semua ruangan" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua ruangan</SelectItem>
+                    {AULA_ROOMS.map((room) => <SelectItem key={room.name} value={room.name}>{room.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground" aria-label="Legenda ikon ruangan">
+                  {AULA_ROOMS.map((room) => {
+                    const { Icon, className } = ROOM_CALENDAR_MARKERS[room.name];
+                    return (
+                      <span key={room.name} className="inline-flex items-center gap-1.5">
+                        <span className={`inline-flex h-5 w-5 items-center justify-center rounded-full ${className}`}>
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                        {room.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
               <div className="grid grid-cols-7 gap-1">
                 {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day) => (
                   <div key={day} className="p-2 text-center text-xs font-medium text-muted-foreground">{day}</div>
                 ))}
                 {calendarDays.map((day) => {
                   const dayKey = formatDateForInput(day);
-                  const count = sortedBookings.filter((booking) => booking.date === dayKey).length;
+                  const dayBookings = roomFilteredBookings.filter((booking) => booking.date === dayKey);
+                  const bookedRooms = AULA_ROOMS.filter((room) => dayBookings.some((booking) => booking.room === room.name));
+                  const previewBooking = dayBookings[0];
+                  const additionalBookings = dayBookings.length - 1;
                   const selected = isSameDay(day, selectedCalendarDate);
                   return (
                     <button
@@ -629,12 +705,38 @@ export default function BookAula() {
                       key={dayKey}
                       onClick={() => setSelectedCalendarDate(day)}
                       aria-pressed={selected}
+                      aria-label={dayBookings.length
+                        ? `${format(day, 'd MMMM yyyy', { locale: id })}: ${dayBookings.map((booking) => `${booking.room}, ${booking.activity}`).join('; ')}`
+                        : format(day, 'd MMMM yyyy', { locale: id })}
                       className={`min-h-16 rounded-md border p-2 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${selected ? 'border-primary/50 bg-primary/5 shadow-sm ring-1 ring-primary/20' : ''} ${isSameMonth(day, calendarMonth) || selected ? '' : 'text-muted-foreground/50'}`}
                     >
-                      <span className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full text-sm ${selected ? 'bg-primary px-2 font-semibold text-primary-foreground' : ''}`}>
-                        {format(day, 'd')}
+                      <span className="flex items-center justify-between gap-1">
+                        <span className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full text-sm ${selected ? 'bg-primary px-2 font-semibold text-primary-foreground' : ''}`}>
+                          {format(day, 'd')}
+                        </span>
+                        {bookedRooms.length > 0 && (
+                          <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+                            {bookedRooms.map((room) => {
+                              const { Icon, className } = ROOM_CALENDAR_MARKERS[room.name];
+                              return (
+                                <span key={room.name} title={room.name} className={`inline-flex h-5 w-5 items-center justify-center rounded-full ${className}`}>
+                                  <Icon className="h-3.5 w-3.5" />
+                                </span>
+                              );
+                            })}
+                          </span>
+                        )}
                       </span>
-                      {count > 0 && <span className="mt-1 block text-xs text-primary">{count} jadwal</span>}
+                      {dayBookings.length > 0 && (
+                        <span className="mt-1 flex flex-col gap-0.5" aria-hidden="true">
+                          <span title={`${previewBooking.room}: ${previewBooking.activity}`} className="line-clamp-2 whitespace-normal break-words text-[10px] leading-tight">
+                            {previewBooking.activity}
+                          </span>
+                          {additionalBookings > 0 && (
+                            <span className="text-[10px] font-medium text-muted-foreground">+{additionalBookings} lainnya</span>
+                          )}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

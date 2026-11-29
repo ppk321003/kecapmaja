@@ -165,6 +165,19 @@ function formatSheetDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : format(date, 'dd MMM yyyy', { locale: id });
 }
 
+function natureBadgeClass(nature: string): string {
+  switch (nature.trim().toLocaleLowerCase('id')) {
+    case 'penting':
+      return 'border-amber-200 bg-amber-50 text-amber-700';
+    case 'segera':
+      return 'border-red-200 bg-red-50 text-red-700';
+    case 'rahasia':
+      return 'border-violet-200 bg-violet-50 text-violet-700';
+    default:
+      return 'border-slate-200 bg-slate-50 text-slate-600';
+  }
+}
+
 const newSuratDraft = (): SuratDraft => ({
   type: 'Masuk',
   number: '',
@@ -817,7 +830,7 @@ export default function SuratDisposisi() {
                   <table className="w-full min-w-[1250px] table-fixed text-sm">
                     <thead><tr className="border-b text-left">
                       <th className="w-14 p-3">Jenis</th><th className="w-36 p-3">Nomor / Tanggal</th><th className="w-40 p-3">Asal / Tujuan</th>
-                      <th className="w-[30%] min-w-[240px] p-3">Perihal</th><th className="w-24 p-3">Sifat</th><th className="w-36 p-3">Pengantaran</th><th className="w-32 p-3">Status</th><th className="w-32 p-3">Dicatat Oleh</th><th className="w-20 p-3">Aksi</th>
+                      <th className="w-[34%] min-w-[280px] p-3">Perihal</th><th className="w-36 p-3">Pengantaran</th><th className="w-32 p-3">Status</th><th className="w-32 p-3">Dicatat Oleh</th><th className="w-20 p-3">Aksi</th>
                     </tr></thead>
                     <tbody>
                       {paginatedSurat.map((record) => (
@@ -833,12 +846,20 @@ export default function SuratDisposisi() {
                                 : <Send className="h-4 w-4" aria-hidden="true" />}
                             </span>
                           </td>
-                          <td className="whitespace-nowrap p-3">{record.number || '—'}<br /><span className="text-muted-foreground">{formatSheetDate(record.date)}</span></td>
+                          <td className="p-3">
+                            <span className="block break-words">{record.number || '—'}</span>
+                            <span className="text-muted-foreground">{formatSheetDate(record.date)}</span>
+                          </td>
                           <td className="p-3">{record.senderOrRecipient}</td>
                           <td className="p-3">
                             <p className="line-clamp-2 min-w-[220px] whitespace-pre-wrap break-words" title={record.subject}>{record.subject}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
+                              <span className="text-muted-foreground">Sifat:</span>
+                              <Badge variant="outline" className={natureBadgeClass(record.nature)}>
+                                {record.nature || '—'}
+                              </Badge>
+                            </div>
                           </td>
-                          <td className="p-3">{record.nature || '—'}</td>
                           <td className="p-3">
                             {record.type === 'Keluar'
                               ? `${record.deliveryStatus || '—'}${record.deliveryDate ? ` · ${formatSheetDate(record.deliveryDate)}` : ''}`
