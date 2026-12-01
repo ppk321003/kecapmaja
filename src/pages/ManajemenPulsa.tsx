@@ -143,6 +143,8 @@ const ManajemenPulsa: React.FC = () => {
             bulan={bulan}
             tahun={tahun}
             onRefresh={handleRefresh}
+            organikList={organikList.map(person => ({ name: person.name, noHp: person.noHp }))}
+            mitraList={mitraList.map(person => ({ name: person.name, noHp: person.noHp }))}
           />
         </TabsContent>
 

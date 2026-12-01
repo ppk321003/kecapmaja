@@ -87,8 +87,12 @@ export function exportPulsaToExcel(opts: ExportPulsaOptions): void {
 
     for (const row of kegRows) {
       const allNames = [
-        ...row.organikList.map(n => ({ nama: n, tipe: 'Organik' as const })),
-        ...row.mitraList.map(n => ({ nama: n, tipe: 'Mitra' as const })),
+        ...row.organikList.map((n, idx) => ({ nama: n, tipe: 'Organik' as const, personIndex: idx })),
+        ...row.mitraList.map((n, idx) => ({
+          nama: n,
+          tipe: 'Mitra' as const,
+          personIndex: row.organikList.length + idx,
+        })),
       ];
       allNames.forEach((p, idx) => {
         if (row.statusList[idx] === 'approved_ppk') {
@@ -98,7 +102,7 @@ export function exportPulsaToExcel(opts: ExportPulsaOptions): void {
             nama: p.nama,
             tipe: p.tipe,
             kecamatan: ref?.kecamatan || '',
-            noHp: ref?.noHp || '',
+            noHp: row.noHpList[p.personIndex] || ref?.noHp || '',
           });
         }
       });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +11,7 @@ import {
   Clock,
   XCircle,
   Edit3,
+  Save,
   Zap,
   ChevronDown,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import {
   buildPersonView,
   PulsaRow,
   PersonPulsaEntry,
+  updatePersonPhoneInRow,
 } from '@/services/pulsaSheetsService';
 import { useSatkerConfigContext } from '@/contexts/SatkerConfigContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -42,6 +44,8 @@ import {
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { toast } from '@/hooks/use-toast';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -58,12 +62,16 @@ interface TabelPulsaBulananProps {
   bulan: number;
   tahun: number;
   onRefresh?: () => void;
+  organikList: { name: string; noHp: string }[];
+  mitraList: { name: string; noHp: string }[];
 }
 
 export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
   bulan,
   tahun,
   onRefresh,
+  organikList,
+  mitraList,
 }) => {
   const satkerConfig = useSatkerConfigContext();
   const pulsaSheetId = satkerConfig?.getUserSatkerSheetId('pulsa') || '';
@@ -74,6 +82,9 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
   const [rawRows, setRawRows] = useState<PulsaRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [editingPhoneKey, setEditingPhoneKey] = useState<string | null>(null);
+  const [phoneDraft, setPhoneDraft] = useState('');
+  const [savingPhoneKey, setSavingPhoneKey] = useState<string | null>(null);
   const [selectedApprovePerson, setSelectedApprovePerson] = useState<PersonPulsaEntry | null>(null);
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
   const [approveAction, setApproveAction] = useState<'approve' | 'reject' | null>(null);
@@ -87,11 +98,7 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
     label: string;
   } | null>(null);
 
-  useEffect(() => {
-    fetchItems();
-  }, [bulan, tahun, pulsaSheetId]);
-
-  const fetchItems = async () => {
+  const fetchItems = useCallback(async () => {
     if (!pulsaSheetId) {
       setLoading(false);
       return;
@@ -106,9 +113,67 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [bulan, tahun, pulsaSheetId]);
+
+  useEffect(() => {
+    fetchItems();
+  }, [fetchItems]);
 
   const persons = useMemo(() => buildPersonView(rawRows), [rawRows]);
+
+  const getPhoneNumber = (person: PersonPulsaEntry) => {
+    if (person.noHp) return person.noHp;
+    const masterList = person.tipe === 'Organik' ? organikList : mitraList;
+    return masterList.find(item =>
+      item.name.trim().toLocaleLowerCase('id-ID') === person.nama.trim().toLocaleLowerCase('id-ID')
+    )?.noHp || '';
+  };
+
+  const handleSavePhone = async (person: PersonPulsaEntry, phoneKey: string) => {
+    const phone = phoneDraft.trim();
+    const matchingRows = rawRows.flatMap(row => {
+      const names = person.tipe === 'Organik' ? row.organikList : row.mitraList;
+      const typeOffset = person.tipe === 'Organik' ? 0 : row.organikList.length;
+      return names.flatMap((name, index) =>
+        name === person.nama
+          ? [{ rowIndex: row.rowIndex, personIndex: typeOffset + index }]
+          : []
+      );
+    });
+
+    if (matchingRows.length === 0) {
+      toast({ title: 'Gagal menyimpan nomor telepon', description: 'Data orang tidak ditemukan.', variant: 'destructive' });
+      return;
+    }
+
+    setSavingPhoneKey(phoneKey);
+    try {
+      for (const match of matchingRows) {
+        const result = await updatePersonPhoneInRow(
+          pulsaSheetId,
+          match.rowIndex,
+          match.personIndex,
+          phone
+        );
+        if (!result.success) throw new Error(result.message);
+      }
+      await fetchItems();
+      onRefresh?.();
+      setEditingPhoneKey(null);
+      toast({ title: 'Nomor telepon berhasil disimpan' });
+    } catch (error) {
+      await fetchItems();
+      toast({
+        title: 'Gagal menyimpan nomor telepon',
+        description: error instanceof Error
+          ? `${error.message} Perubahan yang sudah tersimpan pada kegiatan lain tetap berlaku.`
+          : 'Perubahan mungkin hanya tersimpan pada sebagian kegiatan.',
+        variant: 'destructive',
+      });
+    } finally {
+      setSavingPhoneKey(null);
+    }
+  };
 
   // Find max kegiatan count across all persons
   const maxKegiatan = useMemo(
@@ -497,6 +562,63 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
                         <td className="px-3 py-2 border">
                           <div>
                             <p className="font-medium">{person.nama}</p>
+                            <div className="mt-1 flex items-center gap-2">
+                              {editingPhoneKey === `${person.tipe}:${person.nama}` ? (
+                                <>
+                                  <Input
+                                    type="tel"
+                                    aria-label={`Nomor telepon ${person.nama}`}
+                                    placeholder="Nomor telepon"
+                                    value={phoneDraft}
+                                    onChange={event => setPhoneDraft(event.target.value)}
+                                    className="h-8 max-w-56 text-xs"
+                                    disabled={savingPhoneKey === `${person.tipe}:${person.nama}`}
+                                  />
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-8 w-8"
+                                    title="Simpan nomor telepon"
+                                    onClick={() => handleSavePhone(person, `${person.tipe}:${person.nama}`)}
+                                    disabled={savingPhoneKey === `${person.tipe}:${person.nama}`}
+                                  >
+                                    {savingPhoneKey === `${person.tipe}:${person.nama}`
+                                      ? <Loader2 className="h-4 w-4 animate-spin" />
+                                      : <Save className="h-4 w-4" />}
+                                  </Button>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-8 w-8"
+                                    title="Batal"
+                                    onClick={() => setEditingPhoneKey(null)}
+                                    disabled={savingPhoneKey === `${person.tipe}:${person.nama}`}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="text-xs text-muted-foreground">
+                                    {getPhoneNumber(person) || 'Nomor telepon belum tersedia'}
+                                  </span>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    title="Edit nomor telepon"
+                                    aria-label={`Edit nomor telepon ${person.nama}`}
+                                    onClick={() => {
+                                      const phoneKey = `${person.tipe}:${person.nama}`;
+                                      setEditingPhoneKey(phoneKey);
+                                      setPhoneDraft(getPhoneNumber(person));
+                                    }}
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                  </Button>
+                                </>
+                              )}
+                            </div>
                             {isDuplicate && (
                               <div className="flex items-center gap-1 mt-1 text-xs text-yellow-700 dark:text-yellow-400 font-semibold">
                                 <AlertTriangle className="w-3 h-3" />

@@ -1,8 +1,8 @@
 /**
  * Service untuk Manajemen Pulsa via Google Sheets
  *
- * Header Sheet1 (A:L):
- * No | Bulan | Tahun | Kegiatan | Organik | Mitra | Nominal | Status | Keterangan | Tgl Input | Disetujui Oleh | Tgl Approval
+ * Header Sheet1 (A:M):
+ * No | Bulan | Tahun | Kegiatan | Organik | Mitra | Nominal | Status | Keterangan | Tgl Input | Disetujui Oleh | Tgl Approval | Nomor Telepon
  *
  * IMPORTANT: Organik, Mitra, Status, DisetujuiOleh, TglApproval semua menggunakan
  * pemisah '|' dengan jumlah elemen yang harus konsisten dengan total nama
@@ -51,6 +51,7 @@ export interface PulsaRow {
   disetujuiOlehList: string[];
   tglApproval: string;            // raw pipe-separated
   tglApprovalList: string[];
+  noHpList: string[];             // per-person phone, same order as organik then mitra
   rowIndex: number;
 }
 
@@ -58,6 +59,7 @@ export interface PulsaRow {
 export interface PersonPulsaEntry {
   nama: string;
   tipe: 'Organik' | 'Mitra';
+  noHp: string;
   entries: (({
     kegiatan: string;
     nominal: number;
@@ -108,7 +110,7 @@ export async function readPulsaData(spreadsheetId: string): Promise<PulsaRow[]> 
       body: {
         spreadsheetId,
         operation: 'read',
-        range: 'Sheet1!A:L',
+        range: 'Sheet1!A:M',
       },
     });
 
@@ -133,6 +135,7 @@ export async function readPulsaData(spreadsheetId: string): Promise<PulsaRow[]> 
         const statusList = normalizePerPerson(splitPipe(statusRaw), totalPeople, 'pending_ppk');
         const disetujuiOlehList = normalizePerPerson(splitPipe(approverRaw), totalPeople, '');
         const tglApprovalList = normalizePerPerson(splitPipe(tglApprovalRaw), totalPeople, '');
+        const noHpList = normalizePerPerson(splitPipe(String(row[12] || '').trim()), totalPeople, '');
 
         return {
           no: parseIdNumber(row[0]) || idx + 1,
@@ -152,6 +155,7 @@ export async function readPulsaData(spreadsheetId: string): Promise<PulsaRow[]> 
           disetujuiOlehList,
           tglApproval: tglApprovalRaw,
           tglApprovalList,
+          noHpList,
           rowIndex: idx + 2,
         };
       });
@@ -200,12 +204,16 @@ export function buildPersonView(rows: PulsaRow[]): PersonPulsaEntry[] {
         personMap.set(p.nama, { 
           nama: p.nama, 
           tipe: p.tipe, 
+          noHp: '',
           entries: Array(kegiatanOrder.length).fill(null),
           total: 0 
         });
       }
       
       const person = personMap.get(p.nama)!;
+      if (!person.noHp && row.noHpList[personIndex]) {
+        person.noHp = row.noHpList[personIndex];
+      }
       const kegiatanIndex = kegiatanOrder.indexOf(row.kegiatan);
       
       // Store entry di posisi kegiatan yang konsisten (bukan di akhir array)
@@ -269,13 +277,14 @@ export async function tambahPulsaBulanan(
       now,
       approverList,
       tglApprovalList,
+      Array(totalPeople).fill('').join('|'),
     ];
 
     const { error } = await supabase.functions.invoke('google-sheets', {
       body: {
         spreadsheetId,
         operation: 'append',
-        range: 'Sheet1!A:L',
+        range: 'Sheet1!A:M',
         values: [newRow],
       },
     });
@@ -292,6 +301,68 @@ export async function tambahPulsaBulanan(
     return {
       success: false,
       message: `❌ Error: ${error instanceof Error ? error.message : 'Unknown error'}`,
+    };
+  }
+}
+
+/**
+ * Update a person's phone number in column M for a single pulsa row.
+ */
+export async function updatePersonPhoneInRow(
+  spreadsheetId: string,
+  rowIndex: number,
+  personIndex: number,
+  phone: string
+): Promise<PulsaResponse> {
+  try {
+    if (!spreadsheetId) {
+      return { success: false, message: 'Sheet ID pulsa belum dikonfigurasi' };
+    }
+
+    const { data, error: readError } = await supabase.functions.invoke('google-sheets', {
+      body: {
+        spreadsheetId,
+        operation: 'read',
+        range: `Sheet1!A${rowIndex}:M${rowIndex}`,
+      },
+    });
+    if (readError) throw readError;
+
+    const row = (data?.values || [])[0];
+    if (!row) {
+      return { success: false, message: `Row ${rowIndex} tidak ditemukan` };
+    }
+
+    const totalPeople =
+      splitPipe(String(row[4] || '')).filter(Boolean).length +
+      splitPipe(String(row[5] || '')).filter(Boolean).length;
+    if (personIndex < 0 || personIndex >= totalPeople) {
+      return { success: false, message: `Index orang ${personIndex} tidak valid` };
+    }
+
+    const noHpList = normalizePerPerson(
+      splitPipe(String(row[12] || '')),
+      totalPeople,
+      ''
+    );
+    noHpList[personIndex] = phone.trim();
+
+    const { error } = await supabase.functions.invoke('google-sheets', {
+      body: {
+        spreadsheetId,
+        operation: 'update',
+        range: `Sheet1!M${rowIndex}`,
+        values: [[noHpList.join('|')]],
+      },
+    });
+    if (error) throw error;
+
+    return { success: true, message: `Nomor telepon berhasil diperbarui pada row ${rowIndex}` };
+  } catch (error) {
+    console.error('Error update person phone:', error);
+    return {
+      success: false,
+      message: `Gagal memperbarui nomor telepon: ${error instanceof Error ? error.message : 'Unknown error'}`,
     };
   }
 }
