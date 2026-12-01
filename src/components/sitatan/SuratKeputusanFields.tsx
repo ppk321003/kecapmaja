@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { format, isValid, parseISO, subDays } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { Plus, Trash2 } from 'lucide-react';
 import { Person, PersonMultiSelect } from '@/components/PersonMultiSelect';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,7 @@ import {
 
 interface SuratKeputusanFieldsProps {
   details: SitatanSKDetails;
+  skAction: 'Penetapan' | 'Perubahan';
   onDetailsChange: (patch: Partial<SitatanSKDetails>) => void;
   startDate: string;
   endDate: string;
@@ -61,6 +62,7 @@ function keepManualText(value: string, previousGenerated: string, nextGenerated:
 
 export function SuratKeputusanFields({
   details,
+  skAction,
   onDetailsChange,
   startDate,
   endDate,
@@ -80,10 +82,10 @@ export function SuratKeputusanFields({
   masterError,
 }: SuratKeputusanFieldsProps) {
   const parsedStartDate = startDate ? parseISO(startDate) : null;
-  const latestSKDate = parsedStartDate && isValid(parsedStartDate)
-    ? format(subDays(parsedStartDate, 1), 'yyyy-MM-dd')
+  const latestSKDate = skAction === 'Penetapan' && parsedStartDate && isValid(parsedStartDate)
+    ? format(parsedStartDate, 'yyyy-MM-dd')
     : undefined;
-  const skDateNotBeforeStart = Boolean(startDate && date && date >= startDate);
+  const skDateAfterStart = skAction === 'Penetapan' && Boolean(startDate && date && date > startDate);
   const populatedMenimbangCount = getVisibleMenimbangCount(details);
   const [visibleMenimbangCount, setVisibleMenimbangCount] = useState(
     populatedMenimbangCount,
@@ -409,8 +411,19 @@ export function SuratKeputusanFields({
 
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-2">
-          <Label htmlFor="sitatan-sk-start">Tanggal Mulai <span className="text-destructive">*</span></Label>
-          <Input id="sitatan-sk-start" type="date" value={startDate} onChange={(event) => onStartDateChange(event.target.value)} />
+          <Label htmlFor="sitatan-sk-start">Tanggal Mulai Kegiatan <span className="text-destructive">*</span></Label>
+          <Input
+            id="sitatan-sk-start"
+            type="date"
+            min={skAction === 'Penetapan' ? date || undefined : undefined}
+            value={startDate}
+            onChange={(event) => onStartDateChange(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            {skAction === 'Perubahan'
+              ? 'Tanggal mulai kegiatan dapat lebih awal dari tanggal SK Perubahan; pastikan dasar perubahan dicantumkan dengan jelas.'
+              : 'Tanggal mulai kegiatan harus sama atau setelah tanggal penetapan SK.'}
+          </p>
         </div>
         <div className="space-y-2">
           <Label htmlFor="sitatan-sk-end">Tanggal Selesai <span className="text-destructive">*</span></Label>
@@ -423,13 +436,13 @@ export function SuratKeputusanFields({
             type="date"
             max={latestSKDate}
             value={date}
-            aria-invalid={skDateNotBeforeStart}
+            aria-invalid={skDateAfterStart}
             disabled={!isInsert}
             onChange={(event) => onDateChange(event.target.value)}
           />
-          {skDateNotBeforeStart && (
+          {skDateAfterStart && (
             <p className="text-sm text-destructive" role="alert">
-              Tanggal SK harus sebelum Tanggal Mulai.
+              Tanggal Mulai tidak boleh sebelum tanggal penetapan SK.
             </p>
           )}
         </div>

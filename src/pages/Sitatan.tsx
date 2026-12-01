@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  History,
   Pencil,
   Plus,
   Search,
@@ -48,6 +49,7 @@ import {
   SitatanDraft,
   SitatanRecord,
   SitatanType,
+  SITATAN_SK_HEADERS,
   formatSitatanNumber,
   isSitatanType,
   normalizeArchiveSubcode,
@@ -141,6 +143,13 @@ const emptyDraft = (type: SitatanType = 'Surat Dinas'): SitatanDraft => ({
   notes: '',
   documentUrl: '',
   skDetails: emptySitatanSKDetails(),
+  skAction: 'Penetapan',
+  parentSKId: '',
+  rootSKId: '',
+  changeNumber: 0,
+  changeReason: '',
+  changeScope: '',
+  skStatus: '',
 });
 
 function displayDate(value: string): string {
@@ -176,7 +185,7 @@ function createSheetRow(
   record: Pick<SitatanRecord, 'id' | 'year' | 'serial' | 'number' | 'date' | 'creator' | 'createdAt' | 'sourceId'>,
 ): string[] {
   const documentUrl = draft.documentUrl.trim();
-  return [
+  const row: string[] = [
     record.id,
     record.year,
     draft.type,
@@ -209,6 +218,18 @@ function createSheetRow(
     '',
     '',
   ];
+  if (draft.type === 'Surat Keputusan') {
+    row.push(
+      draft.skAction,
+      draft.parentSKId,
+      draft.rootSKId,
+      String(draft.changeNumber),
+      draft.changeReason.trim(),
+      draft.changeScope,
+      draft.skStatus,
+    );
+  }
+  return row;
 }
 
 function sitatanDraftForRegistry(draft: SitatanDraft): SitatanDraft {
@@ -296,6 +317,13 @@ function draftFromRecord(record: SitatanRecord, skRecord?: SKGeneratorRecord): S
     notes: record.notes,
     documentUrl: record.documentUrl,
     skDetails,
+    skAction: record.skAction || 'Penetapan',
+    parentSKId: record.parentSKId,
+    rootSKId: record.rootSKId || (record.type === 'Surat Keputusan' ? record.id : ''),
+    changeNumber: record.changeNumber,
+    changeReason: record.changeReason,
+    changeScope: record.changeScope,
+    skStatus: record.skStatus,
   };
 }
 
@@ -306,6 +334,51 @@ async function writeSheet(body: Record<string, unknown>, sessionToken: string): 
   if (error) throw error;
   if (data?.error) throw new Error(String(data.error));
   return data;
+}
+
+async function ensureSitatanSKHeaders(spreadsheetId: string, sessionToken: string): Promise<void> {
+  const { values } = await readSheetValues({
+    spreadsheetId,
+    range: 'DARI_WEB!AF:AL',
+    preferSupabase: true,
+    sessionToken,
+    module: 'sitatan',
+  });
+  const headers = values[0] ?? [];
+  if (SITATAN_SK_HEADERS.every((header, index) => headers[index]?.trim().toLowerCase() === header)) {
+    return;
+  }
+  if (headers.some((header) => header.trim())) {
+    throw new Error('Kolom AF:AL pada DARI_WEB sudah digunakan. Periksa header sebelum mengaktifkan metadata SK.');
+  }
+  if (values.slice(1).some((row) => row.some((value) => value.trim()))) {
+    throw new Error('Kolom AF:AL DARI_WEB berisi data tanpa header; periksa isi kolom sebelum menambahkan metadata SK.');
+  }
+
+  await writeSheet({
+    spreadsheetId,
+    operation: 'update',
+    range: 'DARI_WEB!AF1:AL1',
+    values: [[...SITATAN_SK_HEADERS]],
+    valueInputOption: 'RAW',
+    module: 'sitatan',
+  }, sessionToken);
+}
+
+async function updateSKParentStatus(
+  spreadsheetId: string,
+  sessionToken: string,
+  parent: SitatanRecord,
+  status: 'Berlaku' | 'Diubah sebagian' | 'Digantikan',
+): Promise<void> {
+  await writeSheet({
+    spreadsheetId,
+    operation: 'update',
+    range: `DARI_WEB!AL${parent.rowIndex}`,
+    values: [[status]],
+    valueInputOption: 'RAW',
+    module: 'sitatan',
+  }, sessionToken);
 }
 
 async function saveSKGeneratorRow(
@@ -419,6 +492,7 @@ export default function Sitatan() {
   const [isSaving, setIsSaving] = useState(false);
   const [downloadingRecordId, setDownloadingRecordId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [historyRecordId, setHistoryRecordId] = useState<string | null>(null);
   const [draft, setDraft] = useState<SitatanDraft>(emptyDraft());
   const [editing, setEditing] = useState<SitatanRecord | null>(null);
   const [sourceId, setSourceId] = useState('');
@@ -465,7 +539,7 @@ export default function Sitatan() {
       const [letterResult, archiveResult] = await Promise.all([
         readSheetValues({
           spreadsheetId: sitatanSpreadsheetId,
-          range: 'DARI_WEB!A:AE',
+          range: 'DARI_WEB!A:AL',
           preferSupabase: true,
           sessionToken: user.sitatanToken,
           module: 'sitatan',
@@ -607,6 +681,30 @@ export default function Sitatan() {
     () => new Map(skGeneratorRows.map((row) => [row.sitatanId, row])),
     [skGeneratorRows],
   );
+  const skRecords = useMemo(
+    () => records.filter((record) => record.type === 'Surat Keputusan'),
+    [records],
+  );
+  const availableSKParents = useMemo(() => {
+    const recordsWithActiveChildren = new Set(skRecords
+      .filter((record) => record.status.toLocaleLowerCase('id') !== 'batal')
+      .map((record) => record.parentSKId)
+      .filter(Boolean));
+    return skRecords.filter((record) =>
+      record.status.toLocaleLowerCase('id') !== 'batal'
+      && record.skStatus !== 'Digantikan'
+      && !recordsWithActiveChildren.has(record.id)
+      && skGeneratorBySitatanId.has(record.id));
+  }, [skGeneratorBySitatanId, skRecords]);
+  const historyRecords = useMemo(() => {
+    if (!historyRecordId) return [];
+    const selected = skRecords.find((record) => record.id === historyRecordId);
+    if (!selected) return [];
+    const rootId = selected.rootSKId || selected.id;
+    return skRecords
+      .filter((record) => (record.rootSKId || record.id) === rootId)
+      .sort((a, b) => a.changeNumber - b.changeNumber || a.rowIndex - b.rowIndex);
+  }, [historyRecordId, skRecords]);
 
   const selectedOrganik = useMemo(() => parsePeopleSelection(draft.organik), [draft.organik]);
   const selectedMitra = useMemo(() => parsePeopleSelection(draft.mitra), [draft.mitra]);
@@ -660,11 +758,19 @@ export default function Sitatan() {
   const openEdit = (record: SitatanRecord) => {
     setEditing(record);
     setSourceId(record.sourceId);
-    setDraft(draftFromRecord(record, skGeneratorBySitatanId.get(record.id)));
+    const recordDraft = draftFromRecord(record, skGeneratorBySitatanId.get(record.id));
+    if (record.type === 'Surat Keputusan' && record.status.toLocaleLowerCase('id') === 'batal') {
+      recordDraft.skStatus = 'Berlaku';
+    }
+    setDraft(recordDraft);
     setDialogOpen(true);
   };
 
   const openDuplicate = (record: SitatanRecord) => {
+    if (record.type === 'Surat Keputusan') {
+      openSKAmendment(record);
+      return;
+    }
     setEditing(null);
     setSourceId(record.id);
     setDraft({
@@ -672,6 +778,79 @@ export default function Sitatan() {
       documentUrl: '',
     });
     setDialogOpen(true);
+  };
+
+  const openSKAmendment = (record: SitatanRecord) => {
+    const generatorRecord = skGeneratorBySitatanId.get(record.id);
+    if (!generatorRecord) {
+      toast({
+        title: 'Detail SK tidak tersedia',
+        description: 'SK ini belum memiliki data lengkap pada sheet generator, sehingga belum dapat dijadikan dasar perubahan.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const rootSKId = record.rootSKId || record.id;
+    const changeNumber = Math.max(
+      0,
+      ...skRecords
+        .filter((item) => (item.rootSKId || item.id) === rootSKId)
+        .map((item) => item.changeNumber),
+    ) + 1;
+    const inheritedDraft = draftFromRecord(record, generatorRecord);
+    setEditing(null);
+    setSourceId('');
+    setDraft({
+      ...inheritedDraft,
+      insert: false,
+      date: today(),
+      documentUrl: '',
+      skAction: 'Perubahan',
+      parentSKId: record.id,
+      rootSKId,
+      changeNumber,
+      changeReason: '',
+      changeScope: 'Sebagian',
+      skStatus: 'Berlaku',
+    });
+    setFilterYear(currentYear());
+    setFilterType('Surat Keputusan');
+    setDialogOpen(true);
+  };
+
+  const selectSKParent = (parentId: string) => {
+    const parent = availableSKParents.find((record) => record.id === parentId);
+    const generatorRecord = parent && skGeneratorBySitatanId.get(parent.id);
+    if (!parent || !generatorRecord) {
+      setDraft((current) => ({ ...current, parentSKId: '', rootSKId: '', changeNumber: 0 }));
+      return;
+    }
+
+    const inheritedDraft = draftFromRecord(parent, generatorRecord);
+    const rootSKId = parent.rootSKId || parent.id;
+    const changeNumber = Math.max(
+      0,
+      ...skRecords
+        .filter((item) => (item.rootSKId || item.id) === rootSKId)
+        .map((item) => item.changeNumber),
+    ) + 1;
+    setDraft((current) => ({
+      ...current,
+      body: inheritedDraft.body,
+      organik: inheritedDraft.organik,
+      mitra: inheritedDraft.mitra,
+      startDate: inheritedDraft.startDate,
+      endDate: inheritedDraft.endDate,
+      skDetails: inheritedDraft.skDetails,
+      insert: false,
+      date: today(),
+      documentUrl: '',
+      parentSKId: parent.id,
+      rootSKId,
+      changeNumber,
+      skStatus: 'Berlaku',
+    }));
   };
 
   const updateSKDetails = (patch: Partial<SitatanSKDetails>) => {
@@ -824,10 +1003,10 @@ export default function Sitatan() {
         });
         return;
       }
-      if (!draft.date || draft.date >= draft.startDate) {
+      if (!draft.date || (draft.skAction === 'Penetapan' && draft.date > draft.startDate)) {
         toast({
           title: 'Tanggal SK tidak valid',
-          description: 'Tanggal SK harus sebelum Tanggal Mulai.',
+          description: 'Untuk SK Penetapan, Tanggal Mulai Kegiatan harus sama atau setelah tanggal SK.',
           variant: 'destructive',
         });
         return;
@@ -847,6 +1026,30 @@ export default function Sitatan() {
           variant: 'destructive',
         });
         return;
+      }
+      if (draft.skAction === 'Perubahan') {
+        const parent = records.find((record) => record.id === draft.parentSKId);
+        const parentIsEligible = parent
+          && parent.type === 'Surat Keputusan'
+          && parent.status.toLocaleLowerCase('id') !== 'batal'
+          && parent.skStatus !== 'Digantikan'
+          && (Boolean(editing) || availableSKParents.some((record) => record.id === parent.id));
+        if (!parentIsEligible) {
+          toast({
+            title: 'Pilih SK induk yang masih dapat diubah',
+            description: 'Perubahan hanya dapat dibuat dari SK aktif terakhir dalam riwayat.',
+            variant: 'destructive',
+          });
+          return;
+        }
+        if (!draft.changeReason.trim()) {
+          toast({ title: 'Alasan perubahan wajib diisi', variant: 'destructive' });
+          return;
+        }
+        if (draft.changeScope !== 'Sebagian' && draft.changeScope !== 'Seluruh') {
+          toast({ title: 'Pilih cakupan perubahan', variant: 'destructive' });
+          return;
+        }
       }
     }
     if (requiresArchiveCode(draft.type) && (!draft.archiveCode || !draft.archiveSubcode)) {
@@ -896,6 +1099,10 @@ export default function Sitatan() {
     let registryCommitted = false;
     setIsSaving(true);
     try {
+      if (registryDraft.type === 'Surat Keputusan') {
+        await ensureSitatanSKHeaders(sitatanSpreadsheetId, user.sitatanToken);
+      }
+
       if (editing) {
         const record = {
           id: editing.id,
@@ -913,6 +1120,12 @@ export default function Sitatan() {
           { range: `DARI_WEB!G${editing.rowIndex}:V${editing.rowIndex}`, values: [updateRow.slice(6, 22)] },
           { range: `DARI_WEB!Y${editing.rowIndex}:Z${editing.rowIndex}`, values: [updateRow.slice(24, 26)] },
         ];
+        if (registryDraft.type === 'Surat Keputusan') {
+          updates.push({
+            range: `DARI_WEB!AF${editing.rowIndex}:AL${editing.rowIndex}`,
+            values: [updateRow.slice(31, 38)],
+          });
+        }
         if (editing.status.toLocaleLowerCase('id') === 'batal') {
           updates.push({
             range: `DARI_WEB!AB${editing.rowIndex}:AB${editing.rowIndex}`,
@@ -928,6 +1141,16 @@ export default function Sitatan() {
         registryCommitted = true;
         if (registryDraft.type === 'Surat Keputusan') {
           await saveSKGeneratorRow(skSpreadsheetId, user.sitatanToken, registryDraft, record);
+          if (registryDraft.skAction === 'Perubahan') {
+            const parent = records.find((item) => item.id === registryDraft.parentSKId);
+            if (!parent) throw new Error('SK induk tidak ditemukan untuk memperbarui status riwayat.');
+            await updateSKParentStatus(
+              sitatanSpreadsheetId,
+              user.sitatanToken,
+              parent,
+              registryDraft.changeScope === 'Seluruh' ? 'Digantikan' : 'Diubah sebagian',
+            );
+          }
         }
       } else {
         const year = currentYear();
@@ -965,15 +1188,47 @@ export default function Sitatan() {
           createdAt: new Date().toISOString(),
           sourceId,
         };
-        const row = createSheetRow(registryDraft, record);
-        if (row.length !== SITATAN_HEADERS.length) {
+        let recordDraft = registryDraft;
+        if (registryDraft.type === 'Surat Keputusan') {
+          if (registryDraft.skAction === 'Perubahan') {
+            const parent = records.find((item) => item.id === registryDraft.parentSKId);
+            if (!parent) throw new Error('SK induk tidak ditemukan; perubahan tidak dapat disimpan.');
+            const rootSKId = parent.rootSKId || parent.id;
+            const changeNumber = Math.max(
+              0,
+              ...skRecords
+                .filter((item) => (item.rootSKId || item.id) === rootSKId)
+                .map((item) => item.changeNumber),
+            ) + 1;
+            recordDraft = {
+              ...registryDraft,
+              rootSKId,
+              changeNumber,
+              skStatus: 'Berlaku',
+            };
+          } else {
+            recordDraft = {
+              ...registryDraft,
+              parentSKId: '',
+              rootSKId: record.id,
+              changeNumber: 0,
+              changeReason: '',
+              changeScope: '',
+              skStatus: 'Berlaku',
+            };
+          }
+        }
+        const row = createSheetRow(recordDraft, record);
+        const expectedColumns = SITATAN_HEADERS.length
+          + (registryDraft.type === 'Surat Keputusan' ? SITATAN_SK_HEADERS.length : 0);
+        if (row.length !== expectedColumns) {
           throw new Error('Struktur data surat tidak sesuai dengan header spreadsheet.');
         }
         try {
           await writeSheet({
             spreadsheetId: sitatanSpreadsheetId,
             operation: 'append',
-            range: 'DARI_WEB!A:AE',
+            range: registryDraft.type === 'Surat Keputusan' ? 'DARI_WEB!A:AL' : 'DARI_WEB!A:AE',
             values: [row],
             module: 'sitatan',
           }, user.sitatanToken);
@@ -984,7 +1239,17 @@ export default function Sitatan() {
         }
         if (registryDraft.type === 'Surat Keputusan') {
           try {
-            await saveSKGeneratorRow(skSpreadsheetId, user.sitatanToken, registryDraft, record);
+            await saveSKGeneratorRow(skSpreadsheetId, user.sitatanToken, recordDraft, record);
+            if (recordDraft.skAction === 'Perubahan') {
+              const parent = records.find((item) => item.id === recordDraft.parentSKId);
+              if (!parent) throw new Error('SK induk tidak ditemukan untuk memperbarui status riwayat.');
+              await updateSKParentStatus(
+                sitatanSpreadsheetId,
+                user.sitatanToken,
+                parent,
+                recordDraft.changeScope === 'Seluruh' ? 'Digantikan' : 'Diubah sebagian',
+              );
+            }
           } catch (error) {
             const detail = error instanceof Error ? error.message : 'Kesalahan tidak diketahui.';
             let savedRecord: SitatanRecord | undefined;
@@ -992,7 +1257,7 @@ export default function Sitatan() {
               await loadData();
               const { values } = await readSheetValues({
                 spreadsheetId: sitatanSpreadsheetId,
-                range: 'DARI_WEB!A:AE',
+                range: 'DARI_WEB!A:AL',
                 preferSupabase: true,
                 sessionToken: user.sitatanToken,
                 module: 'sitatan',
@@ -1005,7 +1270,7 @@ export default function Sitatan() {
             if (savedRecord) {
               setEditing(savedRecord);
               setSourceId(savedRecord.sourceId);
-              setDraft(registryDraft);
+              setDraft(recordDraft);
               setFilterYear(savedRecord.year);
               setFilterType(savedRecord.type);
               toast({
@@ -1067,15 +1332,34 @@ export default function Sitatan() {
 
   const cancelLetter = async () => {
     if (!cancelTarget || !user?.username || !user.sitatanToken || !cancelReason.trim()) return;
+    let cancellationCommitted = false;
     setIsSaving(true);
     try {
-      await writeSheet({
-        spreadsheetId: sitatanSpreadsheetId,
-        operation: 'update',
+      if (cancelTarget.type === 'Surat Keputusan') {
+        await ensureSitatanSKHeaders(sitatanSpreadsheetId, user.sitatanToken);
+      }
+      const updates = [{
         range: `DARI_WEB!AB${cancelTarget.rowIndex}:AE${cancelTarget.rowIndex}`,
         values: [['Batal', cancelReason.trim(), user.username, new Date().toISOString()]],
+      }];
+      if (cancelTarget.type === 'Surat Keputusan') {
+        updates.push({
+          range: `DARI_WEB!AL${cancelTarget.rowIndex}:AL${cancelTarget.rowIndex}`,
+          values: [['Dibatalkan']],
+        });
+      }
+      await writeSheet({
+        spreadsheetId: sitatanSpreadsheetId,
+        operation: 'batch-update',
+        updates,
         module: 'sitatan',
       }, user.sitatanToken);
+      cancellationCommitted = true;
+      if (cancelTarget.type === 'Surat Keputusan' && cancelTarget.parentSKId) {
+        const parent = records.find((record) => record.id === cancelTarget.parentSKId);
+        if (!parent) throw new Error('SK induk tidak ditemukan untuk memulihkan status riwayat.');
+        await updateSKParentStatus(sitatanSpreadsheetId, user.sitatanToken, parent, 'Berlaku');
+      }
       const refreshed = await loadData();
       setCancelTarget(null);
       setCancelReason('');
@@ -1091,7 +1375,16 @@ export default function Sitatan() {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Terjadi kesalahan saat membatalkan surat.';
       console.error('[Sitatan] Gagal membatalkan surat:', error);
-      toast({ title: 'Gagal membatalkan surat', description: message, variant: 'destructive' });
+      if (cancellationCommitted) {
+        await loadData();
+        toast({
+          title: 'Pembatalan tersimpan, status riwayat perlu diperiksa',
+          description: `${message} Muat ulang halaman sebelum melanjutkan perubahan SK.`,
+          variant: 'destructive',
+        });
+      } else {
+        toast({ title: 'Gagal membatalkan surat', description: message, variant: 'destructive' });
+      }
     } finally {
       setIsSaving(false);
     }
@@ -1100,6 +1393,25 @@ export default function Sitatan() {
   const isEditingCancelled = editing?.status.toLocaleLowerCase('id') === 'batal';
   const canManage = (record: SitatanRecord) =>
     record.creator === user?.username || user?.role.toLocaleLowerCase('id').includes('admin') === true;
+  const amendmentParent = draft.skAction === 'Perubahan'
+    ? skRecords.find((record) => record.id === draft.parentSKId)
+    : undefined;
+  const amendmentParentDetails = amendmentParent
+    ? skGeneratorBySitatanId.get(amendmentParent.id)
+    : undefined;
+  const amendmentDifferences = amendmentParentDetails ? [
+    ['Tentang', amendmentParentDetails.details.tentang, draft.skDetails.tentang],
+    ['Menimbang kesatu', amendmentParentDetails.details.menimbang1, draft.skDetails.menimbang1],
+    ['Menimbang kedua', amendmentParentDetails.details.menimbang2, draft.skDetails.menimbang2],
+    ['Menimbang ketiga', amendmentParentDetails.details.menimbang3, draft.skDetails.menimbang3],
+    ['Menimbang keempat', amendmentParentDetails.details.menimbang4, draft.skDetails.menimbang4],
+    ['Memutuskan kesatu', amendmentParentDetails.details.kesatu, draft.skDetails.kesatu],
+    ['Kegiatan dan pembebanan', formatSKActivities(amendmentParentDetails.details.kegiatan), formatSKActivities(draft.skDetails.kegiatan)],
+    ['Jangka waktu', `${amendmentParentDetails.startDate} – ${amendmentParentDetails.endDate}`, `${draft.startDate} – ${draft.endDate}`],
+    ['Organik', amendmentParentDetails.details.organik.join('; '), draft.skDetails.organik.join('; ')],
+    ['Mitra Statistik', amendmentParentDetails.details.mitra.join('; '), draft.skDetails.mitra.join('; ')],
+    ['Pembuat daftar', amendmentParentDetails.details.pembuatDaftar, draft.skDetails.pembuatDaftar],
+  ].filter(([, previous, current]) => previous.trim() !== current.trim()) : [];
 
   return (
     <div className="space-y-6 p-4 md:p-6">
@@ -1189,6 +1501,17 @@ export default function Sitatan() {
                       const generatedSK = record.type === 'Surat Keputusan'
                         ? skGeneratorBySitatanId.get(record.id)
                         : undefined;
+                      const parentSK = record.parentSKId
+                        ? skRecords.find((item) => item.id === record.parentSKId)
+                        : undefined;
+                      const canAmendSK = availableSKParents.some((item) => item.id === record.id);
+                      const hasActiveSKChild = skRecords.some((item) =>
+                        item.parentSKId === record.id && item.status.toLocaleLowerCase('id') !== 'batal');
+                      const hasActiveSiblingSK = Boolean(record.parentSKId) && skRecords.some((item) =>
+                        item.id !== record.id
+                        && item.parentSKId === record.parentSKId
+                        && item.status.toLocaleLowerCase('id') !== 'batal');
+                      const canReactivateSK = !hasActiveSKChild && !hasActiveSiblingSK;
                       return (
                         <tr
                           key={record.id}
@@ -1199,6 +1522,25 @@ export default function Sitatan() {
                           </td>
                           <td className="max-w-[120px] whitespace-normal break-words p-3">
                             {record.type}
+                            {record.type === 'Surat Keputusan' && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                <Badge variant="outline">
+                                  {record.skAction === 'Perubahan'
+                                    ? `Perubahan ke-${record.changeNumber}`
+                                    : 'Penetapan'}
+                                </Badge>
+                                {record.skStatus && record.skStatus !== 'Berlaku' && (
+                                  <Badge variant={record.skStatus === 'Digantikan' ? 'secondary' : 'outline'}>
+                                    {record.skStatus}
+                                  </Badge>
+                                )}
+                                {parentSK && (
+                                  <span className="basis-full text-xs text-muted-foreground">
+                                    Induk: {parentSK.number}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3">
                             <div className="font-medium">{record.subject || record.body || 'Tanpa perihal'}</div>
@@ -1221,10 +1563,39 @@ export default function Sitatan() {
                           </td>
                           <td className="max-w-[260px] whitespace-pre-wrap p-3">{record.recipient || '—'}</td>
                           <td className="whitespace-nowrap p-2 text-left">
-                            <div className="flex flex-col items-start gap-1">
-                              <div className="flex items-center justify-start gap-0.5">
-                                {record.type === 'Surat Keputusan' ? (
-                                  generatedSK?.documentUrl && isHttpUrl(generatedSK.documentUrl) ? (
+                            {record.type === 'Surat Keputusan' ? (
+                              <div className="flex flex-col items-start gap-1">
+                                <div className="flex items-center justify-start gap-0.5">
+                                  {generatedSK?.documentUrl && isHttpUrl(generatedSK.documentUrl) ? (
+                                    <Button
+                                      asChild
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
+                                    >
+                                      <a
+                                        href={generatedSK.documentUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        aria-label="Buka Dokumen SK"
+                                        title="Buka Dokumen SK"
+                                      >
+                                        <ExternalLink className="h-4 w-4" />
+                                      </a>
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 shrink-0 text-muted-foreground"
+                                      aria-label="Dokumen Surat Keputusan belum tersedia"
+                                      title="Dokumen SK belum tersedia"
+                                      disabled
+                                    >
+                                      <ExternalLink className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                  {generatedSK?.documentUrl && isHttpUrl(generatedSK.documentUrl) ? (
                                     <Button
                                       asChild
                                       variant="ghost"
@@ -1252,77 +1623,135 @@ export default function Sitatan() {
                                     >
                                       <Download className="h-4 w-4" />
                                     </Button>
-                                  )
-                                ) : TEMPLATE_TYPES.has(record.type) ? (
+                                  )}
+                                  {canManage(record) && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8"
+                                      aria-label={isCancelled ? 'Edit dan aktifkan kembali SK' : 'Edit SK'}
+                                      title={isCancelled
+                                        ? canReactivateSK ? 'Edit dan aktifkan kembali' : 'Tidak dapat diaktifkan kembali selama ada versi SK aktif'
+                                        : canAmendSK ? 'Edit SK pada nomor yang sama' : 'Hanya SK terbaru yang dapat diedit langsung'}
+                                      disabled={!user?.sitatanToken || (isCancelled ? !canReactivateSK : !canAmendSK)}
+                                      onClick={() => openEdit(record)}
+                                    >
+                                      <Pencil className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-start gap-0.5">
+                                  {canManage(record) && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8"
+                                      aria-label="Buat SK Perubahan"
+                                      title={isCancelled
+                                        ? 'Aktifkan kembali SK sebelum membuat perubahan'
+                                        : canAmendSK ? 'Buat SK Perubahan' : 'Perubahan hanya dapat dibuat dari SK terbaru'}
+                                      disabled={!user?.sitatanToken || isCancelled || !canAmendSK}
+                                      onClick={() => openSKAmendment(record)}
+                                    >
+                                      <Plus className="h-4 w-4" />
+                                    </Button>
+                                  )}
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
-                                    aria-label={`Unduh template ${record.type}`}
-                                    title={`Unduh template ${record.type} (.docx)`}
-                                    disabled={!user?.sitatanToken || downloadingRecordId !== null}
-                                    onClick={() => void downloadTemplate(record)}
+                                    className="h-8 w-8"
+                                    aria-label="Lihat riwayat SK"
+                                    title="Lihat riwayat SK"
+                                    onClick={() => setHistoryRecordId(record.id)}
                                   >
-                                    <Download className="h-4 w-4" />
+                                    <History className="h-4 w-4" />
                                   </Button>
-                                ) : (
-                                  <div
-                                    role="note"
-                                    aria-label="BOS"
-                                    title="BOS"
-                                  className="inline-flex items-center rounded-md bg-red-100 px-1.5 py-1 text-xs font-semibold text-red-800 dark:bg-red-950 dark:text-red-300"
+                                  {canManage(record) && !isCancelled && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8"
+                                      aria-label="Batalkan nomor"
+                                      title={hasActiveSKChild
+                                        ? 'SK induk tidak dapat dibatalkan sebelum versi perubahan dibatalkan'
+                                        : 'Batalkan nomor'}
+                                      disabled={!user?.sitatanToken || hasActiveSKChild}
+                                      onClick={() => {
+                                        setCancelTarget(record);
+                                        setCancelReason('');
+                                      }}
+                                    >
+                                      <Trash2 className="h-4 w-4 text-destructive" />
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col items-start gap-1">
+                                <div className="flex items-center justify-start gap-0.5">
+                                  {TEMPLATE_TYPES.has(record.type) ? (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
+                                      aria-label={`Unduh template ${record.type}`}
+                                      title={`Unduh template ${record.type} (.docx)`}
+                                      disabled={!user?.sitatanToken || downloadingRecordId !== null}
+                                      onClick={() => void downloadTemplate(record)}
+                                    >
+                                      <Download className="h-4 w-4" />
+                                    </Button>
+                                  ) : (
+                                    <div
+                                      role="note"
+                                      aria-label="BOS"
+                                      title="BOS"
+                                      className="inline-flex items-center rounded-md bg-red-100 px-1.5 py-1 text-xs font-semibold text-red-800 dark:bg-red-950 dark:text-red-300"
+                                    >
+                                      <span>BOS</span>
+                                    </div>
+                                  )}
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8"
+                                    aria-label="Duplikasi surat"
+                                    title="Duplikasi"
+                                    onClick={() => openDuplicate(record)}
                                   >
-                                    <span>BOS</span>
-                                  </div>
-                                )}
-                                <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Duplikasi surat" title="Duplikasi" onClick={() => openDuplicate(record)}>
-                                  <Copy className="h-4 w-4" />
-                                </Button>
-                                {record.type === 'Surat Keputusan'
-                                && generatedSK?.documentUrl
-                                && isHttpUrl(generatedSK.documentUrl) && (
-                                <Button
-                                  asChild
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
-                                >
-                                  <a
-                                    href={generatedSK.documentUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    aria-label="Buka Dokumen SK"
-                                    title="Buka Dokumen SK"
-                                  >
-                                    <ExternalLink className="h-4 w-4" />
-                                  </a>
-                                </Button>
-                                )}
-                                {canManage(record) && (
-                                  <>
+                                    <Copy className="h-4 w-4" />
+                                  </Button>
+                                  {canManage(record) && (
                                     <Button
                                       variant="ghost"
                                       size="icon"
                                       className="h-8 w-8"
                                       aria-label={isCancelled ? 'Edit dan aktifkan kembali surat' : 'Edit surat'}
                                       title={isCancelled ? 'Edit dan aktifkan kembali' : 'Edit'}
-                                      disabled={!user?.sitatanToken}
                                       onClick={() => openEdit(record)}
                                     >
                                       <Pencil className="h-4 w-4" />
                                     </Button>
-                                    {!isCancelled && (
-                                      <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Batalkan nomor" title="Batalkan nomor" disabled={!user?.sitatanToken} onClick={() => {
+                                  )}
+                                  {canManage(record) && !isCancelled && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8"
+                                      aria-label="Batalkan nomor"
+                                      title="Batalkan nomor"
+                                      disabled={!user?.sitatanToken}
+                                      onClick={() => {
                                         setCancelTarget(record);
                                         setCancelReason('');
-                                      }}>
-                                        <Trash2 className="h-4 w-4 text-destructive" />
-                                      </Button>
-                                    )}
-                                  </>
-                                )}
+                                      }}
+                                    >
+                                      <Trash2 className="h-4 w-4 text-destructive" />
+                                    </Button>
+                                  )}
+                                </div>
                               </div>
-                            </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1427,6 +1856,13 @@ export default function Sitatan() {
                   setDraft((current) => ({
                     ...current,
                     type: value,
+                    skAction: 'Penetapan',
+                    parentSKId: '',
+                    rootSKId: '',
+                    changeNumber: 0,
+                    changeReason: '',
+                    changeScope: '',
+                    skStatus: '',
                     notes: value === 'Nota Dinas/Memorandum' ? '' : current.notes,
                     ...archiveDefaultsForType(value),
                     nature: '',
@@ -1450,6 +1886,96 @@ export default function Sitatan() {
                 </SelectContent>
               </Select>
             </div>
+
+            {draft.type === 'Surat Keputusan' && (
+              <div className="space-y-3 rounded-lg border bg-muted/20 p-4 sm:col-span-2">
+                <div className="space-y-2">
+                  <Label>Jenis SK</Label>
+                  <Select
+                    value={draft.skAction}
+                    disabled={Boolean(editing) || (draft.skAction === 'Perubahan' && Boolean(draft.parentSKId))}
+                    onValueChange={(value) => {
+                      if (value !== 'Penetapan' && value !== 'Perubahan') return;
+                      setDraft((current) => ({
+                        ...current,
+                        skAction: value,
+                        parentSKId: '',
+                        rootSKId: '',
+                        changeNumber: 0,
+                        changeReason: '',
+                        changeScope: value === 'Perubahan' ? 'Sebagian' : '',
+                        skStatus: value === 'Penetapan' ? 'Berlaku' : '',
+                      }));
+                    }}
+                  >
+                    <SelectTrigger><SelectValue placeholder="Pilih jenis SK" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Penetapan">Penetapan Baru</SelectItem>
+                      <SelectItem value="Perubahan">Perubahan atas SK</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    Nomor resmi tetap dibuat oleh Sitatan saat disimpan.
+                  </p>
+                </div>
+
+                {draft.skAction === 'Perubahan' && (
+                  <>
+                    <div className="space-y-2">
+                      <Label>SK yang diubah <span className="text-destructive">*</span></Label>
+                      <Combobox
+                        options={availableSKParents.map((record) => ({
+                          value: record.id,
+                          label: `${record.number} — ${record.skAction === 'Perubahan' ? `Perubahan ke-${record.changeNumber}` : 'Penetapan'} — ${record.body || 'Tanpa Tentang'}`,
+                        }))}
+                        value={draft.parentSKId}
+                        onValueChange={selectSKParent}
+                        placeholder="Pilih SK terakhir dalam riwayat"
+                        searchPlaceholder="Cari nomor atau Tentang SK..."
+                        emptyText="Tidak ada SK yang dapat dijadikan induk."
+                        disabled={Boolean(editing)}
+                      />
+                      {availableSKParents.length === 0 && (
+                        <p className="text-sm text-muted-foreground">
+                          Belum ada SK aktif dengan detail lengkap yang dapat diubah.
+                        </p>
+                      )}
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label>Alasan perubahan <span className="text-destructive">*</span></Label>
+                        <Textarea
+                          value={draft.changeReason}
+                          onChange={(event) => setDraft((current) => ({ ...current, changeReason: event.target.value }))}
+                          placeholder="Jelaskan alasan perubahan SK"
+                          rows={3}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Cakupan perubahan <span className="text-destructive">*</span></Label>
+                        <Select
+                          value={draft.changeScope}
+                          onValueChange={(value) => {
+                            if (value === 'Sebagian' || value === 'Seluruh') {
+                              setDraft((current) => ({ ...current, changeScope: value }));
+                            }
+                          }}
+                        >
+                          <SelectTrigger><SelectValue placeholder="Pilih cakupan perubahan" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="Sebagian">Sebagian ketentuan</SelectItem>
+                            <SelectItem value="Seluruh">Seluruh SK digantikan</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">
+                          Pilih “Seluruh” hanya jika SK induk tidak lagi berlaku sama sekali.
+                        </p>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
               <div className="flex min-h-10 items-center gap-2">
@@ -1481,6 +2007,7 @@ export default function Sitatan() {
             {draft.type === 'Surat Keputusan' ? (
               <SuratKeputusanFields
                 details={draft.skDetails}
+                skAction={draft.skAction}
                 onDetailsChange={updateSKDetails}
                 startDate={draft.startDate}
                 endDate={draft.endDate}
@@ -1505,6 +2032,39 @@ export default function Sitatan() {
                 <Textarea id="sitatan-body" value={draft.body} onChange={(event) => setDraft((current) => ({ ...current, body: event.target.value }))} placeholder="Isi Surat..." rows={3} />
               </div>
             )}
+
+            {draft.type === 'Surat Keputusan'
+              && draft.skAction === 'Perubahan'
+              && amendmentParent
+              && amendmentParentDetails && (
+                <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/60 p-4 sm:col-span-2 dark:bg-amber-950/20">
+                  <div>
+                    <p className="font-semibold">Perbandingan dengan SK {amendmentParent.number}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Periksa perbedaan berikut. SK induk tetap tersimpan sebagai versi sebelumnya.
+                    </p>
+                  </div>
+                  {amendmentDifferences.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">Belum ada perubahan dibanding SK induk.</p>
+                  ) : (
+                    <div className="max-h-64 space-y-3 overflow-y-auto">
+                      {amendmentDifferences.map(([label, previous, current]) => (
+                        <div key={label} className="grid gap-2 rounded-md border bg-background p-3 sm:grid-cols-2">
+                          <p className="text-sm font-medium sm:col-span-2">{label}</p>
+                          <div>
+                            <p className="mb-1 text-xs font-medium text-muted-foreground">Sebelumnya</p>
+                            <p className="whitespace-pre-wrap break-words text-xs">{previous || '—'}</p>
+                          </div>
+                          <div>
+                            <p className="mb-1 text-xs font-medium text-primary">Perubahan</p>
+                            <p className="whitespace-pre-wrap break-words text-xs">{current || '—'}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
             {ARCHIVE_SELECTOR_TYPES.has(draft.type) && (
               <>
@@ -1687,6 +2247,54 @@ export default function Sitatan() {
                   : editing ? 'Simpan Perubahan' : 'Simpan dan Tetapkan Nomor'}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(historyRecordId)} onOpenChange={(open) => {
+        if (!open) setHistoryRecordId(null);
+      }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Riwayat Surat Keputusan</DialogTitle>
+            <DialogDescription>
+              Setiap perubahan menjadi nomor dan record baru. Versi sebelumnya tetap tersimpan.
+            </DialogDescription>
+          </DialogHeader>
+          {historyRecords.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Riwayat SK tidak ditemukan.</p>
+          ) : (
+            <div className="space-y-3">
+              {historyRecords.map((record, index) => {
+                const generatorRecord = skGeneratorBySitatanId.get(record.id);
+                const isCancelled = record.status.toLocaleLowerCase('id') === 'batal';
+                return (
+                  <div key={record.id} className="relative rounded-lg border p-4">
+                    {index < historyRecords.length - 1 && (
+                      <div className="absolute -bottom-4 left-6 z-10 h-4 border-l border-border" />
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold">{record.number}</span>
+                      <Badge variant="outline">
+                        {record.skAction === 'Perubahan' ? `Perubahan ke-${record.changeNumber}` : 'Penetapan'}
+                      </Badge>
+                      <Badge variant={isCancelled ? 'destructive' : record.skStatus === 'Digantikan' ? 'secondary' : 'outline'}>
+                        {isCancelled ? 'Batal' : record.skStatus || 'Berlaku'}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground">{displayDate(record.date)}</span>
+                    </div>
+                    <p className="mt-2 text-sm font-medium">{generatorRecord?.details.tentang || record.body || 'Tanpa Tentang'}</p>
+                    {record.skAction === 'Perubahan' && (
+                      <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                        <p><span className="font-medium">Induk:</span> {skRecords.find((item) => item.id === record.parentSKId)?.number || '—'}</p>
+                        <p><span className="font-medium">Cakupan:</span> {record.changeScope || '—'}</p>
+                        <p className="sm:col-span-2"><span className="font-medium">Alasan:</span> {record.changeReason || '—'}</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

@@ -34,6 +34,16 @@ export const SITATAN_HEADERS = [
   'dibatalkan_pada',
 ] as const;
 
+export const SITATAN_SK_HEADERS = [
+  'jenis_sk',
+  'id_sk_induk',
+  'id_sk_penetapan',
+  'urutan_perubahan',
+  'alasan_perubahan',
+  'cakupan_perubahan',
+  'status_sk',
+] as const;
+
 export const SITATAN_TYPES = [
   'Surat Keputusan',
   'Surat Perintah/Surat Tugas',
@@ -94,6 +104,13 @@ export interface SitatanRecord {
   cancellationReason: string;
   cancelledBy: string;
   cancelledAt: string;
+  skAction: 'Penetapan' | 'Perubahan' | '';
+  parentSKId: string;
+  rootSKId: string;
+  changeNumber: number;
+  changeReason: string;
+  changeScope: 'Sebagian' | 'Seluruh' | '';
+  skStatus: string;
   rowIndex: number;
 }
 
@@ -118,6 +135,13 @@ export interface SitatanDraft {
   notes: string;
   documentUrl: string;
   skDetails: SitatanSKDetails;
+  skAction: 'Penetapan' | 'Perubahan';
+  parentSKId: string;
+  rootSKId: string;
+  changeNumber: number;
+  changeReason: string;
+  changeScope: 'Sebagian' | 'Seluruh' | '';
+  skStatus: string;
 }
 
 interface NumberRule {
@@ -180,11 +204,21 @@ export function parseSitatanRows(values: string[][]): SitatanRecord[] {
   if (SITATAN_HEADERS.some((header, index) => headers[index] !== header)) {
     throw new Error('Header tab DARI_WEB tidak sesuai dengan struktur Sitatan yang disepakati.');
   }
+  const skHeaders = values[0]?.slice(
+    SITATAN_HEADERS.length,
+    SITATAN_HEADERS.length + SITATAN_SK_HEADERS.length,
+  ).map((value) => value.trim().toLowerCase()) ?? [];
+  const hasSKMetadataHeaders = skHeaders.some(Boolean);
+  if (hasSKMetadataHeaders && SITATAN_SK_HEADERS.some((header, index) => skHeaders[index] !== header)) {
+    throw new Error('Header metadata Surat Keputusan pada kolom AF:AL tidak sesuai.');
+  }
 
   return values.slice(1).flatMap((row, index) => {
     const id = row[0]?.trim();
     const type = row[2]?.trim();
     if (!id || !type || !isSitatanType(type)) return [];
+    const skActionValue = hasSKMetadataHeaders ? row[31]?.trim() : '';
+    const status = row[27]?.trim() || 'Aktif';
 
     return [{
       id,
@@ -214,10 +248,26 @@ export function parseSitatanRows(values: string[][]): SitatanRecord[] {
       documentStatus: row[24]?.trim() ?? '',
       documentUrl: row[25]?.trim() ?? '',
       sourceId: row[26]?.trim() ?? '',
-      status: row[27]?.trim() || 'Aktif',
+      status,
       cancellationReason: row[28]?.trim() ?? '',
       cancelledBy: row[29]?.trim() ?? '',
       cancelledAt: row[30]?.trim() ?? '',
+      skAction: type === 'Surat Keputusan'
+        ? skActionValue === 'Perubahan' ? 'Perubahan' : 'Penetapan'
+        : '',
+      parentSKId: hasSKMetadataHeaders ? row[32]?.trim() ?? '' : '',
+      rootSKId: hasSKMetadataHeaders
+        ? row[33]?.trim() || (type === 'Surat Keputusan' ? id : '')
+        : type === 'Surat Keputusan' ? id : '',
+      changeNumber: hasSKMetadataHeaders ? Number(row[34]) || 0 : 0,
+      changeReason: hasSKMetadataHeaders ? row[35]?.trim() ?? '' : '',
+      changeScope: hasSKMetadataHeaders && (row[36]?.trim() === 'Sebagian' || row[36]?.trim() === 'Seluruh')
+        ? row[36].trim() as 'Sebagian' | 'Seluruh'
+        : '',
+      skStatus: type === 'Surat Keputusan'
+        ? hasSKMetadataHeaders ? row[37]?.trim() || (status.toLocaleLowerCase('id') === 'batal' ? 'Dibatalkan' : 'Berlaku')
+          : status.toLocaleLowerCase('id') === 'batal' ? 'Dibatalkan' : 'Berlaku'
+        : '',
       rowIndex: index + 2,
     }];
   });
