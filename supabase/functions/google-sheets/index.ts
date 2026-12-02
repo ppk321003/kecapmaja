@@ -15,7 +15,7 @@ const corsHeaders = {
 
 interface SheetOperation {
   spreadsheetId: string;
-  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'sitatan-reserve-number' | 'sitatan-download-template';
+  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns';
   range?: string;
   values?: any[][];
   rowIndex?: number;
@@ -56,6 +56,7 @@ const SITATAN_TYPES = [
   'Serah Terima BMN / Persediaan',
 ];
 const SITATAN_BAST_TYPE = 'Serah Terima BMN / Persediaan';
+const SITATAN_BAST_REQUIRED_COLUMN_COUNT = 40;
 const SITATAN_ARCHIVE_TYPES = new Set([
   'Surat Perintah/Surat Tugas',
   'Surat Dinas',
@@ -811,6 +812,61 @@ serve(async (req: Request) => {
     }
     
     const baseUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}`;
+
+    if (operation === 'sitatan-ensure-bast-columns') {
+      if (!sitatanSession || module !== 'sitatan') {
+        return new Response(JSON.stringify({ error: 'Sesi Sitatan diperlukan untuk menyiapkan kolom Serah Terima.' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const spreadsheetData = await fetchGoogleSheetsWithRetry(
+        `${baseUrl}?fields=sheets.properties`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'Read Sitatan sheet dimensions',
+        3,
+      );
+      const bastSheet = spreadsheetData.sheets?.find(
+        (sheet: any) => sheet.properties?.title === 'DARI_WEB',
+      );
+      const sheetId = bastSheet?.properties?.sheetId;
+      const currentColumnCount = bastSheet?.properties?.gridProperties?.columnCount;
+      if (!Number.isInteger(sheetId) || !Number.isInteger(currentColumnCount)) {
+        throw new Error('Tidak dapat membaca dimensi tab DARI_WEB untuk menyiapkan kolom Serah Terima.');
+      }
+
+      if (currentColumnCount < SITATAN_BAST_REQUIRED_COLUMN_COUNT) {
+        await fetchGoogleSheetsWithRetry(
+          `${baseUrl}:batchUpdate`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              requests: [{
+                appendDimension: {
+                  sheetId,
+                  dimension: 'COLUMNS',
+                  length: SITATAN_BAST_REQUIRED_COLUMN_COUNT - currentColumnCount,
+                },
+              }],
+            }),
+          },
+          'Expand Sitatan DARI_WEB columns',
+          3,
+        );
+      }
+
+      return new Response(JSON.stringify({
+        columnCount: Math.max(currentColumnCount, SITATAN_BAST_REQUIRED_COLUMN_COUNT),
+      }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     if (operation === 'sitatan-download-template') {
       if (

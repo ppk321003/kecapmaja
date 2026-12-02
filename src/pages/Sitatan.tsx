@@ -384,19 +384,58 @@ async function writeSheet(body: Record<string, unknown>, sessionToken: string): 
   const { data, error } = await supabase.functions.invoke('google-sheets', {
     body: { ...body, sessionToken },
   });
-  if (error) throw error;
+  if (error) await throwFunctionError(error);
   if (data?.error) throw new Error(String(data.error));
   return data;
 }
 
+async function throwFunctionError(error: unknown): Promise<never> {
+  if (error instanceof Error) {
+    const context = (error as Error & { context?: unknown }).context;
+    if (context instanceof Response) {
+      const responseBody = await context.clone().text();
+      if (responseBody) {
+        let payload: unknown;
+        try {
+          payload = JSON.parse(responseBody);
+        } catch {
+          throw new Error(responseBody);
+        }
+        if (
+          typeof payload === 'object'
+          && payload !== null
+          && 'error' in payload
+          && typeof payload.error === 'string'
+        ) {
+          throw new Error(payload.error);
+        }
+        throw new Error(responseBody);
+      }
+    }
+    throw error;
+  }
+  throw new Error('Terjadi kesalahan saat menghubungi Edge Function.');
+}
+
 async function ensureSitatanBastHeaders(spreadsheetId: string, sessionToken: string): Promise<void> {
-  const { values } = await readSheetValues({
+  await writeSheet({
     spreadsheetId,
-    range: 'DARI_WEB!AM:AN',
-    preferSupabase: true,
-    sessionToken,
+    operation: 'sitatan-ensure-bast-columns',
     module: 'sitatan',
-  });
+  }, sessionToken);
+
+  let values: string[][];
+  try {
+    ({ values } = await readSheetValues({
+      spreadsheetId,
+      range: 'DARI_WEB!AM:AN',
+      preferSupabase: true,
+      sessionToken,
+      module: 'sitatan',
+    }));
+  } catch (error) {
+    await throwFunctionError(error);
+  }
   const headers = values[0] ?? [];
   if (SITATAN_BAST_HEADERS.every((header, index) => headers[index]?.trim().toLowerCase() === header)) {
     return;
@@ -1360,7 +1399,7 @@ export default function Sitatan() {
             archiveSubcode: requiresArchiveCode(registryDraft.type) ? registryDraft.archiveSubcode : '',
           },
         });
-        if (reservationError) throw reservationError;
+        if (reservationError) await throwFunctionError(reservationError);
         if (typeof reservation?.serial !== 'number' || !Number.isSafeInteger(reservation.serial) || reservation.serial < 1) {
           throw new Error('Backend tidak mengembalikan nomor Sitatan yang valid.');
         }
