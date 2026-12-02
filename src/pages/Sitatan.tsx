@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { id } from 'date-fns/locale';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -115,6 +118,9 @@ const RECIPIENT_NOTES_LAYOUT_TYPES = new Set<SitatanType>([
   'Formulir Permintaan',
 ]);
 
+type SitatanSortColumn = 'type' | 'subject' | 'number' | 'date' | 'recipient';
+type SitatanSortDirection = 'asc' | 'desc';
+
 const archiveDefaultsForType = (type: SitatanType) =>
   type === TASK_ORDER_TYPE
     ? TASK_ORDER_ARCHIVE
@@ -156,6 +162,34 @@ function displayDate(value: string): string {
   if (!value) return '—';
   const parsed = parseISO(value);
   return Number.isNaN(parsed.getTime()) ? value : format(parsed, 'd MMMM yyyy', { locale: id });
+}
+
+function compareSitatanRecords(
+  a: SitatanRecord,
+  b: SitatanRecord,
+  column: SitatanSortColumn,
+): number {
+  if (column === 'date') {
+    const aDate = Date.parse(a.date);
+    const bDate = Date.parse(b.date);
+    if (Number.isFinite(aDate) && Number.isFinite(bDate)) return aDate - bDate;
+    return a.date.localeCompare(b.date, 'id', { numeric: true, sensitivity: 'base' });
+  }
+
+  const getValue = (record: SitatanRecord) => {
+    switch (column) {
+      case 'type':
+        return record.type;
+      case 'subject':
+        return record.subject || record.body || 'Tanpa perihal';
+      case 'number':
+        return record.number;
+      case 'recipient':
+        return record.recipient;
+    }
+  };
+
+  return getValue(a).localeCompare(getValue(b), 'id', { numeric: true, sensitivity: 'base' });
 }
 
 function checkedValue(value: boolean): string {
@@ -502,6 +536,8 @@ export default function Sitatan() {
   const [filterYear, setFilterYear] = useState(currentYear());
   const [filterType, setFilterType] = useState('all');
   const [showCancelled, setShowCancelled] = useState(false);
+  const [sortColumn, setSortColumn] = useState<SitatanSortColumn | null>(null);
+  const [sortDirection, setSortDirection] = useState<SitatanSortDirection>('asc');
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
   const sitatanSpreadsheetId = satkerConfig?.getUserSatkerSheetId('sitatan') || '';
@@ -726,7 +762,7 @@ export default function Sitatan() {
 
   const filteredRecords = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('id');
-    return [...records]
+    const filtered = [...records]
       .filter((record) => record.year === filterYear)
       .filter((record) => filterType === 'all' || record.type === filterType)
       .filter((record) => showCancelled || record.status.toLocaleLowerCase('id') !== 'batal')
@@ -736,13 +772,50 @@ export default function Sitatan() {
         record.body,
         record.recipient,
         record.creator,
-      ].some((value) => value.toLocaleLowerCase('id').includes(query)))
-      .sort((a, b) => b.rowIndex - a.rowIndex);
-  }, [filterType, filterYear, records, search, showCancelled]);
+      ].some((value) => value.toLocaleLowerCase('id').includes(query)));
+
+    return filtered.sort((a, b) => {
+      if (!sortColumn) return b.rowIndex - a.rowIndex;
+      const comparison = compareSitatanRecords(a, b, sortColumn);
+      const directedComparison = sortDirection === 'asc' ? comparison : -comparison;
+      return directedComparison || b.rowIndex - a.rowIndex;
+    });
+  }, [filterType, filterYear, records, search, showCancelled, sortColumn, sortDirection]);
   const pageCount = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const activePage = Math.min(currentPage, pageCount);
   const pageStartIndex = (activePage - 1) * pageSize;
   const displayedRecords = filteredRecords.slice(pageStartIndex, pageStartIndex + pageSize);
+
+  const handleSort = (column: SitatanSortColumn) => {
+    if (sortColumn === column) {
+      setSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortColumn(column);
+      setSortDirection('asc');
+    }
+    setCurrentPage(1);
+  };
+
+  const sortableHeader = (
+    label: string,
+    column: SitatanSortColumn,
+    className: string,
+  ) => {
+    const isActive = sortColumn === column;
+    return (
+      <th
+        aria-sort={isActive ? sortDirection === 'asc' ? 'ascending' : 'descending' : 'none'}
+        className={className}
+      >
+        <button type="button" className="inline-flex items-center gap-1" onClick={() => handleSort(column)}>
+          {label}
+          {isActive
+            ? sortDirection === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
+            : <ArrowUpDown className="h-3 w-3" />}
+        </button>
+      </th>
+    );
+  };
 
   useEffect(() => {
     setCurrentPage(1);
@@ -1487,11 +1560,11 @@ export default function Sitatan() {
                   <thead className="bg-primary/10">
                     <tr className="border-b border-primary/20 text-left text-xs font-semibold uppercase tracking-wide text-foreground">
                       <th className="w-14 rounded-tl-lg p-3 text-center">No.</th>
-                      <th className="w-[120px] p-3">Jenis Surat</th>
-                      <th className="w-[32%] p-3">Naskah Dinas</th>
-                      <th className="w-[15%] p-3">Nomor</th>
-                      <th className="w-[14%] p-3">Tanggal</th>
-                      <th className="w-[11%] p-3">Kepada</th>
+                      {sortableHeader('Jenis Surat', 'type', 'w-[120px] p-3')}
+                      {sortableHeader('Naskah Dinas', 'subject', 'w-[32%] p-3')}
+                      {sortableHeader('Nomor', 'number', 'w-[15%] p-3')}
+                      {sortableHeader('Tanggal', 'date', 'w-[14%] p-3')}
+                      {sortableHeader('Kepada', 'recipient', 'w-[11%] p-3')}
                       <th className="w-[190px] rounded-tr-lg p-3 text-left">Aksi</th>
                     </tr>
                   </thead>

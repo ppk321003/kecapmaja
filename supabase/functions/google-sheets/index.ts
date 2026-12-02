@@ -64,6 +64,15 @@ const SITATAN_ARCHIVE_TYPES = new Set([
   'Surat Pengantar',
   'Formulir Permintaan',
 ]);
+const SITATAN_GENERAL_SEQUENCE_TYPES = new Set([
+  'Surat Dinas',
+  'Nota Dinas/Memorandum',
+  'Surat Undangan Intern',
+  'Surat Undangan Ekstern',
+  'Surat Keterangan',
+  'Surat Pengantar',
+  'Formulir Permintaan',
+]);
 const SITATAN_TEMPLATE_IDS: Record<string, string> = {
   'Surat Keputusan': '1XKR_PWsAOjwpomZ_MJ0Yiq6oqgtwmqTGgTV12CfxtzI',
   'Surat Perintah/Surat Tugas': '1FoekMR9FbNqc-4STMCKBLS8ucEQLruMetV79oonGURA',
@@ -665,7 +674,12 @@ serve(async (req: Request) => {
     }
 
     if (operation === 'sitatan-reserve-number') {
-      const usesArchiveSeries = typeof letterType === 'string' && SITATAN_ARCHIVE_TYPES.has(letterType);
+      const usesArchiveType = typeof letterType === 'string' && SITATAN_ARCHIVE_TYPES.has(letterType);
+      const sequenceTypes = letterType === 'Surat Perintah/Surat Tugas'
+        ? [letterType]
+        : typeof letterType === 'string' && SITATAN_GENERAL_SEQUENCE_TYPES.has(letterType)
+          ? [...SITATAN_GENERAL_SEQUENCE_TYPES]
+          : [letterType];
       const normalizedArchiveCode = archiveCode?.trim() ?? '';
       const normalizedArchiveSubcode = normalizeSitatanArchiveSubcode(archiveSubcode ?? '');
       const currentJakartaYear = Number(new Intl.DateTimeFormat('en', {
@@ -680,8 +694,8 @@ serve(async (req: Request) => {
         || year !== currentJakartaYear
         || typeof letterType !== 'string'
         || !SITATAN_TYPES.some((type) => type === letterType)
-        || (usesArchiveSeries && (!normalizedArchiveCode || !normalizedArchiveSubcode))
-        || (!usesArchiveSeries && (normalizedArchiveCode || normalizedArchiveSubcode))
+        || (usesArchiveType && (!normalizedArchiveCode || !normalizedArchiveSubcode))
+        || (!usesArchiveType && (normalizedArchiveCode || normalizedArchiveSubcode))
       ) {
         return new Response(JSON.stringify({ error: 'Permintaan reservasi nomor Sitatan tidak valid.' }), {
           status: 400,
@@ -710,14 +724,7 @@ serve(async (req: Request) => {
       let highestSerial = 0;
       for (const row of sequenceRows.slice(1)) {
         if (String(row[0] ?? '').trim() !== String(year)) continue;
-        if (usesArchiveSeries) {
-          if (
-            String(row[7] ?? '').trim() !== normalizedArchiveCode
-            ||             normalizeSitatanArchiveSubcode(String(row[8] ?? '')) !== normalizedArchiveSubcode
-          ) continue;
-        } else if (String(row[1] ?? '').trim() !== letterType) {
-          continue;
-        }
+        if (!sequenceTypes.includes(String(row[1] ?? '').trim())) continue;
         const serial = Number.parseInt(String(row[2] ?? '').trim(), 10);
         if (Number.isSafeInteger(serial) && serial > highestSerial) highestSerial = serial;
       }
