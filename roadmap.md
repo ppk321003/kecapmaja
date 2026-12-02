@@ -11,3 +11,11 @@
 
 - [x] Preserve function ownership in column B, record add/edit/delete audit in column Z, soft-delete rows, and exclude deleted rows from SPK views and reports.
 - [ ] Publish the updated SPK-BAST Google Apps Script sources; deployment to the user's Google Apps Script is outside this preview workspace.
+
+# BAPP/BAST/BAP Google Docs
+
+- [x] Confirm DOCX download remains separate and the form only saves its spreadsheet record.
+- [x] Route Google Doc creation from the Download page through a token-protected Google Apps Script Web App and keep saving the resulting link in column AK.
+- [x] Add the Apps Script source for creating the converted Google Doc in the specified output folder.
+- [ ] User confirmed there is no published Web App URL yet. After the user copies and publishes the provided Apps Script as their account, configure that URL and a shared token in Edge Function secrets, and save the same token as an Apps Script Script Property.
+- [ ] Verify a real Google Doc appears in the output folder, opens from Download, and its link is saved in column AK; blocked on the user's Web App deployment and secret setup.

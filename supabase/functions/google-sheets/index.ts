@@ -44,7 +44,6 @@ const SITATAN_USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK9
 const MASTER_CONFIG_SPREADSHEET_ID = '1CBpS-rhb5pSSHFoleUoRa8D8CGeMh61tCoF82S0W0cQ';
 const BAPP_BAST_BAP_SPREADSHEET_ID = '1eIXs4Y7X9rMf_3dngJCkVrcWIvnWDI_fazXX_i85F7o';
 const BAPP_BAST_BAP_TEMPLATE_ID = '1_WQ9IDEtfKnV8saQTmeB6NSn2fEp-NJWWzxlGbBU-no';
-const BAPP_BAST_BAP_OUTPUT_FOLDER_ID = '1AizjRWCIM7wLRUmDuWQEH3fCL4UHwwq3';
 const SITATAN_CONFIG_CACHE_TTL_MS = 60_000;
 const SITATAN_TYPES = [
   'Surat Keputusan',
@@ -637,6 +636,90 @@ serve(async (req: Request) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
+
+    if (operation === 'bapp-bast-bap-create-google-doc') {
+      if (
+        spreadsheetId !== BAPP_BAST_BAP_SPREADSHEET_ID
+        || typeof docxBase64 !== 'string'
+        || docxBase64.length === 0
+        || docxBase64.length > 3_000_000
+        || docxBase64.length % 4 !== 0
+        || !/^[A-Za-z0-9+/]+={0,2}$/.test(docxBase64)
+        || typeof fileName !== 'string'
+        || !fileName.trim()
+      ) {
+        return new Response(JSON.stringify({ error: 'Data dokumen BAPP/BAST/BAP tidak valid untuk disimpan ke Drive.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      if (!await verifySitatanSession(sessionToken || '')) {
+        return new Response(JSON.stringify({ error: 'Sesi login tidak valid atau kedaluwarsa. Silakan keluar dan masuk kembali.' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const docxBytes = Uint8Array.from(atob(docxBase64), (character) => character.charCodeAt(0));
+      if (docxBytes.length === 0 || docxBytes.length > 2_000_000) {
+        return new Response(JSON.stringify({ error: 'Ukuran dokumen BAPP/BAST/BAP melewati batas unggahan.' }), {
+          status: 413,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const appsScriptUrl = Deno.env.get('BAPP_BAST_BAP_APPS_SCRIPT_URL')?.trim() ?? '';
+      const sharedToken = Deno.env.get('BAPP_BAST_BAP_GAS_TOKEN') ?? '';
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(appsScriptUrl) || !sharedToken) {
+        return new Response(JSON.stringify({
+          error: 'Integrasi Google Doc belum dikonfigurasi. Publikasikan Web App Google Apps Script, lalu atur URL dan token integrasinya.',
+        }), {
+          status: 503,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const appsScriptResponse = await fetch(appsScriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: sharedToken,
+          fileName: fileName.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 180),
+          docxBase64,
+        }),
+        redirect: 'follow',
+      });
+      const appsScriptText = await appsScriptResponse.text();
+      let createdFile: Record<string, unknown> | null = null;
+      try {
+        const parsed: unknown = JSON.parse(appsScriptText);
+        if (isRecord(parsed)) createdFile = parsed;
+      } catch {
+        // Apps Script may redirect to a Google error page when its Web App is not publicly callable.
+      }
+
+      if (!appsScriptResponse.ok || typeof createdFile?.id !== 'string' || createdFile.error) {
+        const scriptError = typeof createdFile?.error === 'string' ? createdFile.error : '';
+        console.error('[BAPP/BAST/BAP] Google Apps Script creation failed:', {
+          status: appsScriptResponse.status,
+          error: scriptError || 'Non-JSON or incomplete Apps Script response',
+        });
+        throw new Error(scriptError || 'Google Apps Script tidak mengembalikan hasil. Pastikan Web App sudah dipublikasikan dan aksesnya diatur sesuai petunjuk.');
+      }
+
+      const createdId = String(createdFile.id);
+      const webViewLink = typeof createdFile.webViewLink === 'string'
+        ? createdFile.webViewLink
+        : `https://docs.google.com/document/d/${createdId}/edit`;
+      return new Response(JSON.stringify({
+        id: createdId,
+        name: typeof createdFile.name === 'string' ? createdFile.name : fileName.trim(),
+        webViewLink,
+      }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
     
     // Check for required environment variables before processing any real operations
     const googlePrivateKeyEnv = Deno.env.get('GOOGLE_PRIVATE_KEY');
@@ -653,8 +736,6 @@ serve(async (req: Request) => {
 
     const tokenScope = operation === 'bapp-bast-bap-download-template'
       ? 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly'
-      : operation === 'bapp-bast-bap-create-google-doc'
-        ? 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file'
       : undefined;
     const accessToken = await getAccessToken(tokenScope);
     const sitatanConfig = await getSitatanSheetConfig(accessToken);
@@ -924,91 +1005,6 @@ serve(async (req: Request) => {
           'Content-Type': 'application/octet-stream',
           'Cache-Control': 'no-store',
         },
-      });
-    }
-
-    if (operation === 'bapp-bast-bap-create-google-doc') {
-      if (
-        spreadsheetId !== BAPP_BAST_BAP_SPREADSHEET_ID
-        || typeof docxBase64 !== 'string'
-        || docxBase64.length === 0
-        || docxBase64.length > 3_000_000
-        || docxBase64.length % 4 !== 0
-        || !/^[A-Za-z0-9+/]+={0,2}$/.test(docxBase64)
-        || typeof fileName !== 'string'
-        || !fileName.trim()
-      ) {
-        return new Response(JSON.stringify({ error: 'Data dokumen BAPP/BAST/BAP tidak valid untuk disimpan ke Drive.' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      if (!await verifySitatanSession(sessionToken || '')) {
-        return new Response(JSON.stringify({ error: 'Sesi login tidak valid atau kedaluwarsa. Silakan keluar dan masuk kembali.' }), {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const docxBytes = Uint8Array.from(atob(docxBase64), (character) => character.charCodeAt(0));
-      if (docxBytes.length === 0 || docxBytes.length > 2_000_000) {
-        return new Response(JSON.stringify({ error: 'Ukuran dokumen BAPP/BAST/BAP melewati batas unggahan.' }), {
-          status: 413,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-
-      const boundary = `bapp-bast-bap-${crypto.randomUUID()}`;
-      const metadata = {
-        name: fileName.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 180),
-        mimeType: 'application/vnd.google-apps.document',
-        parents: [BAPP_BAST_BAP_OUTPUT_FOLDER_ID],
-      };
-      const multipartBody = new Blob([
-        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
-        `--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n`,
-        docxBytes,
-        `\r\n--${boundary}--`,
-      ]);
-      const createResponse = await fetch(
-        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,webViewLink',
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': `multipart/related; boundary=${boundary}`,
-          },
-          body: multipartBody,
-        },
-      );
-      const createdFile = await createResponse.json().catch(() => null);
-      if (!createResponse.ok || typeof createdFile?.id !== 'string') {
-        const driveError = typeof createdFile?.error?.message === 'string'
-          ? createdFile.error.message
-          : '';
-        console.error('[BAPP/BAST/BAP] Google Doc upload failed:', {
-          status: createResponse.status,
-          error: driveError,
-        });
-        if (driveError.includes('Service Accounts do not have storage quota')) {
-          throw new Error('Akun layanan Google tidak memiliki kuota Drive. Folder tujuan harus berada di Shared Drive yang memberi akun layanan izin menambahkan file, atau fungsi perlu menggunakan OAuth delegasi akun Workspace.');
-        }
-        if (createResponse.status === 403) {
-          throw new Error('Akun layanan Google tidak memiliki izin membuat file pada folder output. Pastikan folder berada di Shared Drive dan akun layanan memiliki izin menambahkan file.');
-        }
-        throw new Error('Google Doc tidak dapat disimpan ke folder output. Pastikan folder dibagikan dengan akses editor kepada akun layanan Google.');
-      }
-
-      const webViewLink = typeof createdFile.webViewLink === 'string'
-        ? createdFile.webViewLink
-        : `https://docs.google.com/document/d/${createdFile.id}/edit`;
-      return new Response(JSON.stringify({
-        id: createdFile.id,
-        name: createdFile.name,
-        webViewLink,
-      }), {
-        status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
