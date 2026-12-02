@@ -14,13 +14,251 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      edokumen_bapp_bast_bap_number_series: {
+        Row: {
+          document_type: string
+          last_serial: number
+          year: number
+        }
+        ComputedFields: never
+        Insert: {
+          document_type: string
+          last_serial: number
+          year: number
+        }
+        Update: {
+          document_type?: string
+          last_serial?: number
+          year?: number
+        }
+        Relationships: []
+      }
+      portal_mitra_lookup_attempts: {
+        Row: {
+          attempted_at: string
+          ip_hash: string
+          subject_hash: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempted_at?: string
+          ip_hash: string
+          subject_hash: string
+        }
+        Update: {
+          attempted_at?: string
+          ip_hash?: string
+          subject_hash?: string
+        }
+        Relationships: []
+      }
+      pulsa_bulanan: {
+        Row: {
+          bulan: number
+          created_at: string | null
+          daftar_petugas: string[] | null
+          id: string
+          jumlah_petugas: number | null
+          keterangan: string | null
+          status: string
+          tahun: number
+          total_nominal: number | null
+          updated_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          bulan: number
+          created_at?: string | null
+          daftar_petugas?: string[] | null
+          id?: string
+          jumlah_petugas?: number | null
+          keterangan?: string | null
+          status?: string
+          tahun: number
+          total_nominal?: number | null
+          updated_at?: string | null
+        }
+        Update: {
+          bulan?: number
+          created_at?: string | null
+          daftar_petugas?: string[] | null
+          id?: string
+          jumlah_petugas?: number | null
+          keterangan?: string | null
+          status?: string
+          tahun?: number
+          total_nominal?: number | null
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
+      pulsa_items: {
+        Row: {
+          approved_at: string | null
+          approved_by: string | null
+          bulan: number
+          catatan: string | null
+          created_at: string | null
+          created_by: string
+          id: string
+          kegiatan: string
+          mitra: string | null
+          nama_petugas: string
+          nip: string | null
+          nominal: number
+          organik: string
+          status: string
+          tahun: number
+          updated_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
+          bulan: number
+          catatan?: string | null
+          created_at?: string | null
+          created_by: string
+          id?: string
+          kegiatan: string
+          mitra?: string | null
+          nama_petugas: string
+          nip?: string | null
+          nominal: number
+          organik: string
+          status?: string
+          tahun: number
+          updated_at?: string | null
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by?: string | null
+          bulan?: number
+          catatan?: string | null
+          created_at?: string | null
+          created_by?: string
+          id?: string
+          kegiatan?: string
+          mitra?: string | null
+          nama_petugas?: string
+          nip?: string | null
+          nominal?: number
+          organik?: string
+          status?: string
+          tahun?: number
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
+      sitatan_number_reservations: {
+        Row: {
+          letter_type: string
+          reserved_at: string
+          reserved_by: string
+          serial: number
+          year: number
+        }
+        ComputedFields: never
+        Insert: {
+          letter_type: string
+          reserved_at?: string
+          reserved_by: string
+          serial: number
+          year: number
+        }
+        Update: {
+          letter_type?: string
+          reserved_at?: string
+          reserved_by?: string
+          serial?: number
+          year?: number
+        }
+        Relationships: []
+      }
+      sitatan_number_series_reservations: {
+        Row: {
+          archive_code: string | null
+          archive_subcode: string | null
+          letter_type: string
+          reserved_at: string
+          reserved_by: string
+          serial: number
+          series_key: string
+          year: number
+        }
+        ComputedFields: never
+        Insert: {
+          archive_code?: string | null
+          archive_subcode?: string | null
+          letter_type: string
+          reserved_at?: string
+          reserved_by: string
+          serial: number
+          series_key: string
+          year: number
+        }
+        Update: {
+          archive_code?: string | null
+          archive_subcode?: string | null
+          letter_type?: string
+          reserved_at?: string
+          reserved_by?: string
+          serial?: number
+          series_key?: string
+          year?: number
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      edokumen_bapp_bast_bap_reserve_number: {
+        Args: {
+          p_document_type: string
+          p_minimum_next_serial: number
+          p_year: number
+        }
+        Returns: number
+      }
+      portal_mitra_check_rate_limit: {
+        Args: { p_ip_hash: string; p_subject_hash: string }
+        Returns: boolean
+      }
+      sitatan_reserve_number: {
+        Args: {
+          p_letter_type: string
+          p_minimum_next_serial: number
+          p_reserved_by: string
+          p_year: number
+        }
+        Returns: number
+      }
+      sitatan_reserve_number_by_series:
+        | {
+            Args: {
+              p_archive_code: string
+              p_archive_subcode: string
+              p_letter_type: string
+              p_minimum_next_serial: number
+              p_reserved_by: string
+              p_year: number
+            }
+            Returns: number
+          }
+        | {
+            Args: {
+              p_archive_code: string
+              p_archive_subcode: string
+              p_letter_type: string
+              p_minimum_next_serial: number
+              p_reserved_by: string
+              p_satker_id: string
+              p_year: number
+            }
+            Returns: number
+          }
     }
     Enums: {
       [_ in never]: never
