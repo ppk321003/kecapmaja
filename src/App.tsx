@@ -27,6 +27,7 @@ import PlaceholderEDokumen from "./pages/e-dokumen/PlaceholderEDokumen";
 import KerangkaAcuanKerja from "./pages/e-dokumen/kak";
 import DaftarHadir from "./pages/e-dokumen/daftar-hadir";
 import DokumenPengadaan from "./pages/e-dokumen/dokumen-pengadaan";
+import BappBastBap from "./pages/e-dokumen/bapp-bast-bap";
 import KuitansiPerjalananDinas from "./pages/e-dokumen/kuitansi-perjalanan";
 import KuitansiTransportLokal from "./pages/e-dokumen/kuitansi-transport";
 import LemburLaporan from "./pages/e-dokumen/lembur-laporan";
@@ -126,6 +127,7 @@ const App = () => (
             <Route path="/e-dokumen/download" element={<ProtectedRoute><Layout><DownloadEDokumen /></Layout></ProtectedRoute>} />
             <Route path="/e-dokumen/daftar-hadir" element={<ProtectedRoute><DaftarHadir /></ProtectedRoute>} />
             <Route path="/e-dokumen/dokumen-pengadaan" element={<ProtectedRoute><DokumenPengadaan /></ProtectedRoute>} />
+            <Route path="/e-dokumen/bapp-bast-bap" element={<ProtectedRoute><BappBastBap /></ProtectedRoute>} />
             <Route path="/e-dokumen/kak" element={<ProtectedRoute><KerangkaAcuanKerja /></ProtectedRoute>} />
             <Route path="/e-dokumen/kuitansi-perjalanan" element={<ProtectedRoute><KuitansiPerjalananDinas /></ProtectedRoute>} />
             <Route path="/e-dokumen/kuitansi-transport" element={<ProtectedRoute><KuitansiTransportLokal /></ProtectedRoute>} />

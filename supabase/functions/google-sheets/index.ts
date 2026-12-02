@@ -1,7 +1,5 @@
 // @ts-ignore - Deno imports and types
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-// @ts-ignore - ESM imports
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.75.0";
 
 // @ts-ignore - Deno types
 declare const Deno: any;
@@ -15,7 +13,7 @@ const corsHeaders = {
 
 interface SheetOperation {
   spreadsheetId: string;
-  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns';
+  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc';
   range?: string;
   values?: any[][];
   rowIndex?: number;
@@ -26,6 +24,9 @@ interface SheetOperation {
   password?: string;
   year?: number;
   letterType?: string;
+  documentType?: string;
+  docxBase64?: string;
+  fileName?: string;
   letterId?: string;
   archiveCode?: string;
   archiveSubcode?: string;
@@ -41,6 +42,9 @@ interface SheetOperation {
 const SITATAN_SPREADSHEET_ID = '1IvL9Dq6ITKUYMb6r1l6zkZYoaR4F1a0rKEe-0HtaCo0';
 const SITATAN_USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
 const MASTER_CONFIG_SPREADSHEET_ID = '1CBpS-rhb5pSSHFoleUoRa8D8CGeMh61tCoF82S0W0cQ';
+const BAPP_BAST_BAP_SPREADSHEET_ID = '1eIXs4Y7X9rMf_3dngJCkVrcWIvnWDI_fazXX_i85F7o';
+const BAPP_BAST_BAP_TEMPLATE_ID = '1_WQ9IDEtfKnV8saQTmeB6NSn2fEp-NJWWzxlGbBU-no';
+const BAPP_BAST_BAP_OUTPUT_FOLDER_ID = '1AizjRWCIM7wLRUmDuWQEH3fCL4UHwwq3';
 const SITATAN_CONFIG_CACHE_TTL_MS = 60_000;
 const SITATAN_TYPES = [
   'Surat Keputusan',
@@ -134,7 +138,7 @@ function isValidBastFormData(formType: string, value: unknown): boolean {
   return false;
 }
 
-async function getAccessToken() {
+async function getAccessToken(scope = 'https://www.googleapis.com/auth/spreadsheets') {
   console.log('Getting access token...');
   
   let privateKey: string;
@@ -188,7 +192,7 @@ async function getAccessToken() {
 
   const payload = {
     iss: serviceAccountEmail,
-    scope: 'https://www.googleapis.com/auth/spreadsheets',
+    scope,
     aud: 'https://oauth2.googleapis.com/token',
     exp: expiry,
     iat: now,
@@ -602,6 +606,9 @@ serve(async (req: Request) => {
       archiveSubcode,
       module,
       satker,
+      documentType,
+      docxBase64,
+      fileName,
     }: SheetOperation = body;
     
     // Health check endpoint - no credentials needed
@@ -644,7 +651,12 @@ serve(async (req: Request) => {
       });
     }
 
-    const accessToken = await getAccessToken();
+    const tokenScope = operation === 'bapp-bast-bap-download-template'
+      ? 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly'
+      : operation === 'bapp-bast-bap-create-google-doc'
+        ? 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file'
+      : undefined;
+    const accessToken = await getAccessToken(tokenScope);
     const sitatanConfig = await getSitatanSheetConfig(accessToken);
 
     if (operation === 'sitatan-authenticate') {
@@ -812,6 +824,193 @@ serve(async (req: Request) => {
     }
     
     const baseUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}`;
+
+    if (operation === 'bapp-bast-bap-reserve-number') {
+      const validTypes = ['BAPP', 'BAST', 'BAP'];
+      const numberColumns: Record<string, string> = { BAPP: 'D', BAST: 'F', BAP: 'H' };
+      if (
+        spreadsheetId !== BAPP_BAST_BAP_SPREADSHEET_ID
+        || !documentType
+        || !validTypes.includes(documentType)
+        || !Number.isInteger(year)
+        || (year ?? 0) < 1900
+        || (year ?? 0) > 9999
+      ) {
+        return new Response(JSON.stringify({ error: 'Permintaan nomor BAPP/BAST/BAP tidak valid.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const numberRange = encodeURIComponent(`Sheet1!${numberColumns[documentType]}2:${numberColumns[documentType]}`);
+      const numberData = await fetchGoogleSheetsWithRetry(
+        `${baseUrl}/values/${numberRange}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'Read BAPP/BAST/BAP number series',
+        3,
+      );
+      const numberPattern = new RegExp(`^(\\d+)\\/${documentType}\\/3210\\/${year}$`);
+      let highestSerial = 0;
+      for (const row of numberData.values ?? []) {
+        const match = String(row[0] ?? '').trim().match(numberPattern);
+        if (!match) continue;
+        const serial = Number.parseInt(match[1], 10);
+        if (Number.isSafeInteger(serial) && serial > highestSerial) highestSerial = serial;
+      }
+
+      const supabaseUrl = Deno.env.get('SUPABASE_URL');
+      const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      if (!supabaseUrl || !serviceRoleKey) {
+        throw new Error('Supabase service configuration is unavailable for BAPP/BAST/BAP number reservation.');
+      }
+      const reservationResponse = await fetch(
+        `${supabaseUrl}/rest/v1/rpc/edokumen_bapp_bast_bap_reserve_number`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: serviceRoleKey,
+            Authorization: `Bearer ${serviceRoleKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            p_document_type: documentType,
+            p_year: year,
+            p_minimum_next_serial: highestSerial + 1,
+          }),
+        },
+      );
+      const reservationResult = await reservationResponse.json().catch(() => null);
+      if (
+        !reservationResponse.ok
+        || typeof reservationResult !== 'number'
+        || !Number.isInteger(reservationResult)
+        || reservationResult < 1
+      ) {
+        console.error('[BAPP/BAST/BAP] Number reservation failed:', reservationResult);
+        throw new Error(`Tidak dapat memperoleh nomor ${documentType} yang unik. Silakan coba kembali.`);
+      }
+      return new Response(JSON.stringify({ serial: reservationResult }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (operation === 'bapp-bast-bap-download-template') {
+      if (spreadsheetId !== BAPP_BAST_BAP_SPREADSHEET_ID) {
+        return new Response(JSON.stringify({ error: 'Permintaan template BAPP/BAST/BAP tidak valid.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const templateResponse = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${BAPP_BAST_BAP_TEMPLATE_ID}/export?mimeType=application%2Fvnd.openxmlformats-officedocument.wordprocessingml.document`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+      );
+      const templateContentType = templateResponse.headers.get('content-type')?.split(';')[0].trim();
+      if (
+        !templateResponse.ok
+        || templateContentType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      ) {
+        console.error('[BAPP/BAST/BAP] Template export failed:', {
+          status: templateResponse.status,
+          contentType: templateContentType,
+        });
+        throw new Error('Template BAPP/BAST/BAP tidak dapat diunduh. Pastikan file dibagikan kepada akun layanan Google yang dikonfigurasi.');
+      }
+      return new Response(await templateResponse.arrayBuffer(), {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    if (operation === 'bapp-bast-bap-create-google-doc') {
+      if (
+        spreadsheetId !== BAPP_BAST_BAP_SPREADSHEET_ID
+        || typeof docxBase64 !== 'string'
+        || docxBase64.length === 0
+        || docxBase64.length > 3_000_000
+        || docxBase64.length % 4 !== 0
+        || !/^[A-Za-z0-9+/]+={0,2}$/.test(docxBase64)
+        || typeof fileName !== 'string'
+        || !fileName.trim()
+      ) {
+        return new Response(JSON.stringify({ error: 'Data dokumen BAPP/BAST/BAP tidak valid untuk disimpan ke Drive.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      if (!await verifySitatanSession(sessionToken || '')) {
+        return new Response(JSON.stringify({ error: 'Sesi login tidak valid atau kedaluwarsa. Silakan keluar dan masuk kembali.' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const docxBytes = Uint8Array.from(atob(docxBase64), (character) => character.charCodeAt(0));
+      if (docxBytes.length === 0 || docxBytes.length > 2_000_000) {
+        return new Response(JSON.stringify({ error: 'Ukuran dokumen BAPP/BAST/BAP melewati batas unggahan.' }), {
+          status: 413,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const boundary = `bapp-bast-bap-${crypto.randomUUID()}`;
+      const metadata = {
+        name: fileName.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 180),
+        mimeType: 'application/vnd.google-apps.document',
+        parents: [BAPP_BAST_BAP_OUTPUT_FOLDER_ID],
+      };
+      const multipartBody = new Blob([
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+        `--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n`,
+        docxBytes,
+        `\r\n--${boundary}--`,
+      ]);
+      const createResponse = await fetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,webViewLink',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': `multipart/related; boundary=${boundary}`,
+          },
+          body: multipartBody,
+        },
+      );
+      const createdFile = await createResponse.json().catch(() => null);
+      if (!createResponse.ok || typeof createdFile?.id !== 'string') {
+        const driveError = typeof createdFile?.error?.message === 'string'
+          ? createdFile.error.message
+          : '';
+        console.error('[BAPP/BAST/BAP] Google Doc upload failed:', {
+          status: createResponse.status,
+          error: driveError,
+        });
+        if (driveError.includes('Service Accounts do not have storage quota')) {
+          throw new Error('Akun layanan Google tidak memiliki kuota Drive. Folder tujuan harus berada di Shared Drive yang memberi akun layanan izin menambahkan file, atau fungsi perlu menggunakan OAuth delegasi akun Workspace.');
+        }
+        if (createResponse.status === 403) {
+          throw new Error('Akun layanan Google tidak memiliki izin membuat file pada folder output. Pastikan folder berada di Shared Drive dan akun layanan memiliki izin menambahkan file.');
+        }
+        throw new Error('Google Doc tidak dapat disimpan ke folder output. Pastikan folder dibagikan dengan akses editor kepada akun layanan Google.');
+      }
+
+      const webViewLink = typeof createdFile.webViewLink === 'string'
+        ? createdFile.webViewLink
+        : `https://docs.google.com/document/d/${createdFile.id}/edit`;
+      return new Response(JSON.stringify({
+        id: createdFile.id,
+        name: createdFile.name,
+        webViewLink,
+      }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     if (operation === 'sitatan-ensure-bast-columns') {
       if (!sitatanSession || module !== 'sitatan') {
