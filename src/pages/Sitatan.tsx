@@ -1839,35 +1839,6 @@ export default function Sitatan() {
                                       className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
                                     >
                                       <a
-                                        href={generatedSK.documentUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        aria-label="Buka Dokumen SK"
-                                        title="Buka Dokumen SK"
-                                      >
-                                        <ExternalLink className="h-4 w-4" />
-                                      </a>
-                                    </Button>
-                                  ) : (
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="h-8 w-8 shrink-0 text-muted-foreground"
-                                      aria-label="Dokumen Surat Keputusan belum tersedia"
-                                      title="Dokumen SK belum tersedia"
-                                      disabled
-                                    >
-                                      <ExternalLink className="h-4 w-4" />
-                                    </Button>
-                                  )}
-                                  {generatedSK?.documentUrl && isHttpUrl(generatedSK.documentUrl) ? (
-                                    <Button
-                                      asChild
-                                      variant="ghost"
-                                      size="icon"
-                                      className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
-                                    >
-                                      <a
                                         href={googleDocsDocxUrl(generatedSK.documentUrl)}
                                         target="_blank"
                                         rel="noopener noreferrer"
@@ -1887,6 +1858,35 @@ export default function Sitatan() {
                                       disabled
                                     >
                                       <Download className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                  {generatedSK?.documentUrl && isHttpUrl(generatedSK.documentUrl) ? (
+                                    <Button
+                                      asChild
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
+                                    >
+                                      <a
+                                        href={generatedSK.documentUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        aria-label="Buka Dokumen SK"
+                                        title="Buka Dokumen SK"
+                                      >
+                                        <ExternalLink className="h-4 w-4" />
+                                      </a>
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 shrink-0 text-muted-foreground"
+                                      aria-label="Dokumen Surat Keputusan belum tersedia"
+                                      title="Dokumen SK belum tersedia"
+                                      disabled
+                                    >
+                                      <ExternalLink className="h-4 w-4" />
                                     </Button>
                                   )}
                                   {canManage(record) && (
