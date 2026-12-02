@@ -174,6 +174,30 @@ function displayDate(value: string): string {
   return Number.isNaN(parsed.getTime()) ? value : format(parsed, 'd MMMM yyyy', { locale: id });
 }
 
+function joinBastItemNames(names: string[]): string {
+  const items = names.map((name) => name.trim()).filter(Boolean);
+  if (items.length < 2) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} dan ${items[items.length - 1]}`;
+}
+
+function formatBastNaskahDinas(formData: SitatanBastFormData | null): string {
+  if (!formData) return 'Serah Terima';
+  const formType = formData.formType === 'BMN' ? 'BMN' : 'Persediaan';
+  if (formData.formType === 'BMN') {
+    const itemTypes = joinBastItemNames(formData.bmn.items.map((item) => item.jenisBarang));
+    return `Serah Terima ${formType}${itemTypes ? ` ${itemTypes}` : ''}`;
+  }
+  const itemNames = joinBastItemNames(formData.persediaan.items.map((item) => item.namaBarang));
+  return `Serah Terima ${formType}${itemNames ? ` ${itemNames}` : ''}`;
+}
+
+function getSitatanNaskahDinas(record: SitatanRecord): string {
+  if (record.type === SITATAN_BAST_TYPE) {
+    return formatBastNaskahDinas(record.bastFormData);
+  }
+  return record.subject || record.body || 'Tanpa perihal';
+}
+
 function compareSitatanRecords(
   a: SitatanRecord,
   b: SitatanRecord,
@@ -191,7 +215,7 @@ function compareSitatanRecords(
       case 'type':
         return record.type;
       case 'subject':
-        return record.subject || record.body || 'Tanpa perihal';
+        return getSitatanNaskahDinas(record);
       case 'number':
         return record.number;
       case 'recipient':
@@ -241,7 +265,9 @@ function createSheetRow(
     draft.archiveCode,
     normalizeArchiveSubcode(draft.archiveSubcode),
     draft.nature,
-    draft.subject.trim(),
+    draft.type === SITATAN_BAST_TYPE
+      ? formatBastNaskahDinas(draft.bastFormData)
+      : draft.subject.trim(),
     draft.recipient.trim(),
     draft.sender.trim(),
     draft.organik.trim(),
@@ -1782,7 +1808,7 @@ export default function Sitatan() {
                             )}
                           </td>
                           <td className="p-3">
-                            <div className="font-medium">{record.subject || record.body || 'Tanpa perihal'}</div>
+                            <div className="font-medium">{getSitatanNaskahDinas(record)}</div>
                             {record.eSign && <Badge variant="outline" className="mt-2">e-sign</Badge>}
                             {isCancelled && (
                               <div className="mt-2">
