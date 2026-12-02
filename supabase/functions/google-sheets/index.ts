@@ -53,7 +53,9 @@ const SITATAN_TYPES = [
   'Surat Pengantar',
   'Laporan',
   'Formulir Permintaan',
+  'Serah Terima BMN / Persediaan',
 ];
+const SITATAN_BAST_TYPE = 'Serah Terima BMN / Persediaan';
 const SITATAN_ARCHIVE_TYPES = new Set([
   'Surat Perintah/Surat Tugas',
   'Surat Dinas',
@@ -63,6 +65,7 @@ const SITATAN_ARCHIVE_TYPES = new Set([
   'Surat Keterangan',
   'Surat Pengantar',
   'Formulir Permintaan',
+  SITATAN_BAST_TYPE,
 ]);
 const SITATAN_GENERAL_SEQUENCE_TYPES = new Set([
   'Surat Dinas',
@@ -72,7 +75,12 @@ const SITATAN_GENERAL_SEQUENCE_TYPES = new Set([
   'Surat Keterangan',
   'Surat Pengantar',
   'Formulir Permintaan',
+  SITATAN_BAST_TYPE,
 ]);
+const SITATAN_BAST_TEMPLATE_IDS: Record<string, string> = {
+  Persediaan: '1SGnVu_iaMADN0utwIo79dr7QAeg8vD8j9Lu8INSWGEo',
+  BMN: '1ZWgSN30dmYeTrVK4RPadmpaj0sVWV3BYui44Ysr-F7k',
+};
 const SITATAN_TEMPLATE_IDS: Record<string, string> = {
   'Surat Keputusan': '1XKR_PWsAOjwpomZ_MJ0Yiq6oqgtwmqTGgTV12CfxtzI',
   'Surat Perintah/Surat Tugas': '1FoekMR9FbNqc-4STMCKBLS8ucEQLruMetV79oonGURA',
@@ -88,6 +96,41 @@ const SITATAN_TEMPLATE_IDS: Record<string, string> = {
 function normalizeSitatanArchiveSubcode(value: string): string {
   const subcode = value.trim();
   return /^\d{1,3}$/.test(subcode) ? subcode.padStart(3, '0') : subcode;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasNonEmptyStrings(value: unknown, fields: string[]): boolean {
+  return isRecord(value)
+    && fields.every((field) => typeof value[field] === 'string' && value[field].trim().length > 0);
+}
+
+function isValidBastFormData(formType: string, value: unknown): boolean {
+  if (!isRecord(value) || value.formType !== formType) return false;
+  if (formType === 'Persediaan') {
+    const form = value.persediaan;
+    return isRecord(form)
+      && hasNonEmptyStrings(form, [
+        'pihak1Nama', 'pihak1Jabatan', 'pihak1Nip',
+        'pihak2Nama', 'pihak2Jabatan', 'pihak2Nip',
+      ])
+      && Array.isArray(form.items)
+      && form.items.length > 0
+      && form.items.every((item) => hasNonEmptyStrings(item, ['namaBarang', 'kodeBarang', 'satuan', 'volume']));
+  }
+  if (formType === 'BMN') {
+    const form = value.bmn;
+    return isRecord(form)
+      && hasNonEmptyStrings(form, ['pihak2Nama', 'pihak2Nip', 'pihak2Jabatan'])
+      && Array.isArray(form.items)
+      && form.items.length > 0
+      && form.items.every((item) => hasNonEmptyStrings(item, [
+        'jenisBarang', 'merk', 'type', 'tahunPerolehan', 'nup',
+      ]));
+  }
+  return false;
 }
 
 async function getAccessToken() {
@@ -777,7 +820,7 @@ serve(async (req: Request) => {
         || !letterId
         || !letterType
         || !SITATAN_TYPES.some((type) => type === letterType)
-        || !SITATAN_TEMPLATE_IDS[letterType]
+        || (letterType !== SITATAN_BAST_TYPE && !SITATAN_TEMPLATE_IDS[letterType])
       ) {
         return new Response(JSON.stringify({ error: 'Permintaan unduh template Sitatan tidak valid.' }), {
           status: 400,
@@ -785,7 +828,7 @@ serve(async (req: Request) => {
         });
       }
 
-      const rowRange = encodeURIComponent(`DARI_WEB!A${rowIndex}:AE${rowIndex}`);
+      const rowRange = encodeURIComponent(`DARI_WEB!A${rowIndex}:AN${rowIndex}`);
       const rowData = await fetchGoogleSheetsWithRetry(
         `${baseUrl}/values/${rowRange}`,
         { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -804,7 +847,27 @@ serve(async (req: Request) => {
         });
       }
 
-      const templateId = SITATAN_TEMPLATE_IDS[letterType];
+      let templateId = SITATAN_TEMPLATE_IDS[letterType];
+      if (letterType === SITATAN_BAST_TYPE) {
+        const formType = String(savedRow[38] ?? '').trim();
+        let formData: unknown;
+        try {
+          formData = JSON.parse(String(savedRow[39] ?? ''));
+        } catch {
+          return new Response(JSON.stringify({ error: 'Data formulir Serah Terima pada spreadsheet tidak valid.' }), {
+            status: 409,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        if (!isValidBastFormData(formType, formData)) {
+          return new Response(JSON.stringify({ error: 'Data formulir Serah Terima belum lengkap atau tidak sesuai.' }), {
+            status: 409,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        templateId = SITATAN_BAST_TEMPLATE_IDS[formType];
+      }
+      if (!templateId) throw new Error(`Template ${letterType} tidak dikonfigurasi.`);
       const templateResponse = await fetch(
         `https://docs.google.com/document/d/${templateId}/export?format=docx`,
       );

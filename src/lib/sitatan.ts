@@ -44,6 +44,16 @@ export const SITATAN_SK_HEADERS = [
   'status_sk',
 ] as const;
 
+export const SITATAN_BAST_HEADERS = [
+  'jenis_bast',
+  'data_bast',
+] as const;
+
+export const SITATAN_BAST_TYPE = 'Serah Terima BMN / Persediaan' as const;
+
+export const SITATAN_BAST_FORM_TYPES = ['Persediaan', 'BMN'] as const;
+export type SitatanBastFormType = (typeof SITATAN_BAST_FORM_TYPES)[number];
+
 export const SITATAN_TYPES = [
   'Surat Keputusan',
   'Surat Perintah/Surat Tugas',
@@ -55,9 +65,137 @@ export const SITATAN_TYPES = [
   'Surat Pengantar',
   'Laporan',
   'Formulir Permintaan',
+  SITATAN_BAST_TYPE,
 ] as const;
 
 export type SitatanType = (typeof SITATAN_TYPES)[number];
+
+export interface SitatanBastPersediaanItem {
+  namaBarang: string;
+  kodeBarang: string;
+  satuan: string;
+  volume: string;
+}
+
+export interface SitatanBastBMNItem {
+  jenisBarang: string;
+  merk: string;
+  type: string;
+  tahunPerolehan: string;
+  nup: string;
+}
+
+export interface SitatanBastPersediaanData {
+  pihak1Nama: string;
+  pihak1Jabatan: string;
+  pihak1Nip: string;
+  pihak2Nama: string;
+  pihak2Jabatan: string;
+  pihak2Nip: string;
+  items: SitatanBastPersediaanItem[];
+}
+
+export interface SitatanBastBMNData {
+  pihak2Nama: string;
+  pihak2Nip: string;
+  pihak2Jabatan: string;
+  items: SitatanBastBMNItem[];
+}
+
+export interface SitatanBastFormData {
+  formType: SitatanBastFormType;
+  persediaan: SitatanBastPersediaanData;
+  bmn: SitatanBastBMNData;
+}
+
+export const emptySitatanBastFormData = (
+  formType: SitatanBastFormType = 'Persediaan',
+): SitatanBastFormData => ({
+  formType,
+  persediaan: {
+    pihak1Nama: '',
+    pihak1Jabatan: '',
+    pihak1Nip: '',
+    pihak2Nama: '',
+    pihak2Jabatan: '',
+    pihak2Nip: '',
+    items: [{ namaBarang: '', kodeBarang: '', satuan: '', volume: '' }],
+  },
+  bmn: {
+    pihak2Nama: '',
+    pihak2Nip: '',
+    pihak2Jabatan: '',
+    items: [{ jenisBarang: '', merk: '', type: '', tahunPerolehan: '', nup: '' }],
+  },
+});
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSitatanBastFormType(value: unknown): value is SitatanBastFormType {
+  return SITATAN_BAST_FORM_TYPES.some((formType) => formType === value);
+}
+
+function isSitatanBastFormData(
+  value: unknown,
+  formType: string,
+): value is SitatanBastFormData {
+  if (!isRecord(value) || !isSitatanBastFormType(formType) || value.formType !== formType) {
+    return false;
+  }
+  const persediaan = value.persediaan;
+  const bmn = value.bmn;
+  if (
+    !isRecord(persediaan)
+    || typeof persediaan.pihak1Nama !== 'string'
+    || typeof persediaan.pihak1Jabatan !== 'string'
+    || typeof persediaan.pihak1Nip !== 'string'
+    || typeof persediaan.pihak2Nama !== 'string'
+    || typeof persediaan.pihak2Jabatan !== 'string'
+    || typeof persediaan.pihak2Nip !== 'string'
+    || !Array.isArray(persediaan.items)
+    || !persediaan.items.length
+    || !persediaan.items.every((item) => isRecord(item)
+      && typeof item.namaBarang === 'string'
+      && typeof item.kodeBarang === 'string'
+      && typeof item.satuan === 'string'
+      && typeof item.volume === 'string')
+    || !isRecord(bmn)
+    || typeof bmn.pihak2Nama !== 'string'
+    || typeof bmn.pihak2Nip !== 'string'
+    || typeof bmn.pihak2Jabatan !== 'string'
+    || !Array.isArray(bmn.items)
+    || !bmn.items.length
+    || !bmn.items.every((item) => isRecord(item)
+      && typeof item.jenisBarang === 'string'
+      && typeof item.merk === 'string'
+      && typeof item.type === 'string'
+      && typeof item.tahunPerolehan === 'string'
+      && typeof item.nup === 'string')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function parseSitatanBastFormData(
+  formTypeValue: string,
+  dataValue: string,
+): SitatanBastFormData {
+  let value: unknown;
+  try {
+    value = JSON.parse(dataValue);
+  } catch {
+    throw new Error('Data formulir Serah Terima pada DARI_WEB tidak valid.');
+  }
+
+  if (!isSitatanBastFormData(value, formTypeValue)) {
+    throw new Error('Struktur data formulir Serah Terima pada DARI_WEB tidak sesuai.');
+  }
+
+  return value;
+}
 
 export function isSitatanType(value: string): value is SitatanType {
   return (SITATAN_TYPES as readonly string[]).includes(value);
@@ -111,6 +249,7 @@ export interface SitatanRecord {
   changeReason: string;
   changeScope: 'Sebagian' | 'Seluruh' | '';
   skStatus: string;
+  bastFormData: SitatanBastFormData | null;
   rowIndex: number;
 }
 
@@ -142,6 +281,7 @@ export interface SitatanDraft {
   changeReason: string;
   changeScope: 'Sebagian' | 'Seluruh' | '';
   skStatus: string;
+  bastFormData: SitatanBastFormData | null;
 }
 
 interface NumberRule {
@@ -170,6 +310,7 @@ const NUMBER_RULES: Record<SitatanType, NumberRule> = {
   'Surat Pengantar': { prefix: '', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
   'Laporan': { prefix: '', padding: 3, includeUnit: false, includeArchive: false, includeYear: false },
   'Formulir Permintaan': { prefix: 'B-', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
+  [SITATAN_BAST_TYPE]: { prefix: '', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
 };
 
 export const SITATAN_UNIT_CODE = '3210';
@@ -226,13 +367,27 @@ export function parseSitatanRows(values: string[][]): SitatanRecord[] {
   if (hasSKMetadataHeaders && SITATAN_SK_HEADERS.some((header, index) => skHeaders[index] !== header)) {
     throw new Error('Header metadata Surat Keputusan pada kolom AF:AL tidak sesuai.');
   }
+  const bastHeaders = values[0]?.slice(
+    SITATAN_HEADERS.length + SITATAN_SK_HEADERS.length,
+    SITATAN_HEADERS.length + SITATAN_SK_HEADERS.length + SITATAN_BAST_HEADERS.length,
+  ).map((value) => value.trim().toLowerCase()) ?? [];
+  const hasBastMetadataHeaders = bastHeaders.some(Boolean);
+  if (hasBastMetadataHeaders && SITATAN_BAST_HEADERS.some((header, index) => bastHeaders[index] !== header)) {
+    throw new Error('Header metadata Serah Terima pada kolom AM:AN tidak sesuai.');
+  }
 
   return values.slice(1).flatMap((row, index) => {
     const id = row[0]?.trim();
     const type = row[2]?.trim();
     if (!id || !type || !isSitatanType(type)) return [];
+    if (type === SITATAN_BAST_TYPE && !hasBastMetadataHeaders) {
+      throw new Error('Header metadata Serah Terima pada kolom AM:AN belum tersedia.');
+    }
     const skActionValue = hasSKMetadataHeaders ? row[31]?.trim() : '';
     const status = row[27]?.trim() || 'Aktif';
+    const bastFormData = type === SITATAN_BAST_TYPE
+      ? parseSitatanBastFormData(row[38]?.trim() ?? '', row[39]?.trim() ?? '')
+      : null;
 
     return [{
       id,
@@ -282,6 +437,7 @@ export function parseSitatanRows(values: string[][]): SitatanRecord[] {
         ? hasSKMetadataHeaders ? row[37]?.trim() || (status.toLocaleLowerCase('id') === 'batal' ? 'Dibatalkan' : 'Berlaku')
           : status.toLocaleLowerCase('id') === 'batal' ? 'Dibatalkan' : 'Berlaku'
         : '',
+      bastFormData,
       rowIndex: index + 2,
     }];
   });

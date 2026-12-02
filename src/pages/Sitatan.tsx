@@ -26,6 +26,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Combobox } from '@/components/ui/combobox';
 import { Person, PersonMultiSelect } from '@/components/PersonMultiSelect';
 import { SuratKeputusanFields } from '@/components/sitatan/SuratKeputusanFields';
+import { SerahTerimaFields } from '@/components/sitatan/SerahTerimaFields';
 import {
   Dialog,
   DialogContent,
@@ -47,8 +48,11 @@ import { supabase } from '@/integrations/supabase/client';
 import { generateNextDocumentId, getNextSequenceNumberFromSheet, monthlyPrefix } from '@/utils/document-id';
 import {
   ArchiveClassification,
+  SITATAN_BAST_HEADERS,
+  SITATAN_BAST_TYPE,
   SITATAN_HEADERS,
   SITATAN_TYPES,
+  emptySitatanBastFormData,
   SitatanDraft,
   SitatanRecord,
   SitatanType,
@@ -56,11 +60,15 @@ import {
   formatSitatanNumber,
   isSitatanType,
   normalizeArchiveSubcode,
+  SitatanBastFormData,
   parseArchiveRows,
   parseSitatanRows,
   requiresArchiveCode,
 } from '@/lib/sitatan';
-import { renderSitatanDocxTemplate } from '@/lib/sitatan-template';
+import {
+  getSitatanBastDatePlaceholders,
+  renderSitatanDocxTemplate,
+} from '@/lib/sitatan-template';
 import {
   SKGeneratorRecord,
   SKMasterActivity,
@@ -87,6 +95,7 @@ const ARCHIVE_SELECTOR_TYPES = new Set<SitatanType>([
   'Surat Keterangan',
   'Surat Pengantar',
   'Formulir Permintaan',
+  SITATAN_BAST_TYPE,
 ]);
 const TEMPLATE_TYPES = new Set<SitatanType>(SITATAN_TYPES.filter((type) => type !== 'Formulir Permintaan'));
 const NATURE_REQUIRED_TYPES = new Set<SitatanType>([
@@ -156,6 +165,7 @@ const emptyDraft = (type: SitatanType = 'Surat Dinas'): SitatanDraft => ({
   changeReason: '',
   changeScope: '',
   skStatus: '',
+  bastFormData: type === SITATAN_BAST_TYPE ? emptySitatanBastFormData() : null,
 });
 
 function displayDate(value: string): string {
@@ -263,6 +273,13 @@ function createSheetRow(
       draft.skStatus,
     );
   }
+  if (draft.type === SITATAN_BAST_TYPE) {
+    row.push(...SITATAN_SK_HEADERS.map(() => ''));
+    row.push(
+      draft.bastFormData?.formType ?? '',
+      draft.bastFormData ? JSON.stringify(draft.bastFormData) : '',
+    );
+  }
   return row;
 }
 
@@ -358,6 +375,8 @@ function draftFromRecord(record: SitatanRecord, skRecord?: SKGeneratorRecord): S
     changeReason: record.changeReason,
     changeScope: record.changeScope,
     skStatus: record.skStatus,
+    bastFormData: record.bastFormData
+      ?? (record.type === SITATAN_BAST_TYPE ? emptySitatanBastFormData() : null),
   };
 }
 
@@ -368,6 +387,35 @@ async function writeSheet(body: Record<string, unknown>, sessionToken: string): 
   if (error) throw error;
   if (data?.error) throw new Error(String(data.error));
   return data;
+}
+
+async function ensureSitatanBastHeaders(spreadsheetId: string, sessionToken: string): Promise<void> {
+  const { values } = await readSheetValues({
+    spreadsheetId,
+    range: 'DARI_WEB!AM:AN',
+    preferSupabase: true,
+    sessionToken,
+    module: 'sitatan',
+  });
+  const headers = values[0] ?? [];
+  if (SITATAN_BAST_HEADERS.every((header, index) => headers[index]?.trim().toLowerCase() === header)) {
+    return;
+  }
+  if (headers.some((header) => header.trim())) {
+    throw new Error('Kolom AM:AN pada DARI_WEB sudah digunakan. Periksa header sebelum mengaktifkan metadata Serah Terima.');
+  }
+  if (values.slice(1).some((row) => row.some((value) => value.trim()))) {
+    throw new Error('Kolom AM:AN DARI_WEB berisi data tanpa header; periksa isi kolom sebelum menambahkan metadata Serah Terima.');
+  }
+
+  await writeSheet({
+    spreadsheetId,
+    operation: 'update',
+    range: 'DARI_WEB!AM1:AN1',
+    values: [[...SITATAN_BAST_HEADERS]],
+    valueInputOption: 'RAW',
+    module: 'sitatan',
+  }, sessionToken);
 }
 
 async function ensureSitatanSKHeaders(spreadsheetId: string, sessionToken: string): Promise<void> {
@@ -575,7 +623,7 @@ export default function Sitatan() {
       const [letterResult, archiveResult] = await Promise.all([
         readSheetValues({
           spreadsheetId: sitatanSpreadsheetId,
-          range: 'DARI_WEB!A:AL',
+          range: 'DARI_WEB!A:AN',
           preferSupabase: true,
           sessionToken: user.sitatanToken,
           module: 'sitatan',
@@ -970,7 +1018,7 @@ export default function Sitatan() {
         throw new Error('Template Word yang diterima kosong atau formatnya tidak sesuai.');
       }
 
-      const placeholders = {
+      const placeholders: Record<string, string> = {
         Nomor: record.number,
         Tanggal: displayDate(record.date),
         isi_surat: record.body,
@@ -981,7 +1029,36 @@ export default function Sitatan() {
         kepada: record.recipient,
         sifat: record.nature,
       };
-      const documentBlob = await renderSitatanDocxTemplate(data, placeholders);
+      let bast: { formData: SitatanBastFormData } | undefined;
+      if (record.type === SITATAN_BAST_TYPE) {
+        if (!record.bastFormData) {
+          throw new Error('Data formulir Serah Terima belum tersedia pada spreadsheet.');
+        }
+        const bastDate = getSitatanBastDatePlaceholders(record.date);
+        Object.assign(placeholders, {
+          hari: bastDate.hari,
+          'tanggal huruf': bastDate['tanggal huruf'],
+          tanggal: bastDate.tanggal,
+        });
+        if (record.bastFormData.formType === 'Persediaan') {
+          Object.assign(placeholders, {
+            pihak1: record.bastFormData.persediaan.pihak1Nama,
+            jabatan1: record.bastFormData.persediaan.pihak1Jabatan,
+            nip1: record.bastFormData.persediaan.pihak1Nip,
+            pihak2: record.bastFormData.persediaan.pihak2Nama,
+            jabatan2: record.bastFormData.persediaan.pihak2Jabatan,
+            nip2: record.bastFormData.persediaan.pihak2Nip,
+          });
+        } else {
+          Object.assign(placeholders, {
+            pihak2: record.bastFormData.bmn.pihak2Nama,
+            nip2: record.bastFormData.bmn.pihak2Nip,
+            jabatan2: record.bastFormData.bmn.pihak2Jabatan,
+          });
+        }
+        bast = { formData: record.bastFormData };
+      }
+      const documentBlob = await renderSitatanDocxTemplate(data, placeholders, bast);
       const downloadUrl = URL.createObjectURL(documentBlob);
       const link = document.createElement('a');
       const fileName = `${record.type}_${record.number}`
@@ -1026,9 +1103,44 @@ export default function Sitatan() {
       });
       return;
     }
-    if (draft.type !== 'Surat Keputusan' && !draft.body.trim()) {
+    if (draft.type !== 'Surat Keputusan' && draft.type !== SITATAN_BAST_TYPE && !draft.body.trim()) {
       toast({ title: 'Isi Surat wajib diisi', variant: 'destructive' });
       return;
+    }
+    if (draft.type === SITATAN_BAST_TYPE) {
+      const bastData = draft.bastFormData;
+      if (!bastData) {
+        toast({ title: 'Data Serah Terima belum lengkap', description: 'Pilih formulir dan lengkapi data barang.', variant: 'destructive' });
+        return;
+      }
+      const requiredFields = bastData.formType === 'Persediaan'
+        ? [
+          bastData.persediaan.pihak1Nama,
+          bastData.persediaan.pihak1Jabatan,
+          bastData.persediaan.pihak1Nip,
+          bastData.persediaan.pihak2Nama,
+          bastData.persediaan.pihak2Jabatan,
+          bastData.persediaan.pihak2Nip,
+          ...bastData.persediaan.items.flatMap((item) => [
+            item.namaBarang, item.kodeBarang, item.satuan, item.volume,
+          ]),
+        ]
+        : [
+          bastData.bmn.pihak2Nama,
+          bastData.bmn.pihak2Nip,
+          bastData.bmn.pihak2Jabatan,
+          ...bastData.bmn.items.flatMap((item) => [
+            item.jenisBarang, item.merk, item.type, item.tahunPerolehan, item.nup,
+          ]),
+        ];
+      if (requiredFields.some((value) => !value.trim())) {
+        toast({
+          title: 'Lengkapi data Serah Terima',
+          description: 'Seluruh data pihak dan kolom barang pada formulir terpilih wajib diisi.',
+          variant: 'destructive',
+        });
+        return;
+      }
     }
     if (draft.type === 'Surat Keputusan') {
       const details = draft.skDetails;
@@ -1175,6 +1287,9 @@ export default function Sitatan() {
       if (registryDraft.type === 'Surat Keputusan') {
         await ensureSitatanSKHeaders(sitatanSpreadsheetId, user.sitatanToken);
       }
+      if (registryDraft.type === SITATAN_BAST_TYPE) {
+        await ensureSitatanBastHeaders(sitatanSpreadsheetId, user.sitatanToken);
+      }
 
       if (editing) {
         const record = {
@@ -1197,6 +1312,12 @@ export default function Sitatan() {
           updates.push({
             range: `DARI_WEB!AF${editing.rowIndex}:AL${editing.rowIndex}`,
             values: [updateRow.slice(31, 38)],
+          });
+        }
+        if (registryDraft.type === SITATAN_BAST_TYPE) {
+          updates.push({
+            range: `DARI_WEB!AM${editing.rowIndex}:AN${editing.rowIndex}`,
+            values: [updateRow.slice(38, 40)],
           });
         }
         if (editing.status.toLocaleLowerCase('id') === 'batal') {
@@ -1294,7 +1415,10 @@ export default function Sitatan() {
         }
         const row = createSheetRow(recordDraft, record);
         const expectedColumns = SITATAN_HEADERS.length
-          + (registryDraft.type === 'Surat Keputusan' ? SITATAN_SK_HEADERS.length : 0);
+          + (registryDraft.type === 'Surat Keputusan' || registryDraft.type === SITATAN_BAST_TYPE
+            ? SITATAN_SK_HEADERS.length
+            : 0)
+          + (registryDraft.type === SITATAN_BAST_TYPE ? SITATAN_BAST_HEADERS.length : 0);
         if (row.length !== expectedColumns) {
           throw new Error('Struktur data surat tidak sesuai dengan header spreadsheet.');
         }
@@ -1302,7 +1426,9 @@ export default function Sitatan() {
           await writeSheet({
             spreadsheetId: sitatanSpreadsheetId,
             operation: 'append',
-            range: registryDraft.type === 'Surat Keputusan' ? 'DARI_WEB!A:AL' : 'DARI_WEB!A:AE',
+            range: registryDraft.type === SITATAN_BAST_TYPE
+              ? 'DARI_WEB!A:AN'
+              : registryDraft.type === 'Surat Keputusan' ? 'DARI_WEB!A:AL' : 'DARI_WEB!A:AE',
             values: [row],
             module: 'sitatan',
           }, user.sitatanToken);
@@ -1331,7 +1457,7 @@ export default function Sitatan() {
               await loadData();
               const { values } = await readSheetValues({
                 spreadsheetId: sitatanSpreadsheetId,
-                range: 'DARI_WEB!A:AL',
+                range: 'DARI_WEB!A:AN',
                 preferSupabase: true,
                 sessionToken: user.sitatanToken,
                 module: 'sitatan',
@@ -1937,6 +2063,7 @@ export default function Sitatan() {
                     changeReason: '',
                     changeScope: '',
                     skStatus: '',
+                    bastFormData: value === SITATAN_BAST_TYPE ? emptySitatanBastFormData() : null,
                     notes: value === 'Nota Dinas/Memorandum' ? '' : current.notes,
                     ...archiveDefaultsForType(value),
                     nature: '',
@@ -2099,6 +2226,14 @@ export default function Sitatan() {
                 masterActivities={skMasterActivities}
                 masterLoading={skMasterLoading}
                 masterError={skMasterError}
+              />
+            ) : draft.type === SITATAN_BAST_TYPE ? (
+              <SerahTerimaFields
+                data={draft.bastFormData ?? emptySitatanBastFormData()}
+                onChange={(bastFormData) => setDraft((current) => ({ ...current, bastFormData }))}
+                organikPeople={organikData ?? []}
+                organikLoading={organikLoading}
+                organikError={organikError ?? ''}
               />
             ) : (
               <div className="space-y-2 sm:col-span-2">

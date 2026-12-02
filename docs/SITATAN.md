@@ -5,7 +5,7 @@ Sitatan is the outgoing-letter registry under **Umum**. It is separate from the 
 ## Data source
 
 - Spreadsheet: `31 - SURAT KELUAR`
-- Letter rows: `DARI_WEB!A:AE`
+- Letter rows: `DARI_WEB!A:AN`
 - Archive hierarchy: `master_arsip!A:F`
 - The archive `prefix` column carries OneGate's hierarchy indentation and is displayed before each classification code.
 - Sitatan writes use Google Sheets `RAW` input so archive subcodes such as `001` retain leading zeros.
@@ -17,24 +17,25 @@ When no signed Sitatan session is available and the spreadsheet is still public,
 
 ## Numbering
 
-Archive-classified letters share a serial sequence by year, archive code, and archive subcode, regardless of letter type. This prevents a repeated serial for the same archive classification while allowing the same serial for a different classification. Surat Keputusan and Laporan keep independent per-type sequences. Types configured for three-digit numbering pad the displayed serial to at least three digits. Before a number is appended to the Sheet, the backend reserves it under a database transaction lock, so concurrent users in the same series receive different serials. New reservations are kept in `sitatan_number_series_reservations`; older reservations remain in `sitatan_number_reservations`. Cancelled serials remain in the Sheet and are never reused. If a save fails after a reservation, that serial remains consumed.
+Surat Perintah/Surat Tugas uses its own annual sequence. Surat Keputusan and Laporan keep independent per-type sequences. Surat Dinas, Nota Dinas/Memorandum, both Undangan types, Surat Keterangan, Surat Pengantar, Formulir Permintaan, and Serah Terima BMN / Persediaan share one annual sequence, regardless of archive classification. The selected archive classification remains part of the displayed number for archive-classified types. Before a number is appended to the Sheet, the backend reserves it under a database transaction lock, so concurrent users in the same series receive different serials. New reservations are kept in `sitatan_number_series_reservations`; older reservations remain in `sitatan_number_reservations`. Cancelled serials remain in the Sheet and are never reused. If a save fails after a reservation, that serial remains consumed.
 
 | Jenis surat | Number format |
 | --- | --- |
 | Surat Keputusan | `{serial}` |
-| Surat Perintah/Surat Tugas | `B-{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
-| Surat Dinas | `B-{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
+| Surat Perintah/Surat Tugas | `{B-, T-, or R-}{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
+| Surat Dinas | `{B-, T-, or R-}{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
 | Nota Dinas/Memorandum | `Nomor{serial}/3210/{kode}.{subkode}/{year}` |
-| Surat Undangan Intern | `B-{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
-| Surat Undangan Ekstern | `B-{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
+| Surat Undangan Intern | `{B-, T-, or R-}{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
+| Surat Undangan Ekstern | `{B-, T-, or R-}{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
 | Surat Keterangan | `{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
 | Surat Pengantar | `{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
 | Laporan | `{serial padded to 3 digits}` |
 | Formulir Permintaan | `B-{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
+| Serah Terima BMN / Persediaan | `{serial padded to 3 digits}/3210/{kode}.{subkode}/{year}` |
 
 ## Surat Sisip dates
 
-The Surat Sisip option is available for all ten letter types. When enabled, the letter date can be selected from January 1 of the current numbering year through today; otherwise, a new letter uses today's date. Editing a non-insert letter preserves its saved date. Number reservations continue to use the current year.
+The Surat Sisip option is available for all eleven letter types. When enabled, the letter date can be selected from January 1 of the current numbering year through today; otherwise, a new letter uses today's date. Editing a non-insert letter preserves its saved date. Number reservations continue to use the current year.
 
 ## Surat Keputusan generator
 
@@ -46,12 +47,13 @@ The generator row maps the three-digit SiTaTaN number to `no_sk` (column C) as t
 
 - The action column offers a `.docx` download for each type with a configured Google Docs template. Formulir Permintaan displays **Gunakan BOS** instead.
 - Downloads use the saved row's number and date, plus its available body, destination, date range, subject, recipient, and nature fields. Every occurrence of a supported placeholder is replaced; the source Google Doc is not modified.
-- Supported placeholders are `<<Nomor>>`, `<<Tanggal>>`, `<<isi_surat>>`, `<<tempat_tujuan>>`, `<<tanggal_mulai>>`, `<<tanggal_selesai>>`, `<<perihal>>`, `<<kepada>>`, and `<<sifat>>`.
+- Serah Terima BMN / Persediaan stores the selected form and item rows in `DARI_WEB!AM:AN`. Its Persediaan and BMN templates use the saved party details and date; each entered item becomes one row in the output table.
+- Serah Terima placeholders include `<<hari>>`, `<<tanggal huruf>>`, and the applicable party fields (`<<pihak1>>`, `<<jabatan1>>`, `<<nip1>>`, `<<pihak2>>`, `<<jabatan2>>`, `<<nip2>>`). Item table placeholders are expanded from the saved list. Other template placeholders are `<<Nomor>>`, `<<Tanggal>>`, `<<isi_surat>>`, `<<tempat_tujuan>>`, `<<tanggal_mulai>>`, `<<tanggal_selesai>>`, `<<perihal>>`, `<<kepada>>`, and `<<sifat>>`.
 - The configured Google Docs links must remain accessible through their sharing links for the Edge Function to export them as `.docx`.
 
 ## Supabase function
 
-Apply the database migration and deploy the updated `google-sheets` Edge Function before using Sitatan. The function issues a short-lived signed session for logged-in users belonging to Satker 3210, requires that session for reads and writes to the Sitatan spreadsheet, and reserves numbers atomically by archive classification:
+Apply the database migration and deploy the updated `google-sheets` Edge Function before using Sitatan. The function issues a short-lived signed session for logged-in users belonging to Satker 3210, requires that session for reads and writes to the Sitatan spreadsheet, and reserves numbers atomically by annual series:
 
 ```powershell
 supabase db push
