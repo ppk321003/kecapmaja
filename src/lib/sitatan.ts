@@ -146,19 +146,26 @@ export interface SitatanDraft {
 
 interface NumberRule {
   prefix: string;
+  prefixFromNature?: boolean;
   padding: number;
   includeUnit: boolean;
   includeArchive: boolean;
   includeYear: boolean;
 }
 
+const NATURE_NUMBER_PREFIXES: Record<string, string> = {
+  Biasa: 'B',
+  Terbatas: 'T',
+  Rahasia: 'R',
+};
+
 const NUMBER_RULES: Record<SitatanType, NumberRule> = {
   'Surat Keputusan': { prefix: '', padding: 3, includeUnit: false, includeArchive: false, includeYear: false },
-  'Surat Perintah/Surat Tugas': { prefix: 'B-', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
-  'Surat Dinas': { prefix: 'B-', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
+  'Surat Perintah/Surat Tugas': { prefix: '', prefixFromNature: true, padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
+  'Surat Dinas': { prefix: '', prefixFromNature: true, padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
   'Nota Dinas/Memorandum': { prefix: 'Nomor', padding: 0, includeUnit: true, includeArchive: true, includeYear: true },
-  'Surat Undangan Intern': { prefix: 'B-', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
-  'Surat Undangan Ekstern': { prefix: 'B-', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
+  'Surat Undangan Intern': { prefix: '', prefixFromNature: true, padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
+  'Surat Undangan Ekstern': { prefix: '', prefixFromNature: true, padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
   'Surat Keterangan': { prefix: '', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
   'Surat Pengantar': { prefix: '', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
   'Laporan': { prefix: '', padding: 3, includeUnit: false, includeArchive: false, includeYear: false },
@@ -181,10 +188,17 @@ export function formatSitatanNumber(
   year: string,
   code: string,
   subcode: string,
+  nature: string,
 ): string {
   const rule = NUMBER_RULES[type];
   const serialText = String(serial).padStart(rule.padding, '0');
-  const parts = [`${rule.prefix}${serialText}`];
+  let prefix = rule.prefix;
+  if (rule.prefixFromNature) {
+    const naturePrefix = NATURE_NUMBER_PREFIXES[nature];
+    if (!naturePrefix) throw new Error('Sifat surat wajib dipilih untuk membuat nomor surat.');
+    prefix = `${naturePrefix}-`;
+  }
+  const parts = [`${prefix}${serialText}`];
 
   if (rule.includeUnit) parts.push(SITATAN_UNIT_CODE);
   if (rule.includeArchive) {

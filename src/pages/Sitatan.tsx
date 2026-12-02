@@ -1250,6 +1250,7 @@ export default function Sitatan() {
           year,
           registryDraft.archiveCode,
           registryDraft.archiveSubcode,
+          registryDraft.nature,
         );
         const record = {
           id: crypto.randomUUID(),
