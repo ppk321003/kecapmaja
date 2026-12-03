@@ -4,9 +4,10 @@ import { readSheetValues } from "@/lib/sheets-read";
 interface UseDocumentDataProps {
   sheetId: string;
   sheetName: string;
+  refetchInterval?: number | false;
 }
 
-export function useDocumentData({ sheetId, sheetName }: UseDocumentDataProps) {
+export function useDocumentData({ sheetId, sheetName, refetchInterval }: UseDocumentDataProps) {
   return useQuery({
     queryKey: ["document-data", sheetId, sheetName],
     queryFn: async () => {
@@ -69,6 +70,7 @@ export function useDocumentData({ sheetId, sheetName }: UseDocumentDataProps) {
       });
     },
     refetchOnWindowFocus: false,
+    refetchInterval,
     staleTime: 60000,
   });
 }

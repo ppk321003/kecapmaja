@@ -10,9 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
-import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { FunctionsHttpError } from "@supabase/supabase-js";
 import { toast } from "@/components/ui/use-toast";
 import {
   BAPP_BAST_BAP_SHEET_NAME,
@@ -58,27 +56,6 @@ const formatIndonesianDateTime = (value: unknown): string => {
   return `${hour}:${minute} - ${datePart}`;
 };
 
-const getFunctionErrorMessage = async (error: unknown): Promise<string> => {
-  if (error instanceof FunctionsHttpError) {
-    const response = error.context;
-    try {
-      const payload: unknown = await response.clone().json();
-      if (
-        typeof payload === 'object'
-        && payload !== null
-        && 'error' in payload
-        && typeof payload.error === 'string'
-      ) {
-        return `${payload.error} (HTTP ${response.status})`;
-      }
-    } catch {
-      // Fall back to the SDK error when the response is not JSON.
-    }
-  }
-
-  return error instanceof Error ? error.message : 'Google Doc tidak dapat dibuat.';
-};
-
 // Helper function to check if link is valid
 const isValidLink = (value: any): boolean => {
   if (!value || typeof value !== 'string') return false;
@@ -112,8 +89,6 @@ const DownloadDokumen = () => {
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
   const [downloadingBappId, setDownloadingBappId] = useState<string | null>(null);
-  const [linkingBappId, setLinkingBappId] = useState<string | null>(null);
-  const { user } = useAuth();
   const satkerContext = useSatkerConfigContext();
   const navigate = useNavigate();
 
@@ -165,82 +140,7 @@ const DownloadDokumen = () => {
     }
   };
 
-  const ensureBappGoogleDocLinkHeader = async () => {
-    const { data, error } = await supabase.functions.invoke<{ values?: unknown[][] }>('google-sheets', {
-      body: {
-        operation: 'read',
-        spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-        range: `${BAPP_BAST_BAP_SHEET_NAME}!A1:AK1`,
-      },
-    });
-    if (error) throw error;
-
-    const headers = data?.values?.[0] ?? [];
-    const linkHeader = String(headers[36] ?? '').trim();
-    if (linkHeader && linkHeader !== BAPP_BAST_BAP_LINK_HEADER) {
-      throw new Error('Kolom AK pada Sheet1 sudah digunakan dengan header lain.');
-    }
-    if (!linkHeader) {
-      const { error: headerError } = await supabase.functions.invoke('google-sheets', {
-        body: {
-          operation: 'update',
-          spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-          range: `${BAPP_BAST_BAP_SHEET_NAME}!AK1`,
-          valueInputOption: 'RAW',
-          values: [[BAPP_BAST_BAP_LINK_HEADER]],
-        },
-      });
-      if (headerError) throw headerError;
-    }
-
-    if (String(headers[28] ?? '').trim() === 'Hasil Pemeriksaan (JSON)') {
-      const { error: legacyHeaderError } = await supabase.functions.invoke('google-sheets', {
-        body: {
-          operation: 'update',
-          spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-          range: `${BAPP_BAST_BAP_SHEET_NAME}!AC1`,
-          valueInputOption: 'RAW',
-          values: [['Pemeriksaan BAPP (Legacy JSON)']],
-        },
-      });
-      if (legacyHeaderError) throw legacyHeaderError;
-    }
-  };
-
-  const saveBappGoogleDocLink = async (rowId: string, url: string) => {
-    const { data, error } = await supabase.functions.invoke<{ values?: unknown[][] }>('google-sheets', {
-      body: {
-        operation: 'read',
-        spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-        range: `${BAPP_BAST_BAP_SHEET_NAME}!A:AK`,
-      },
-    });
-    if (error) throw error;
-
-    const rows = data?.values ?? [];
-    const rowIndex = rows.findIndex((values, index) =>
-      index > 0 && String(values[0] ?? '').trim() === rowId,
-    );
-    if (rowIndex < 1) {
-      throw new Error('Rekam data tidak ditemukan di Sheet1; file berhasil dibuat tetapi tautannya belum dapat disimpan.');
-    }
-
-    const sheetRowNumber = rowIndex + 1;
-    const { error: updateError } = await supabase.functions.invoke('google-sheets', {
-      body: {
-        operation: 'update',
-        spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-        range: `${BAPP_BAST_BAP_SHEET_NAME}!AK${sheetRowNumber}`,
-        valueInputOption: 'RAW',
-        values: [[url]],
-      },
-    });
-    if (updateError) {
-      throw new Error(`File berhasil dibuat, tetapi tautan tidak tersimpan di Sheet1: ${updateError.message}`);
-    }
-  };
-
-  const openBappGoogleDoc = async (row: Record<string, unknown>) => {
+  const openBappGoogleDoc = (row: Record<string, unknown>) => {
     const existingUrl = String(row[BAPP_BAST_BAP_LINK_HEADER] ?? '').trim();
     if (isValidLink(existingUrl)) {
       if (!window.open(existingUrl, '_blank', 'noopener,noreferrer')) {
@@ -249,78 +149,17 @@ const DownloadDokumen = () => {
       return;
     }
 
-    const rowId = String(row.ID ?? '').trim();
-    if (!rowId) {
-      toast({ title: 'Tidak dapat membuka Google Doc', description: 'ID rekam data tidak ditemukan.', variant: 'destructive' });
-      return;
-    }
-
-    const popup = window.open('about:blank', '_blank');
-    if (!popup) {
-      toast({ title: 'Pop-up diblokir', description: 'Izinkan pop-up untuk membuka Google Doc hasil generate.', variant: 'destructive' });
-      return;
-    }
-
-    setLinkingBappId(rowId);
-    try {
-      await ensureBappGoogleDocLinkHeader();
-      const { record, documentBlob, fileName } = await generateBappDocument(row);
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result !== 'string') {
-            reject(new Error('Dokumen tidak dapat disiapkan untuk diunggah ke Drive.'));
-            return;
-          }
-          const separatorIndex = reader.result.indexOf(',');
-          if (separatorIndex < 0) {
-            reject(new Error('Format dokumen untuk unggahan ke Drive tidak valid.'));
-            return;
-          }
-          resolve(reader.result.slice(separatorIndex + 1));
-        };
-        reader.onerror = () => reject(reader.error ?? new Error('Dokumen gagal dibaca untuk diunggah ke Drive.'));
-        reader.readAsDataURL(documentBlob);
-      });
-      const { data: createdFile, error: uploadError } = await supabase.functions.invoke<{
-        id: string;
-        webViewLink: string;
-      }>('google-sheets', {
-        body: {
-          operation: 'bapp-bast-bap-create-google-doc',
-          spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-          sessionToken: user?.sitatanToken,
-          fileName,
-          docxBase64: base64,
-        },
-      });
-      if (uploadError) throw uploadError;
-      if (!createdFile?.id || !isValidLink(createdFile.webViewLink)) {
-        throw new Error('Google Doc berhasil diproses tetapi tautannya tidak diterima.');
-      }
-
-      popup.location.replace(createdFile.webViewLink);
-      try {
-        await saveBappGoogleDocLink(rowId, createdFile.webViewLink);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Tautan file tidak berhasil disimpan.';
-        console.error('[BAPP/BAST/BAP] Google Doc dibuat tetapi link Sheet gagal diperbarui:', error);
-        toast({ title: 'Google Doc berhasil dibuat', description: message, variant: 'destructive' });
-        return;
-      }
-
-      toast({
-        title: 'Google Doc berhasil dibuat',
-        description: `${record.numbers.bapp} tersimpan di folder output dan tautannya dicatat pada Sheet1.`,
-      });
-    } catch (error) {
-      popup.close();
-      const message = await getFunctionErrorMessage(error);
-      console.error('[BAPP/BAST/BAP] Gagal membuat Google Doc:', error);
-      toast({ title: 'Gagal membuat Google Doc', description: message, variant: 'destructive' });
-    } finally {
-      setLinkingBappId(null);
-    }
+    const status = String(row['Status Generator'] ?? row['Generated'] ?? '').trim();
+    const hasError = /^Error:/i.test(status);
+    toast({
+      title: hasError ? 'Google Doc gagal dibuat' : 'Google Doc sedang diproses',
+      description: hasError
+        ? status
+        : status.toLowerCase() === 'generated'
+          ? 'Status Generated sudah tercatat, tetapi tautan AK belum tersedia. Muat ulang daftar atau hubungi admin.'
+          : 'Apps Script memeriksa antrean otomatis. Daftar ini diperbarui berkala; coba buka lagi setelah status Generated.',
+      ...(hasError ? { variant: 'destructive' as const } : {}),
+    });
   };
 
   // Mapping of document IDs to form URLs and display names
@@ -395,7 +234,7 @@ const DownloadDokumen = () => {
           size="icon"
           aria-label={`Unduh BAPP, BAST, dan BAP ${row?.['Nomor BAPP'] ?? ''}`}
           title={downloadingBappId === String(row?.ID ?? row?.['Nomor BAPP'] ?? '') ? 'Menyiapkan dokumen' : 'Unduh dokumen'}
-          disabled={downloadingBappId !== null || linkingBappId !== null}
+          disabled={downloadingBappId !== null}
           onClick={() => void downloadBappDocument(row)}
         >
           <DownloadIcon className="h-4 w-4" />
@@ -404,8 +243,8 @@ const DownloadDokumen = () => {
           variant="ghost"
           size="icon"
           aria-label={`Buka Google Doc BAPP, BAST, dan BAP ${row?.['Nomor BAPP'] ?? ''}`}
-          title={linkingBappId === String(row?.ID ?? '') ? 'Membuat Google Doc' : 'Buka Google Doc'}
-          disabled={linkingBappId !== null || downloadingBappId !== null}
+          title={isValidLink(String(row?.[BAPP_BAST_BAP_LINK_HEADER] ?? '')) ? 'Buka Google Doc' : 'Menunggu Google Doc'}
+          disabled={downloadingBappId !== null}
           onClick={() => void openBappGoogleDoc(row)}
         >
           <LinkIcon className="h-4 w-4" />
@@ -415,7 +254,7 @@ const DownloadDokumen = () => {
           size="icon"
           aria-label={`Edit BAPP, BAST, dan BAP ${row?.['Nomor BAPP'] ?? ''}`}
           title="Edit data"
-          disabled={linkingBappId !== null || downloadingBappId !== null}
+          disabled={downloadingBappId !== null}
           onClick={() => navigate('/e-dokumen/bapp-bast-bap', { state: { bappBastBapRow: row } })}
         >
           <Pencil className="h-4 w-4" />
@@ -778,7 +617,8 @@ const DownloadDokumen = () => {
     isError
   } = useDocumentData({
     sheetId: activeDocument.sheetId,
-    sheetName: activeDocument.sheetName
+    sheetName: activeDocument.sheetName,
+    refetchInterval: activeDocument.id === 'bapp-bast-bap' ? 60000 : false,
   });
 
   // Filter data based on search term and sort by latest (descending)
