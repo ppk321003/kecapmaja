@@ -143,9 +143,7 @@ const DownloadDokumen = () => {
   const openBappGoogleDoc = (row: Record<string, unknown>) => {
     const existingUrl = String(row[BAPP_BAST_BAP_LINK_HEADER] ?? '').trim();
     if (isValidLink(existingUrl)) {
-      if (!window.open(existingUrl, '_blank', 'noopener,noreferrer')) {
-        toast({ title: 'Pop-up diblokir', description: 'Izinkan pop-up untuk membuka Google Doc.', variant: 'destructive' });
-      }
+      window.open(existingUrl, '_blank', 'noopener,noreferrer');
       return;
     }
 

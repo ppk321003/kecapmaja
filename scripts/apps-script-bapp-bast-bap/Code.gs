@@ -450,8 +450,13 @@ function replaceLiteral_(container, search, replacement) {
     const text = match.getElement().asText();
     const start = match.getStartOffset();
     const end = match.getEndOffsetInclusive();
+    const attributes = text.getAttributes(start);
+    const replacementText = String(replacement || '');
     text.deleteText(start, end);
-    if (replacement) text.insertText(start, String(replacement));
+    if (replacementText) {
+      text.insertText(start, replacementText);
+      text.setAttributes(start, start + replacementText.length - 1, attributes);
+    }
     match = container.findText(pattern, match);
   }
 }

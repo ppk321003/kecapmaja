@@ -415,7 +415,7 @@ export default function BappBastBap() {
           title: 'Data berhasil diperbarui',
           description: `${numbers.bapp} • ${numbers.bast} • ${numbers.bap} telah diperbarui.`,
         });
-        navigate('/e-dokumen/download');
+        navigate('/e-dokumen/buat');
         return;
       }
 
@@ -437,6 +437,7 @@ export default function BappBastBap() {
       setForm(createInitialFormData());
       setSelectedBpsOrganikId('');
       setSelectedRecipientOrganikId('');
+      navigate('/e-dokumen/buat');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Terjadi kesalahan saat menyimpan data.';
       console.error('[BAPP/BAST/BAP] Gagal menyimpan data:', error);
