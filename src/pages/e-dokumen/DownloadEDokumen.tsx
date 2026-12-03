@@ -237,16 +237,22 @@ const DownloadDokumen = () => {
         >
           <DownloadIcon className="h-4 w-4" />
         </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`Buka Google Doc BAPP, BAST, dan BAP ${row?.['Nomor BAPP'] ?? ''}`}
-          title={isValidLink(String(row?.[BAPP_BAST_BAP_LINK_HEADER] ?? '')) ? 'Buka Google Doc' : 'Menunggu Google Doc'}
-          disabled={downloadingBappId !== null}
-          onClick={() => void openBappGoogleDoc(row)}
-        >
-          <LinkIcon className="h-4 w-4" />
-        </Button>
+        {isValidLink(String(row?.[BAPP_BAST_BAP_LINK_HEADER] ?? '')) ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Buka Google Doc BAPP, BAST, dan BAP ${row?.['Nomor BAPP'] ?? ''}`}
+            title="Buka Google Doc"
+            disabled={downloadingBappId !== null}
+            onClick={() => void openBappGoogleDoc(row)}
+          >
+            <LinkIcon className="h-4 w-4" />
+          </Button>
+        ) : (
+          <span className="whitespace-nowrap px-2 text-xs text-muted-foreground">
+            Link belum tersedia
+          </span>
+        )}
         <Button
           variant="ghost"
           size="icon"
