@@ -19,3 +19,9 @@
 - [x] Add the Apps Script source for creating the converted Google Doc in the specified output folder.
 - [ ] User confirmed there is no published Web App URL yet. After the user copies and publishes the provided Apps Script as their account, configure that URL and a shared token in Edge Function secrets, and save the same token as an Apps Script Script Property.
 - [ ] Verify a real Google Doc appears in the output folder, opens from Download, and its link is saved in column AK; blocked on the user's Web App deployment and secret setup.
+
+# Download Dokumen Edit Flow
+
+- [ ] Read Daftar Hadir, KAK, Kuitansi Perjalanan Dinas, and Kuitansi Transport Lokal directly from their input sheets; keep Dokumen Pengadaan unchanged.
+- [ ] Add edit actions that reopen each matching form with existing data and update the same sheet row rather than appending a duplicate.
+- [ ] Verify the four sheet mappings, edit hydration, row updates, and application build.
