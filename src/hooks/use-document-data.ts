@@ -21,11 +21,13 @@ export function useDocumentData({ sheetId, sheetName, refetchInterval }: UseDocu
       if (rows.length <= 1) return [];
 
       const headers = rows[0];
-      const items = rows.slice(1).map((row: any[]) => {
+      const items = rows.slice(1).map((row: any[], rowIndex: number) => {
         const obj: any = {};
         headers.forEach((header: string, index: number) => {
           obj[header] = row[index] || "";
         });
+        obj.__rowNumber = rowIndex + 2;
+        obj.__rawRow = [...row];
 
         // Fallback untuk sheet yang menyimpan tanggal pengajuan pada kolom L
         // tanpa memiliki header yang sesuai dengan key yang digunakan UI.

@@ -176,6 +176,31 @@ const DownloadDokumen = () => {
     "uang-harian-transport": { url: "/e-dokumen/uang-harian-transport", name: "Uang Harian dan Transport Lokal" }
   };
 
+  const buildEditAction = (documentId: string, label: string) => ({
+    key: "Aksi",
+    header: "Aksi",
+    render: (_value: unknown, row: Record<string, unknown>) => (
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`Edit ${label} ${String(row.Id ?? '')}`}
+        title="Edit data"
+        onClick={() => {
+          const rowNumber = Number(row.__rowNumber);
+          const values = row.__rawRow;
+          const destination = documentFormMap[documentId as keyof typeof documentFormMap];
+          if (!destination || !Number.isInteger(rowNumber) || !Array.isArray(values)) {
+            toast({ title: "Tidak dapat membuka data", description: "Nomor baris sumber tidak tersedia.", variant: "destructive" });
+            return;
+          }
+          navigate(destination.url, { state: { documentEdit: { rowNumber, values } } });
+        }}
+      >
+        <Pencil className="h-4 w-4" />
+      </Button>
+    ),
+  });
+
   // Get sheet IDs from satker config
   const satkerConfig = (satkerContext?.getUserSatkerConfig() || {}) as Record<string, any>;
   const sheetIds = {
@@ -288,7 +313,7 @@ const DownloadDokumen = () => {
       key: "Link",
       header: "Link",
       render: renderLinkColumn
-    }]
+    }, buildEditAction("daftar-hadir", "Daftar Hadir")]
   }, {
     id: "dokumen-pengadaan",
     title: "Dokumen Pengadaan",
@@ -311,7 +336,7 @@ const DownloadDokumen = () => {
       key: "Link",
       header: "Link",
       render: renderLinkColumn
-    }]
+    }, buildEditAction("kerangka-acuan-kerja", "KAK")]
   }, {
     id: "kerangka-acuan-kerja",
     title: "Kerangka Acuan Kerja",
@@ -334,7 +359,7 @@ const DownloadDokumen = () => {
       key: "Link",
       header: "Link",
       render: renderLinkColumn
-    }]
+    }, buildEditAction("kuitansi-perjalanan-dinas", "Kuitansi Perjalanan Dinas")]
   }, {
     id: "kuitansi-perjalanan-dinas",
     title: "Kuitansi Perjalanan Dinas",
@@ -360,7 +385,7 @@ const DownloadDokumen = () => {
       key: "Link",
       header: "Link",
       render: renderLinkColumn
-    }]
+    }, buildEditAction("kuitansi-transport-lokal", "Kuitansi Transport Lokal")]
   }, {
     id: "kuitansi-transport-lokal",
     title: "Kuitansi Transport Lokal",
@@ -791,7 +816,9 @@ const DownloadDokumen = () => {
                   title={doc.title} 
                   columns={doc.id === 'bapp-bast-bap'
                     ? doc.columns
-                    : (doc.columns || []).filter((c: any) => (c.key !== 'Aksi' && c.header !== 'Aksi'))}
+                    : doc.columns.filter((column: any) =>
+                        column.key !== 'Aksi'
+                        || ['daftar-hadir', 'kerangka-acuan-kerja', 'kuitansi-perjalanan-dinas', 'kuitansi-transport-lokal'].includes(doc.id))}
                   data={paginatedData || []}
                 />
                 
