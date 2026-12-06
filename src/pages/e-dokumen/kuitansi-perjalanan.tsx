@@ -1,6 +1,6 @@
 import { generateNextDocumentId, getNextSequenceNumberFromSheet, monthlyPrefix } from "@/utils/document-id";
-import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -26,6 +26,7 @@ import { AkunSelect } from "@/components/AkunSelect";
 import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
+import { findOptionIdByName, getDocumentEditState, includeStoredOptions, parseSheetDate, resolveDatabaseCodeByName, sheetRowRange } from "@/lib/e-dokumen-edit";
 
 // Interface for kecamatan details
 interface KecamatanDetail {
@@ -99,7 +100,7 @@ const getTargetSheetId = (dynamicId: string | null) => dynamicId || DEFAULT_TARG
 const useSubmitKuitansiToSheets = (targetSheetId: string) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const submitData = async (data: any[]) => {
+  const submitData = async (data: any[], rowNumber?: number) => {
     setIsSubmitting(true);
     try {
       console.log('📤 Submitting kuitansi data to sheets:', data);
@@ -107,8 +108,10 @@ const useSubmitKuitansiToSheets = (targetSheetId: string) => {
       const { data: result, error } = await supabase.functions.invoke("google-sheets", {
         body: {
           spreadsheetId: targetSheetId,
-          operation: "append",
-          range: "KuitansiPerjalananDinas!A:AZ",
+          operation: rowNumber ? "update" : "append",
+          range: rowNumber
+            ? sheetRowRange("KuitansiPerjalananDinas", rowNumber, data.length)
+            : "KuitansiPerjalananDinas!A:BA",
           values: [data]
         }
       });
@@ -163,6 +166,9 @@ const generateKuitansiId = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_
 
 const KuitansiPerjalananDinas = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const editState = useMemo(() => getDocumentEditState(location.state), [location.state]);
+  const editApplied = useRef(false);
   const satkerContext = useSatkerConfigContext();
   const targetSheetId = getTargetSheetId(satkerContext?.getUserSatkerSheetId('kuiperjadin'));
   const [kecamatanDetails, setKecamatanDetails] = useState<KecamatanDetail[]>([]);
@@ -202,7 +208,11 @@ const KuitansiPerjalananDinas = () => {
   const { data: roList = [] } = useRO(watchedKRO || null);
   const { data: komponenList = [] } = useKomponen();
   const { data: akunList = [] } = useAkun();
-  const { data: organikList = [], loading: loadingOrganik } = useOrganikBPS();
+  const { data: organikData = [], loading: loadingOrganik } = useOrganikBPS();
+  const organikList = useMemo(
+    () => includeStoredOptions(organikData, editState?.values[4] ? [editState.values[4]] : [], 'legacy-organik'),
+    [organikData, editState],
+  );
 
 // GANTI bagian name mappings dengan yang ini:
 
@@ -236,6 +246,59 @@ const akunMap = Object.fromEntries((akunList || []).map(item => {
   const nameOnly = item.name.split(' - ')[1] || item.name;
   return [item.id, nameOnly];
 }));
+
+  useEffect(() => {
+    if (!editState || editApplied.current || loadingOrganik) return;
+    let cancelled = false;
+    const values = editState.values;
+    void Promise.all([
+      resolveDatabaseCodeByName('program', values[11], 2),
+      resolveDatabaseCodeByName('kegiatan', values[12], 3),
+      resolveDatabaseCodeByName('kro', values[13], 3),
+      resolveDatabaseCodeByName('ro', values[14], 3),
+      resolveDatabaseCodeByName('komponen', values[15], 2),
+      resolveDatabaseCodeByName('akun', values[16], 2),
+    ]).then(([program, kegiatan, kro, ro, komponen, akun]) => {
+      if (cancelled) return;
+      const details: KecamatanDetail[] = Array.from({ length: 10 }, (_, index) => {
+        const offset = 21 + index * 3;
+        return {
+          id: `edit-kecamatan-${index + 1}`,
+          nama: String(values[offset] ?? ''),
+          tanggalBerangkat: parseSheetDate(values[offset + 1]) ?? undefined,
+          tanggalKembali: parseSheetDate(values[offset + 2]) ?? undefined,
+        };
+      }).filter((detail) => detail.nama || detail.tanggalBerangkat || detail.tanggalKembali);
+      form.reset({
+        ...DEFAULT_VALUES,
+        jenisPerjalanan: String(values[20] ?? 'Dalam Kota'),
+        nomorSuratTugas: String(values[2] ?? ''),
+        tanggalSuratTugas: parseSheetDate(values[3]) ?? undefined,
+        namaPelaksana: String(values[4] ?? ''),
+        tujuanPerjalanan: String(values[5] ?? ''),
+        kabupatenKota: String(values[6] ?? ''),
+        namaTempatTujuan: String(values[7] ?? ''),
+        tanggalBerangkat: parseSheetDate(values[8]) ?? undefined,
+        tanggalKembali: parseSheetDate(values[9]) ?? undefined,
+        tanggalPengajuan: parseSheetDate(values[10]) ?? undefined,
+        program,
+        kegiatan,
+        kro,
+        ro,
+        komponen,
+        akun,
+        biayaTransport: String(values[17] ?? ''),
+        biayaBBM: String(values[18] ?? ''),
+        biayaPenginapan: String(values[19] ?? ''),
+      });
+      setKecamatanDetails(details);
+      editApplied.current = true;
+    }).catch((error) => {
+      console.error('Gagal memuat kuitansi perjalanan untuk diedit:', error);
+      toast({ variant: 'destructive', title: 'Gagal membuka data', description: 'Data kuitansi lama tidak dapat dimuat ke formulir.' });
+    });
+    return () => { cancelled = true; };
+  }, [editState, loadingOrganik, form, toast]);
 
   // Helper functions
   const formatDateForSheets = (date: Date | undefined): string => {
@@ -363,8 +426,12 @@ const akunMap = Object.fromEntries((akunList || []).map(item => {
       }
 
       // Generate nomor urut baru dan ID kuitansi
-      const sequenceNumber = await getNextSequenceNumber(targetSheetId);
-      const kuitansiId = await generateKuitansiId(targetSheetId);
+      const sequenceNumber = editState
+        ? Number(editState.values[0]) || 0
+        : await getNextSequenceNumber(targetSheetId);
+      const kuitansiId = editState
+        ? String(editState.values[1] ?? '')
+        : await generateKuitansiId(targetSheetId);
       
       // TRANSFORM DATA KE ARRAY SESUAI URUTAN HEADER SPREADSHEET
       const satkerConfig = satkerContext?.getUserSatkerConfig();
@@ -402,11 +469,11 @@ const akunMap = Object.fromEntries((akunList || []).map(item => {
       console.log('🆔 Kuitansi ID:', kuitansiId);
 
       // SUBMIT DATA
-      await submitData(rowData);
+      await submitData(rowData, editState?.rowNumber);
 
       toast({
-        title: "Berhasil",
-        description: `Data kuitansi perjalanan dinas berhasil disimpan (ID: ${kuitansiId})`
+        title: editState ? "Perubahan tersimpan" : "Berhasil",
+        description: `Data kuitansi perjalanan dinas berhasil ${editState ? 'diperbarui' : 'disimpan'} (ID: ${kuitansiId})`
       });
       navigate("/e-dokumen/buat");
 

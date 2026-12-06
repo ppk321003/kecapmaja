@@ -1,6 +1,6 @@
 import { generateNextDocumentId, getNextSequenceNumberFromSheet, monthlyPrefix } from "@/utils/document-id";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,6 +27,7 @@ import { PersonSingleSelect, Person } from "@/components/PersonMultiSelect";
 // AkunSelect is defined locally below
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { findOptionIdByName, getDocumentEditState, includeStoredOptions, parseSheetDate, resolveDatabaseCodeByName, sheetRowRange, splitSavedNames } from "@/lib/e-dokumen-edit";
 
 // Types
 interface FormValues {
@@ -641,6 +642,9 @@ const SelectedParticipants: React.FC<SelectedParticipantsProps> = ({
 // Main Component
 const DaftarHadir = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const editState = useMemo(() => getDocumentEditState(location.state), [location.state]);
+  const editApplied = useRef(false);
   const satkerContext = useSatkerConfigContext();
   const daftarHadirSheetId = satkerContext?.getUserSatkerSheetId('daftarhadir') || DEFAULT_TARGET_SPREADSHEET_ID;
   const CONSTANTS = getConstantsWithDynamicTarget(daftarHadirSheetId);
@@ -654,22 +658,29 @@ const DaftarHadir = () => {
   const { data: mitraDataFromHook, loading: loadingMitra } = useMitraStatistik();
 
   // Transform hook data to Option format
-  const organikList: Option[] = useMemo(() => 
+  const organikList: Option[] = useMemo(() => includeStoredOptions(
     organikDataFromHook.map(item => ({
       id: item.nip,
       name: item.name,
       jabatan: item.jabatan
-    })) || [],
-    [organikDataFromHook]
+    })),
+    [
+      ...(editState ? splitSavedNames(editState.values[14]) : []),
+      ...(editState && editState.values[13] ? [String(editState.values[13])] : []),
+    ],
+    'legacy-organik',
+  ), [organikDataFromHook, editState]);
   );
 
-  const mitraList: Option[] = useMemo(() => 
+  const mitraList: Option[] = useMemo(() => includeStoredOptions(
     mitraDataFromHook.map((item, index) => ({
       id: `mitra-${item.nik || item.id}-${index}`,
       name: item.name,
       kecamatan: item.kecamatan
-    })) || [],
-    [mitraDataFromHook]
+    })),
+    editState ? splitSavedNames(editState.values[15]) : [],
+    'legacy-mitra',
+  ), [mitraDataFromHook, editState]);
   );
 
   const { fetchSheetData } = useSheetData();
@@ -692,12 +703,14 @@ const DaftarHadir = () => {
     });
   }, [CONSTANTS]);
 
-  const submitData = useCallback(async (data: any[]) => {
+  const submitData = useCallback(async (data: any[], rowNumber?: number) => {
     const { data: result, error } = await supabase.functions.invoke("google-sheets", {
       body: {
         spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
-        operation: "append",
-        range: `${CONSTANTS.SHEET_NAMES.DAFTAR_HADIR}!A:O`,
+        operation: rowNumber ? "update" : "append",
+        range: rowNumber
+          ? sheetRowRange(CONSTANTS.SHEET_NAMES.DAFTAR_HADIR, rowNumber, data.length)
+          : `${CONSTANTS.SHEET_NAMES.DAFTAR_HADIR}!A:P`,
         values: [data]
       }
     });
@@ -822,15 +835,49 @@ const DaftarHadir = () => {
     setSelectedMitra(updatedMitra);
   }, [watchedOrganik, watchedMitra, organikList, mitraList]);
 
+  useEffect(() => {
+    if (!editState || editApplied.current || loadingOrganik || loadingMitra) return;
+    let cancelled = false;
+    const values = editState.values;
+    void Promise.all([
+      resolveDatabaseCodeByName('program', values[5], 2),
+      resolveDatabaseCodeByName('kegiatan', values[6], 3),
+      resolveDatabaseCodeByName('kro', values[7], 3),
+      resolveDatabaseCodeByName('ro', values[8], 3),
+      resolveDatabaseCodeByName('komponen', values[9], 2),
+      resolveDatabaseCodeByName('akun', values[10], 2),
+    ]).then(([program, kegiatan, kro, ro, komponen, akun]) => {
+      if (cancelled) return;
+      setValue('namaKegiatan', String(values[2] ?? ''));
+      setValue('detil', String(values[3] ?? ''));
+      setValue('jenis', String(values[4] ?? ''));
+      setValue('program', program);
+      setValue('kegiatan', kegiatan);
+      setValue('kro', kro);
+      setValue('ro', ro);
+      setValue('komponen', komponen);
+      setValue('akun', akun);
+      setValue('tanggalMulai', parseSheetDate(values[11]));
+      setValue('tanggalSelesai', parseSheetDate(values[12]));
+      setValue('pembuatDaftar', findOptionIdByName(organikList, values[13]) || String(values[13] ?? ''));
+      setValue('organik', splitSavedNames(values[14]).map(name => findOptionIdByName(organikList, name)).filter(Boolean));
+      setValue('mitra', splitSavedNames(values[15]).map(name => findOptionIdByName(mitraList, name)).filter(Boolean));
+      editApplied.current = true;
+    }).catch((error) => {
+      console.error('Gagal memuat data Daftar Hadir untuk diedit:', error);
+      toast({ variant: 'destructive', title: 'Gagal membuka data', description: 'Data lama tidak dapat dimuat ke formulir.' });
+    });
+    return () => { cancelled = true; };
+  }, [editState, loadingOrganik, loadingMitra, organikList, mitraList, setValue]);
+
   const handleSubmitForm = async (data: FormValues) => {
     setIsSubmitting(true);
     try {
       console.log('Form data on submit:', data);
       
-      const [sequenceNumber, daftarHadirId] = await Promise.all([
-        getNextSequenceNumber(),
-        generateDaftarHadirId()
-      ]);
+      const [sequenceNumber, daftarHadirId] = editState
+        ? [Number(editState.values[0]) || 0, String(editState.values[1] ?? '')]
+        : await Promise.all([getNextSequenceNumber(), generateDaftarHadirId()]);
 
       // Dapatkan nama dari kode untuk setiap field
       const [
@@ -875,11 +922,11 @@ const DaftarHadir = () => {
 
       console.log('Final rowData to submit:', rowData);
 
-      await submitData(rowData);
+      await submitData(rowData, editState?.rowNumber);
 
       toast({
-        title: "Sukses!",
-        description: `Daftar Hadir berhasil disimpan (ID: ${daftarHadirId})`,
+        title: editState ? "Perubahan tersimpan" : "Sukses!",
+        description: `Daftar Hadir ${editState ? 'berhasil diperbarui' : 'berhasil disimpan'} (ID: ${daftarHadirId})`,
         variant: "default"
       });
       

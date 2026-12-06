@@ -1,6 +1,6 @@
 import { generateNextDocumentId, getNextSequenceNumberFromSheet, monthlyPrefix } from "@/utils/document-id";
 import React, { useState, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
+import { getDocumentEditState, parseSheetDate, resolveDatabaseCodeByName, sheetRowRange } from "@/lib/e-dokumen-edit";
 
 const DEFAULT_TARGET_SPREADSHEET_ID = "1B2EBK1JY92us3IycEJNxDla3gxJu_GjeQsz_ef8YJdc"; // Fallback for satker 3210
 const DEFAULT_ORGANIK_SHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM";
@@ -267,6 +268,9 @@ const SearchSelect: React.FC<SearchSelectProps> = ({
 const KerangkaAcuanKerja = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
+  const editState = useMemo(() => getDocumentEditState(location.state), [location.state]);
+  const editApplied = useRef(false);
   const satkerContext = useSatkerConfigContext();
   const kakSheetId = getTargetSheetId(satkerContext?.getUserSatkerSheetId('kak'));
   
@@ -396,7 +400,7 @@ const KerangkaAcuanKerja = () => {
   };
 
   // Fungsi submit menggunakan Supabase function
-  const submitToSpreadsheet = async (rowData: any[], targetId: string) => {
+  const submitToSpreadsheet = async (rowData: any[], targetId: string, rowNumber?: number) => {
     try {
       console.log("📤 Submitting data to spreadsheet...");
       console.log("📊 Data length:", rowData.length);
@@ -404,8 +408,8 @@ const KerangkaAcuanKerja = () => {
       const { data, error } = await supabase.functions.invoke("google-sheets", {
         body: {
           spreadsheetId: targetId,
-          operation: "append",
-          range: "KerangkaAcuanKerja",
+          operation: rowNumber ? "update" : "append",
+          range: rowNumber ? sheetRowRange("KerangkaAcuanKerja", rowNumber, rowData.length) : "KerangkaAcuanKerja",
           values: [rowData]
         }
       });
@@ -428,6 +432,64 @@ const KerangkaAcuanKerja = () => {
     fetchKomponenOptions();
     fetchAkunOptions();
   }, []);
+
+  useEffect(() => {
+    if (!editState || editApplied.current) return;
+    let cancelled = false;
+    const values = editState.values;
+    void Promise.all([
+      resolveDatabaseCodeByName('program', values[4], 2),
+      resolveDatabaseCodeByName('kegiatan', values[5], 3),
+      resolveDatabaseCodeByName('kro', values[6], 3),
+      resolveDatabaseCodeByName('ro', values[7], 3),
+      resolveDatabaseCodeByName('komponen', values[8], 2),
+      resolveDatabaseCodeByName('akun', values[9], 2),
+    ]).then(([program, kegiatan, kro, ro, komponen, akun]) => {
+      if (cancelled) return;
+      const kegiatanDetails: KegiatanDetail[] = Array.from({ length: 15 }, (_, index) => {
+        const offset = 15 + index * 4;
+        return {
+          id: `edit-kegiatan-${index + 1}`,
+          namaKegiatan: String(values[offset] ?? ''),
+          volume: String(values[offset + 1] ?? ''),
+          satuan: String(values[offset + 2] ?? ''),
+          hargaSatuan: String(values[offset + 3] ?? ''),
+        };
+      }).filter((item) => item.namaKegiatan || item.volume || item.satuan || item.hargaSatuan);
+      const waveDates: WaveDate[] = Array.from({ length: 15 }, (_, index) => ({
+        id: `edit-wave-${index + 1}`,
+        startDate: parseSheetDate(values[76 + index * 2]),
+        endDate: parseSheetDate(values[77 + index * 2]),
+      }));
+      const parsedDetails = kegiatanDetails.length > 0 ? kegiatanDetails : [{
+        id: 'edit-kegiatan-1', namaKegiatan: '', volume: '', satuan: '', hargaSatuan: '',
+      }];
+      setFormData((previous) => ({
+        ...previous,
+        jenisKak: String(values[2] ?? ''),
+        jenisPaketMeeting: String(values[3] ?? ''),
+        program,
+        kegiatan,
+        kro,
+        ro,
+        komponen,
+        akun,
+        paguAnggaran: String(values[10] ?? ''),
+        tanggalPengajuanKAK: parseSheetDate(values[11]),
+        tanggalMulaiKegiatan: parseSheetDate(values[12]),
+        tanggalAkhirKegiatan: parseSheetDate(values[13]),
+        pembuatDaftar: String(values[14] ?? ''),
+        kegiatanDetails: parsedDetails,
+        jumlahGelombang: String(values[75] ?? '0'),
+        waveDates,
+      }));
+      editApplied.current = true;
+    }).catch((error) => {
+      console.error('Gagal memuat data KAK untuk diedit:', error);
+      toast({ title: 'Gagal membuka data', description: 'Data KAK lama tidak dapat dimuat ke formulir.', variant: 'destructive' });
+    });
+    return () => { cancelled = true; };
+  }, [editState, toast]);
 
   // Effect untuk update wave dates ketika jumlahGelombang berubah
   useEffect(() => {
@@ -625,10 +687,9 @@ const KerangkaAcuanKerja = () => {
 
     try {
       // Generate nomor urut dan ID KAK baru
-      const [sequenceNumber, kakId] = await Promise.all([
-        getNextSequenceNumber(kakSheetId),
-        getNextKakId(kakSheetId)
-      ]);
+      const [sequenceNumber, kakId] = editState
+        ? [Number(editState.values[0]) || 0, String(editState.values[1] ?? '')]
+        : await Promise.all([getNextSequenceNumber(kakSheetId), getNextKakId(kakSheetId)]);
       
       // Dapatkan nama dari kode untuk setiap field
       const [
@@ -717,11 +778,11 @@ const KerangkaAcuanKerja = () => {
       console.log("🔢 Total columns:", rowData.length);
 
       // Submit menggunakan Supabase function
-      await submitToSpreadsheet(rowData, kakSheetId);
+      await submitToSpreadsheet(rowData, kakSheetId, editState?.rowNumber);
 
       toast({
-        title: "Sukses!",
-        description: `Data KAK berhasil disimpan dengan ID: ${kakId} (No. ${sequenceNumber})`,
+        title: editState ? "Perubahan tersimpan" : "Sukses!",
+        description: `Data KAK berhasil ${editState ? 'diperbarui' : 'disimpan'} dengan ID: ${kakId} (No. ${sequenceNumber})`,
         variant: "default"
       });
       navigate("/e-dokumen/buat");
