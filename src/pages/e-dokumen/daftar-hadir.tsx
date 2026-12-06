@@ -670,7 +670,6 @@ const DaftarHadir = () => {
     ],
     'legacy-organik',
   ), [organikDataFromHook, editState]);
-  );
 
   const mitraList: Option[] = useMemo(() => includeStoredOptions(
     mitraDataFromHook.map((item, index) => ({
@@ -681,7 +680,6 @@ const DaftarHadir = () => {
     editState ? splitSavedNames(editState.values[15]) : [],
     'legacy-mitra',
   ), [mitraDataFromHook, editState]);
-  );
 
   const { fetchSheetData } = useSheetData();
 

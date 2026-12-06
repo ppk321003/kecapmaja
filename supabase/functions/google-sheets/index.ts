@@ -735,6 +735,7 @@ serve(async (req: Request) => {
     }
 
     const tokenScope = operation === 'bapp-bast-bap-download-template'
+      || operation === 'sitatan-download-template'
       ? 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.readonly'
       : undefined;
     const accessToken = await getAccessToken(tokenScope);
@@ -1119,20 +1120,37 @@ serve(async (req: Request) => {
         templateId = SITATAN_BAST_TEMPLATE_IDS[formType];
       }
       if (!templateId) throw new Error(`Template ${letterType} tidak dikonfigurasi.`);
+      const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       const templateResponse = await fetch(
-        `https://docs.google.com/document/d/${templateId}/export?format=docx`,
+        `https://www.googleapis.com/drive/v3/files/${templateId}/export?mimeType=${encodeURIComponent(docxMimeType)}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
       );
       const templateContentType = templateResponse.headers.get('content-type')?.split(';')[0].trim();
       if (
         !templateResponse.ok
-        || templateContentType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        || templateContentType !== docxMimeType
       ) {
+        const errorText = await templateResponse.text();
+        let providerMessage = '';
+        try {
+          const errorBody: unknown = JSON.parse(errorText);
+          if (isRecord(errorBody) && isRecord(errorBody.error) && typeof errorBody.error.message === 'string') {
+            providerMessage = errorBody.error.message;
+          }
+        } catch {
+          providerMessage = '';
+        }
         console.error('[Sitatan] Template export failed:', {
           letterType,
           status: templateResponse.status,
           contentType: templateContentType,
+          providerMessage,
         });
-        throw new Error(`Template ${letterType} tidak dapat diunduh. Pastikan Google Docs dapat diakses melalui tautannya.`);
+        throw new Error(
+          `Template ${letterType} gagal diekspor dari Google Drive (${templateResponse.status})`
+          + `${providerMessage ? `: ${providerMessage}` : '.'} `
+          + 'Pastikan file template dibagikan kepada akun layanan Google yang dikonfigurasi.',
+        );
       }
 
       return new Response(await templateResponse.arrayBuffer(), {

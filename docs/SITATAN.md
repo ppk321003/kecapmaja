@@ -49,7 +49,7 @@ The generator row maps the three-digit SiTaTaN number to `no_sk` (column C) as t
 - Downloads use the saved row's number and date, plus its available body, destination, date range, subject, recipient, and nature fields. Every occurrence of a supported placeholder is replaced; the source Google Doc is not modified.
 - Serah Terima BMN / Persediaan stores the selected form and item rows in `DARI_WEB!AM:AN`. Its Persediaan and BMN templates use the saved party details and date; each entered item becomes one row in the output table. The Daftar Surat Keluar subject identifies BMN or Persediaan, then joins all item names/types with commas and `dan`, without including item codes.
 - Serah Terima placeholders include `<<hari>>`, `<<tanggal huruf>>`, and the applicable party fields (`<<pihak1>>`, `<<jabatan1>>`, `<<nip1>>`, `<<pihak2>>`, `<<jabatan2>>`, `<<nip2>>`). Item table placeholders are expanded from the saved list. Other template placeholders are `<<Nomor>>`, `<<Tanggal>>`, `<<isi_surat>>`, `<<tempat_tujuan>>`, `<<tanggal_mulai>>`, `<<tanggal_selesai>>`, `<<perihal>>`, `<<kepada>>`, and `<<sifat>>`.
-- The configured Google Docs links must remain accessible through their sharing links for the Edge Function to export them as `.docx`.
+- The configured Google Docs template files must be shared with the Google service account used by the Edge Function. The function exports them through the authenticated Google Drive API; public link access is not required.
 
 ## Supabase function
 
