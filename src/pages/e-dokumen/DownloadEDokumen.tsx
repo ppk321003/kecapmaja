@@ -818,7 +818,7 @@ const DownloadDokumen = () => {
                     ? doc.columns
                     : doc.columns.filter((column: any) =>
                         column.key !== 'Aksi'
-                        || ['daftar-hadir', 'kerangka-acuan-kerja', 'kuitansi-perjalanan-dinas', 'kuitansi-transport-lokal'].includes(doc.id))}
+                        || doc.id === 'kuitansi-transport-lokal')}
                   data={paginatedData || []}
                 />
                 
