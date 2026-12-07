@@ -13,7 +13,7 @@ const corsHeaders = {
 
 interface SheetOperation {
   spreadsheetId: string;
-  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc';
+  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'karierku-authenticate' | 'karierku-pak-monthly' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc';
   range?: string;
   values?: any[][];
   rowIndex?: number;
@@ -37,6 +37,14 @@ interface SheetOperation {
   updates?: Array<{ range: string; values: any[][] }>;
   module?: 'sitatan';
   satker?: string;
+  action?: 'list' | 'save' | 'generate';
+  nip?: string;
+  sourceRowIndex?: number;
+  month?: number;
+  predikatKinerja?: string;
+  nilaiSkp?: number;
+  akPeriodeIni?: number;
+  key?: string;
 }
 
 const SITATAN_SPREADSHEET_ID = '1IvL9Dq6ITKUYMb6r1l6zkZYoaR4F1a0rKEe-0HtaCo0';
@@ -44,6 +52,18 @@ const SITATAN_USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK9
 const MASTER_CONFIG_SPREADSHEET_ID = '1CBpS-rhb5pSSHFoleUoRa8D8CGeMh61tCoF82S0W0cQ';
 const BAPP_BAST_BAP_SPREADSHEET_ID = '1eIXs4Y7X9rMf_3dngJCkVrcWIvnWDI_fazXX_i85F7o';
 const BAPP_BAST_BAP_TEMPLATE_ID = '1_WQ9IDEtfKnV8saQTmeB6NSn2fEp-NJWWzxlGbBU-no';
+const KARIERKU_PAK_SPREADSHEET_ID = '16bW5Jj-WWQ9hOhhHX96B1a9SSawGJvfgn3SCosWMD80';
+const KARIERKU_PAK_HISTORY_SHEET = 'pak_bulanan';
+const KARIERKU_PAK_HISTORY_HEADERS = [
+  'Key', 'Tahun', 'Bulan', 'NIP', 'Nama', 'Source_Row', 'Source_Jenis_Periode', 'Source_Tahun',
+  'Source_Semester', 'Nomor_Karpeg', 'Tempat_Lahir', 'Tanggal_Lahir', 'Jenis_Kelamin', 'Pangkat',
+  'Golongan', 'TMT_Pangkat', 'Jabatan', 'TMT_Jabatan', 'Predikat_Kinerja', 'Nilai_SKP',
+  'AK_Konversi', 'Tanggal_Penetapan', 'Kebutuhan_Pangkat_AK', 'Kebutuhan_Jabatan_AK',
+  'AK_Sebelumnya', 'AK_Periode_Ini', 'Total_Kumulatif', 'Selisih_Pangkat', 'Selisih_Jabatan',
+  'Kurleb_Pangkat', 'Kurleb_Jabatan', 'Status_Kenaikan', 'Jenis_Kenaikan', 'Estimasi_Bulan',
+  'Rekomendasi', 'Pertimbangan_Khusus', 'Status', 'Catatan', 'Link_Dokumen', 'Google_Doc_ID',
+  'Last_Update', 'Updated_By', 'Error_Message',
+];
 const SITATAN_CONFIG_CACHE_TTL_MS = 60_000;
 const SITATAN_TYPES = [
   'Surat Keputusan',
@@ -461,6 +481,7 @@ async function fetchGoogleSheetsWithRetry(
 type SitatanSheetConfig = {
   bySatker: Map<string, string>;
   satkersBySheetId: Map<string, string[]>;
+  masterOrganikBySatker: Map<string, string>;
 };
 
 let sitatanSheetConfigCache: { expiresAt: number; config: SitatanSheetConfig } | null = null;
@@ -484,16 +505,25 @@ async function getSitatanSheetConfig(accessToken: string): Promise<SitatanSheetC
 
   const bySatker = new Map<string, string>();
   const satkersBySheetId = new Map<string, string[]>();
+  const masterOrganikBySatker = new Map<string, string>();
   for (const row of rows.slice(1)) {
     const satker = String(row[0] ?? '').trim();
     const rawSheetId = String(row[32] ?? '').trim();
-    if (!satker || !rawSheetId) continue;
+    if (!satker) continue;
+    const rawMasterOrganikId = String(row[6] ?? '').trim();
+    if (rawMasterOrganikId) {
+      masterOrganikBySatker.set(
+        satker,
+        rawMasterOrganikId.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1] ?? rawMasterOrganikId,
+      );
+    }
+    if (!rawSheetId) continue;
     const sheetId = rawSheetId.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1] ?? rawSheetId;
     bySatker.set(satker, sheetId);
     satkersBySheetId.set(sheetId, [...(satkersBySheetId.get(sheetId) ?? []), satker]);
   }
 
-  const config = { bySatker, satkersBySheetId };
+  const config = { bySatker, satkersBySheetId, masterOrganikBySatker };
   sitatanSheetConfigCache = { expiresAt: Date.now() + SITATAN_CONFIG_CACHE_TTL_MS, config };
   return config;
 }
@@ -531,7 +561,10 @@ async function signSitatanSession(payload: {
     false,
     ['sign'],
   );
-  const encodedPayload = encodeBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const encodedPayload = encodeBase64Url(new TextEncoder().encode(JSON.stringify({
+    ...payload,
+    purpose: 'sitatan',
+  })));
   const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(encodedPayload));
   return `${encodedPayload}.${encodeBase64Url(new Uint8Array(signature))}`;
 }
@@ -557,6 +590,7 @@ async function verifySitatanSession(token: string): Promise<{ username: string; 
     );
     if (!valid) return null;
     const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(encodedPayload)));
+    if (payload?.purpose !== undefined && payload.purpose !== 'sitatan') return null;
     if (typeof payload?.expiresAt !== 'number' || payload.expiresAt <= Date.now()) return null;
     if (
       typeof payload?.satker !== 'string'
@@ -571,6 +605,320 @@ async function verifySitatanSession(token: string): Promise<{ username: string; 
     console.warn('[Sitatan] Session validation failed:', error);
     return null;
   }
+}
+
+type KarierkuSession = { username: string; role: string; satker: string };
+
+async function signKarierkuSession(payload: KarierkuSession & { expiresAt: number }): Promise<string> {
+  const secret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!secret) throw new Error('Supabase service key is unavailable for KarierKu session signing.');
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const encodedPayload = encodeBase64Url(new TextEncoder().encode(JSON.stringify({
+    ...payload,
+    purpose: 'karierku',
+  })));
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(encodedPayload));
+  return `${encodedPayload}.${encodeBase64Url(new Uint8Array(signature))}`;
+}
+
+async function verifyKarierkuSession(token: string): Promise<KarierkuSession | null> {
+  try {
+    const [encodedPayload, encodedSignature, extra] = token.split('.');
+    if (!encodedPayload || !encodedSignature || extra) return null;
+    const secret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!secret) throw new Error('Supabase service key is unavailable for KarierKu session validation.');
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      decodeBase64Url(encodedSignature),
+      new TextEncoder().encode(encodedPayload),
+    );
+    if (!valid) return null;
+    const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(encodedPayload)));
+    if (
+      payload?.purpose !== 'karierku'
+      || typeof payload?.expiresAt !== 'number'
+      || payload.expiresAt <= Date.now()
+      || typeof payload?.username !== 'string'
+      || !payload.username.trim()
+      || typeof payload?.role !== 'string'
+      || !payload.role.trim()
+      || typeof payload?.satker !== 'string'
+      || !payload.satker.trim()
+    ) return null;
+    return { username: payload.username, role: payload.role, satker: payload.satker };
+  } catch (error) {
+    console.warn('[KarierKu] Session validation failed:', error);
+    return null;
+  }
+}
+
+function getHeaderIndex(headers: unknown[], ...names: string[]): number {
+  const normalized = headers.map((header) => String(header ?? '').trim().toLowerCase());
+  return names.map((name) => normalized.indexOf(name.toLowerCase())).find((index) => index >= 0) ?? -1;
+}
+
+function getSheetValue(headers: unknown[], row: unknown[], ...names: string[]): unknown {
+  const index = getHeaderIndex(headers, ...names);
+  return index < 0 ? '' : row[index] ?? '';
+}
+
+function parsePakNumber(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  const parsed = Number(String(value ?? '').trim().replace(/\s/g, '').replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function roundPakNumber(value: number): number {
+  return Math.round((value + Number.EPSILON) * 1000) / 1000;
+}
+
+function columnLetter(columnNumber: number): string {
+  let value = columnNumber;
+  let result = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    result = String.fromCharCode(65 + remainder) + result;
+    value = Math.floor((value - 1) / 26);
+  }
+  return result;
+}
+
+async function ensurePakHistorySheet(accessToken: string): Promise<void> {
+  const spreadsheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${KARIERKU_PAK_SPREADSHEET_ID}`;
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const readMetadata = async () => await fetchGoogleSheetsWithRetry(
+    `${spreadsheetUrl}?fields=sheets.properties`,
+    { headers },
+    'Read KarierKu PAK spreadsheet metadata',
+    3,
+  );
+  const hasSheet = (metadata: any) => (metadata.sheets || []).some(
+    (sheet: any) => sheet.properties?.title === KARIERKU_PAK_HISTORY_SHEET,
+  );
+
+  let metadata = await readMetadata();
+  if (!hasSheet(metadata)) {
+    try {
+      await fetchGoogleSheetsWithRetry(
+        `${spreadsheetUrl}:batchUpdate`,
+        {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            requests: [{
+              addSheet: {
+                properties: {
+                  title: KARIERKU_PAK_HISTORY_SHEET,
+                  gridProperties: { columnCount: KARIERKU_PAK_HISTORY_HEADERS.length, rowCount: 1000 },
+                },
+              },
+            }],
+          }),
+        },
+        'Create monthly PAK history sheet',
+        1,
+      );
+    } catch (error) {
+      metadata = await readMetadata();
+      if (!hasSheet(metadata)) throw error;
+    }
+  }
+
+  const range = `${KARIERKU_PAK_HISTORY_SHEET}!A1:${columnLetter(KARIERKU_PAK_HISTORY_HEADERS.length)}1`;
+  const encodedRange = encodeURIComponent(range);
+  const headerData = await fetchGoogleSheetsWithRetry(
+    `${spreadsheetUrl}/values/${encodedRange}`,
+    { headers },
+    'Read monthly PAK history headers',
+    3,
+  );
+  const currentHeaders: unknown[] = headerData.values?.[0] ?? [];
+  if (currentHeaders.length === 0) {
+    await fetchGoogleSheetsWithRetry(
+      `${spreadsheetUrl}/values/${encodedRange}?valueInputOption=RAW`,
+      {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: [KARIERKU_PAK_HISTORY_HEADERS] }),
+      },
+      'Initialize monthly PAK history headers',
+      3,
+    );
+    return;
+  }
+  if (KARIERKU_PAK_HISTORY_HEADERS.some((header, index) => currentHeaders[index] !== header)) {
+    throw new Error(`Header sheet ${KARIERKU_PAK_HISTORY_SHEET} tidak sesuai dengan skema KarierKu PAK Bulanan.`);
+  }
+}
+
+function pakHistoryRecord(headers: unknown[], row: unknown[], rowIndex: number): Record<string, unknown> {
+  const record: Record<string, unknown> = { rowIndex };
+  headers.forEach((header, index) => {
+    record[String(header)] = row[index] ?? '';
+  });
+  return record;
+}
+
+async function readPakHistory(accessToken: string): Promise<unknown[][]> {
+  await ensurePakHistorySheet(accessToken);
+  const range = encodeURIComponent(`${KARIERKU_PAK_HISTORY_SHEET}!A:${columnLetter(KARIERKU_PAK_HISTORY_HEADERS.length)}`);
+  const data = await fetchGoogleSheetsWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${KARIERKU_PAK_SPREADSHEET_ID}/values/${range}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+    'Read monthly PAK history',
+    3,
+  );
+  return Array.isArray(data.values) ? data.values : [];
+}
+
+async function writePakHistoryRow(
+  accessToken: string,
+  rowIndex: number | null,
+  row: unknown[],
+): Promise<number> {
+  const spreadsheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${KARIERKU_PAK_SPREADSHEET_ID}`;
+  const lastColumn = columnLetter(KARIERKU_PAK_HISTORY_HEADERS.length);
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json',
+  };
+  if (rowIndex) {
+    const range = encodeURIComponent(`${KARIERKU_PAK_HISTORY_SHEET}!A${rowIndex}:${lastColumn}${rowIndex}`);
+    await fetchGoogleSheetsWithRetry(
+      `${spreadsheetUrl}/values/${range}?valueInputOption=RAW`,
+      { method: 'PUT', headers, body: JSON.stringify({ values: [row] }) },
+      'Update monthly PAK history',
+      3,
+    );
+    return rowIndex;
+  }
+
+  const range = encodeURIComponent(`${KARIERKU_PAK_HISTORY_SHEET}!A:${lastColumn}`);
+  const data = await fetchGoogleSheetsWithRetry(
+    `${spreadsheetUrl}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    { method: 'POST', headers, body: JSON.stringify({ values: [row] }) },
+    'Append monthly PAK history',
+    3,
+  );
+  const updatedRange = String(data.updates?.updatedRange ?? '');
+  const appendedRow = Number(updatedRange.match(/![A-Z]+(\d+):/)?.[1]);
+  if (!Number.isInteger(appendedRow) || appendedRow < 2) {
+    throw new Error('Google Sheets tidak mengembalikan nomor baris riwayat PAK bulanan.');
+  }
+  return appendedRow;
+}
+
+function getKarierkuCoefficient(jabatan: string, kategori: string, golongan: string): number {
+  if (kategori === 'Reguler') return 0;
+  const job = jabatan.toLowerCase();
+  const jobCoefficients: Record<string, number> = {
+    'ahli pertama': 12.5,
+    'ahli muda': 25,
+    'ahli madya': 37.5,
+    'ahli utama': 50,
+    terampil: 5,
+    mahir: 12.5,
+    penyelia: 25,
+    'fungsional umum': 5,
+  };
+  for (const [title, coefficient] of Object.entries(jobCoefficients)) {
+    if (job.includes(title)) return coefficient;
+  }
+  const grade = golongan.toLowerCase();
+  if (kategori === 'Keahlian') {
+    if (grade.includes('iv/c') || grade.includes('iv/d')) return 50;
+    if (grade.includes('iv/a') || grade.includes('iv/b')) return 37.5;
+    if (grade.includes('iii/c') || grade.includes('iii/d')) return 25;
+    if (grade.includes('iii/a') || grade.includes('iii/b')) return 12.5;
+  } else if (kategori === 'Keterampilan') {
+    if (grade.includes('iii/c') || grade.includes('iii/d')) return 25;
+    if (grade.includes('iii/a') || grade.includes('iii/b')) return 12.5;
+    if (grade.includes('ii/')) return 5;
+  }
+  return 12.5;
+}
+
+function getKarierkuPakAnalysis(
+  kategori: string,
+  jabatan: string,
+  golongan: string,
+  predikat: string,
+  akPeriodeIni: number,
+  totalKumulatif: number,
+  kebutuhanPangkat: number,
+  kebutuhanJabatan: number,
+  estimasiBulan: number,
+): {
+  statusKenaikan: string;
+  jenisKenaikan: string;
+  rekomendasi: string;
+  pertimbanganKhusus: string;
+} {
+  if (kategori === 'Reguler') {
+    return {
+      statusKenaikan: 'Reguler',
+      jenisKenaikan: 'Reguler',
+      rekomendasi: 'Kenaikan berdasarkan masa kerja',
+      pertimbanganKhusus: 'Kategori Reguler',
+    };
+  }
+
+  const normalizedJob = jabatan.toLowerCase();
+  const normalizedGrade = golongan.toLowerCase();
+  const promoteTogether = (
+    (normalizedJob.includes('ahli muda') && normalizedGrade === 'iii/d')
+    || (normalizedJob.includes('mahir') && normalizedGrade === 'iii/b')
+  ) && totalKumulatif >= (
+    normalizedJob.includes('ahli muda') ? 200 : 100
+  );
+  let statusKenaikan = 'Butuh Waktu';
+  let jenisKenaikan = 'Reguler';
+  let rekomendasi = 'Pertahankan kinerja saat ini';
+  if (promoteTogether) {
+    statusKenaikan = 'Bisa Usul Jenjang & Pangkat';
+    jenisKenaikan = 'Jenjang & Pangkat';
+    rekomendasi = 'Segera usulkan kenaikan jenjang jabatan dan pangkat bersamaan';
+  } else if (totalKumulatif >= kebutuhanPangkat && kebutuhanPangkat > 0) {
+    statusKenaikan = 'Bisa Usul Pangkat';
+    jenisKenaikan = 'Pangkat';
+    rekomendasi = 'Segera usulkan kenaikan pangkat';
+  } else if (totalKumulatif >= kebutuhanJabatan && kebutuhanJabatan > 0) {
+    statusKenaikan = 'Bisa Usul Jenjang';
+    jenisKenaikan = 'Jenjang';
+    rekomendasi = 'Segera usulkan kenaikan jenjang jabatan';
+  } else if (estimasiBulan <= 6) {
+    statusKenaikan = 'Estimasi 6 Bulan';
+    rekomendasi = 'Tingkatkan kinerja untuk mempercepat kenaikan';
+  } else if (estimasiBulan <= 12) {
+    statusKenaikan = 'Estimasi 1 Tahun';
+    rekomendasi = 'Tingkatkan kinerja untuk mempercepat kenaikan';
+  }
+
+  let pertimbanganKhusus = '';
+  if (promoteTogether) {
+    pertimbanganKhusus = `Memenuhi syarat kenaikan jenjang dan pangkat bersamaan (${totalKumulatif} AK)`;
+  } else if (predikat === 'Sangat Baik') {
+    pertimbanganKhusus = 'Predikat sangat baik - berpeluang mendapatkan penilaian istimewa';
+  } else if (predikat === 'Kurang') {
+    pertimbanganKhusus = 'Perlu peningkatan kinerja signifikan';
+  } else {
+    pertimbanganKhusus = `AK diperoleh periode ini: ${akPeriodeIni}, Total kumulatif: ${totalKumulatif}`;
+  }
+  return { statusKenaikan, jenisKenaikan, rekomendasi, pertimbanganKhusus };
 }
 
 serve(async (req: Request) => {
@@ -608,6 +956,14 @@ serve(async (req: Request) => {
       documentType,
       docxBase64,
       fileName,
+      action,
+      nip,
+      sourceRowIndex,
+      month,
+      predikatKinerja,
+      nilaiSkp,
+      akPeriodeIni,
+      key,
     }: SheetOperation = body;
     
     // Health check endpoint - no credentials needed
@@ -630,7 +986,7 @@ serve(async (req: Request) => {
       });
     }
     
-    if (!spreadsheetId && operation !== 'sitatan-authenticate') {
+    if (!spreadsheetId && operation !== 'sitatan-authenticate' && operation !== 'karierku-authenticate') {
       return new Response(JSON.stringify({ error: 'Missing required field: spreadsheetId' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -784,6 +1140,423 @@ serve(async (req: Request) => {
       });
       return new Response(JSON.stringify({ sessionToken: issuedToken }), {
         status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (operation === 'karierku-authenticate') {
+      const normalizedUsername = (username || '').trim().toLowerCase();
+      const requestedSatker = (satker || '').trim();
+      if (!normalizedUsername || !password || !requestedSatker) {
+        return new Response(JSON.stringify({ error: 'Username, password, dan Satker wajib diisi.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const usersRange = encodeURIComponent('user!A:F');
+      const usersData = await fetchGoogleSheetsWithRetry(
+        `https://sheets.googleapis.com/v4/spreadsheets/${SITATAN_USERS_SPREADSHEET_ID}/values/${usersRange}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'Validate KarierKu user',
+        3,
+      );
+      const userRow = (usersData.values || []).slice(1).find((row: string[]) =>
+        (row[0] || '').trim().toLowerCase() === normalizedUsername
+        && (row[1] || '').trim() === password
+        && (row[5] || '').trim() === requestedSatker,
+      );
+      if (!userRow) {
+        return new Response(JSON.stringify({ error: 'Akun tidak berwenang menggunakan KarierKu untuk Satker ini.' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const issuedToken = await signKarierkuSession({
+        username: (userRow[0] || '').trim(),
+        role: (userRow[2] || '').trim(),
+        satker: requestedSatker,
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      });
+      return new Response(JSON.stringify({ sessionToken: issuedToken }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (operation === 'karierku-pak-monthly') {
+      if (spreadsheetId !== KARIERKU_PAK_SPREADSHEET_ID) {
+        return new Response(JSON.stringify({ error: 'Spreadsheet PAK KarierKu tidak valid.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const karierkuSession = await verifyKarierkuSession(sessionToken || '');
+      if (!karierkuSession) {
+        return new Response(JSON.stringify({ error: 'Sesi KarierKu tidak valid atau kedaluwarsa. Silakan keluar dan masuk kembali.' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      if (!nip?.trim()) {
+        return new Response(JSON.stringify({ error: 'NIP karyawan wajib diisi.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const masterOrganikId = sitatanConfig.masterOrganikBySatker.get(karierkuSession.satker);
+      if (!masterOrganikId) {
+        return new Response(JSON.stringify({ error: 'Satker pengguna belum memiliki spreadsheet Master Organik.' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const masterRange = encodeURIComponent('MASTER.ORGANIK!A:V');
+      const masterData = await fetchGoogleSheetsWithRetry(
+        `https://sheets.googleapis.com/v4/spreadsheets/${masterOrganikId}/values/${masterRange}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'Verify KarierKu employee Satker',
+        3,
+      );
+      const masterRows: unknown[][] = Array.isArray(masterData.values) ? masterData.values : [];
+      const masterHeaders = masterRows[0] ?? [];
+      const masterNipIndex = getHeaderIndex(masterHeaders, 'NIP');
+      // The existing Master Organik layout stores NIP in column C.
+      const employeeNipColumn = masterNipIndex >= 0 ? masterNipIndex : 2;
+      const employeeRow = masterRows.slice(1).find((row) =>
+        String(row[employeeNipColumn] ?? '').trim() === nip.trim(),
+      );
+      if (!employeeRow) {
+        return new Response(JSON.stringify({ error: 'NIP karyawan tidak ditemukan pada Satker pengguna.' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const sourceRange = encodeURIComponent('konversi_predikat!A:AZ');
+      const sourceData = await fetchGoogleSheetsWithRetry(
+        `https://sheets.googleapis.com/v4/spreadsheets/${KARIERKU_PAK_SPREADSHEET_ID}/values/${sourceRange}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'Read KarierKu source conversion data',
+        3,
+      );
+      const sourceRows: unknown[][] = Array.isArray(sourceData.values) ? sourceData.values : [];
+      const sourceHeaders = sourceRows[0] ?? [];
+      const sourceNipIndex = getHeaderIndex(sourceHeaders, 'NIP');
+      if (sourceNipIndex < 0) {
+        throw new Error('Kolom NIP tidak ditemukan pada sheet konversi_predikat.');
+      }
+      const sourceRecords = sourceRows.slice(1)
+        .map((row, index) => {
+          const record: Record<string, unknown> = { sourceRowIndex: index + 2 };
+          sourceHeaders.forEach((header, columnIndex) => {
+            record[String(header ?? '').trim()] = row[columnIndex] ?? '';
+          });
+          return record;
+        })
+        .filter((record) => String(record.NIP ?? '').trim() === nip.trim());
+
+      const historyRows = await readPakHistory(accessToken);
+      const historyHeaders = historyRows[0] ?? KARIERKU_PAK_HISTORY_HEADERS;
+      const historyRecords = historyRows.slice(1)
+        .map((row, index) => pakHistoryRecord(historyHeaders, row, index + 2))
+        .filter((record) => String(record.NIP ?? '').trim() === nip.trim());
+
+      if (action === 'list') {
+        return new Response(JSON.stringify({ sources: sourceRecords, history: historyRecords }), {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (action === 'save') {
+        const targetYear = Number(year);
+        const targetMonth = Number(month);
+        const targetSourceRowIndex = Number(sourceRowIndex);
+        const targetPredikat = String(predikatKinerja ?? '');
+        if (
+          !Number.isInteger(targetSourceRowIndex)
+          || targetSourceRowIndex < 2
+          || !Number.isInteger(targetMonth)
+          || targetMonth < 1
+          || targetMonth > 12
+          || !Number.isInteger(targetYear)
+          || targetYear < 1900
+          || targetYear > 2200
+          || !['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(targetPredikat)
+          || typeof nilaiSkp !== 'number'
+          || !Number.isFinite(nilaiSkp)
+          || nilaiSkp < 0
+          || typeof akPeriodeIni !== 'number'
+          || !Number.isFinite(akPeriodeIni)
+          || akPeriodeIni < 0
+        ) {
+          return new Response(JSON.stringify({ error: 'Data PAK bulanan tidak valid.' }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        const sourceRow = sourceRows[targetSourceRowIndex - 1];
+        if (!sourceRow || String(sourceRow[sourceNipIndex] ?? '').trim() !== nip.trim()) {
+          return new Response(JSON.stringify({ error: 'Sumber semester/tahunan tidak cocok dengan NIP karyawan.' }), {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        const sourceYear = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Tahun'));
+        const sourcePeriod = String(getSheetValue(sourceHeaders, sourceRow, 'Jenis Periode') ?? '').trim();
+        const sourceSemester = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Semester'));
+        if (sourceYear !== targetYear) {
+          return new Response(JSON.stringify({ error: 'Tahun bulan PAK harus sama dengan tahun data sumber.' }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        if (
+          sourcePeriod === 'Semester'
+          && !((sourceSemester === 1 && targetMonth <= 6) || (sourceSemester === 2 && targetMonth >= 7))
+        ) {
+          return new Response(JSON.stringify({ error: 'Bulan yang dipilih berada di luar semester sumber.' }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        if (sourcePeriod !== 'Semester' && sourcePeriod !== 'Tahunan') {
+          return new Response(JSON.stringify({ error: 'Jenis periode sumber harus Semester atau Tahunan.' }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        const historyKey = `${nip.trim()}|${targetYear}|${String(targetMonth).padStart(2, '0')}`;
+        const matchingHistory = historyRecords.find((record) => record.Key === historyKey);
+        if (matchingHistory?.Status === 'Generated') {
+          return new Response(JSON.stringify({ error: 'PAK bulan ini sudah dibuat. Dokumen yang sudah terbit tidak dapat ditimpa.' }), {
+            status: 409,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        const duration = sourcePeriod === 'Tahunan' ? 12 : 6;
+        const monthOffset = sourcePeriod === 'Tahunan'
+          ? targetMonth - 1
+          : (sourceSemester === 1 ? targetMonth - 1 : targetMonth - 7);
+        const sourceAk = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Periode Ini', 'AK Konversi'));
+        const akSebelumnya = roundPakNumber(
+          parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Sebelumnya'))
+          + (sourceAk / duration) * monthOffset,
+        );
+        const currentAk = roundPakNumber(akPeriodeIni);
+        const totalKumulatif = roundPakNumber(akSebelumnya + currentAk);
+        const kebutuhanPangkat = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Pangkat (AK)', 'Kebutuhan Pangkat AK'));
+        const kebutuhanJabatan = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Jabatan (AK)', 'Kebutuhan Jabatan AK'));
+        const selisihPangkat = roundPakNumber(kebutuhanPangkat - totalKumulatif);
+        const selisihJabatan = roundPakNumber(kebutuhanJabatan - totalKumulatif);
+        const kurlebPangkat = roundPakNumber(Math.max(0, selisihPangkat));
+        const kurlebJabatan = roundPakNumber(Math.max(0, selisihJabatan));
+        const categoryIndex = getHeaderIndex(masterHeaders, 'Kategori', 'Kategori Jabatan');
+        const category = String(employeeRow[categoryIndex >= 0 ? categoryIndex : 11] ?? '').trim();
+        const job = String(getSheetValue(sourceHeaders, sourceRow, 'Jabatan') ?? '');
+        const grade = String(getSheetValue(sourceHeaders, sourceRow, 'Golongan') ?? '');
+        const coefficient = getKarierkuCoefficient(job, category, grade);
+        const predicateFactor: Record<string, number> = {
+          'Sangat Baik': 1.5,
+          Baik: 1,
+          Cukup: 0.75,
+          Kurang: 0.5,
+        };
+        const akPerMonth = (predicateFactor[targetPredikat] * coefficient) / 12;
+        const estimasiBulan = akPerMonth > 0 ? Math.ceil(kurlebPangkat / akPerMonth) : 0;
+        const analysis = getKarierkuPakAnalysis(
+          category,
+          job,
+          grade,
+          targetPredikat,
+          currentAk,
+          totalKumulatif,
+          kebutuhanPangkat,
+          kebutuhanJabatan,
+          estimasiBulan,
+        );
+        const monthNames = [
+          'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+          'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+        ];
+        const now = new Date().toISOString();
+        const record: Record<string, unknown> = {
+          Key: historyKey,
+          Tahun: targetYear,
+          Bulan: targetMonth,
+          NIP: nip.trim(),
+          Nama: getSheetValue(sourceHeaders, sourceRow, 'Nama') || employeeRow[3] || '',
+          Source_Row: targetSourceRowIndex,
+          Source_Jenis_Periode: sourcePeriod,
+          Source_Tahun: sourceYear,
+          Source_Semester: sourceSemester,
+          Nomor_Karpeg: getSheetValue(sourceHeaders, sourceRow, 'Nomor Karpeg', 'Karpeg'),
+          Tempat_Lahir: getSheetValue(sourceHeaders, sourceRow, 'Tempat Lahir'),
+          Tanggal_Lahir: getSheetValue(sourceHeaders, sourceRow, 'Tanggal Lahir'),
+          Jenis_Kelamin: getSheetValue(sourceHeaders, sourceRow, 'Jenis Kelamin'),
+          Pangkat: getSheetValue(sourceHeaders, sourceRow, 'Pangkat'),
+          Golongan: grade,
+          TMT_Pangkat: getSheetValue(sourceHeaders, sourceRow, 'TMT Pangkat'),
+          Jabatan: job,
+          TMT_Jabatan: getSheetValue(sourceHeaders, sourceRow, 'TMT Jabatan'),
+          Predikat_Kinerja: targetPredikat,
+          Nilai_SKP: nilaiSkp,
+          AK_Konversi: currentAk,
+          Tanggal_Penetapan: `2 ${monthNames[targetMonth % 12]} ${targetMonth === 12 ? targetYear + 1 : targetYear}`,
+          Kebutuhan_Pangkat_AK: kebutuhanPangkat,
+          Kebutuhan_Jabatan_AK: kebutuhanJabatan,
+          AK_Sebelumnya: akSebelumnya,
+          AK_Periode_Ini: currentAk,
+          Total_Kumulatif: totalKumulatif,
+          Selisih_Pangkat: selisihPangkat,
+          Selisih_Jabatan: selisihJabatan,
+          Kurleb_Pangkat: kurlebPangkat,
+          Kurleb_Jabatan: kurlebJabatan,
+          Status_Kenaikan: analysis.statusKenaikan,
+          Jenis_Kenaikan: analysis.jenisKenaikan,
+          Estimasi_Bulan: estimasiBulan,
+          Rekomendasi: analysis.rekomendasi,
+          Pertimbangan_Khusus: analysis.pertimbanganKhusus,
+          Status: 'Draft',
+          Catatan: '',
+          Link_Dokumen: '',
+          Google_Doc_ID: '',
+          Last_Update: now,
+          Updated_By: karierkuSession.username,
+          Error_Message: '',
+        };
+        const historyRow = KARIERKU_PAK_HISTORY_HEADERS.map((header) => record[header] ?? '');
+        const rowIndex = await writePakHistoryRow(
+          accessToken,
+          matchingHistory ? Number(matchingHistory.rowIndex) : null,
+          historyRow,
+        );
+        return new Response(JSON.stringify({ record: { ...record, rowIndex } }), {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (action === 'generate') {
+        const targetRecord = historyRecords.find((record) => record.Key === key);
+        if (!targetRecord) {
+          return new Response(JSON.stringify({ error: 'Draft PAK bulanan tidak ditemukan.' }), {
+            status: 404,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        if (targetRecord.Status === 'Generated') {
+          return new Response(JSON.stringify({ error: 'PAK bulan ini sudah dibuat sebelumnya.' }), {
+            status: 409,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        const appsScriptUrl = Deno.env.get('KARIERKU_PAK_APPS_SCRIPT_URL')?.trim() ?? '';
+        const sharedToken = Deno.env.get('KARIERKU_PAK_GAS_TOKEN') ?? '';
+        if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(appsScriptUrl) || !sharedToken) {
+          return new Response(JSON.stringify({
+            error: 'Integrasi Google Docs PAK belum dikonfigurasi. Publikasikan Web App Apps Script dan atur URL serta token integrasinya.',
+          }), {
+            status: 503,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        try {
+          const appsScriptResponse = await fetch(appsScriptUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: sharedToken,
+              action: 'generate-monthly-pak',
+              record: targetRecord,
+            }),
+            redirect: 'follow',
+          });
+          const appsScriptText = await appsScriptResponse.text();
+          let createdFile: Record<string, unknown> | null = null;
+          try {
+            const parsed: unknown = JSON.parse(appsScriptText);
+            if (isRecord(parsed)) createdFile = parsed;
+          } catch {
+            // Apps Script may redirect to an HTML error page if the Web App is not publicly callable.
+          }
+          if (!appsScriptResponse.ok || typeof createdFile?.id !== 'string' || createdFile.error) {
+            throw new Error(
+              typeof createdFile?.error === 'string'
+                ? createdFile.error
+                : 'Google Apps Script tidak mengembalikan dokumen. Pastikan Web App dapat dipanggil.',
+            );
+          }
+
+          const docId = String(createdFile.id);
+          const webViewLink = typeof createdFile.webViewLink === 'string'
+            ? createdFile.webViewLink
+            : `https://docs.google.com/document/d/${docId}/edit`;
+          const updatedRecord = {
+            ...targetRecord,
+            Status: 'Generated',
+            Link_Dokumen: webViewLink,
+            Google_Doc_ID: docId,
+            Last_Update: new Date().toISOString(),
+            Updated_By: karierkuSession.username,
+            Error_Message: '',
+          };
+          await writePakHistoryRow(
+            accessToken,
+            Number(targetRecord.rowIndex),
+            KARIERKU_PAK_HISTORY_HEADERS.map((header) => updatedRecord[header] ?? ''),
+          );
+          return new Response(JSON.stringify({ record: updatedRecord }), {
+            status: 200,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          const failedRecord = {
+            ...targetRecord,
+            Status: 'Error',
+            Error_Message: errorMessage,
+            Last_Update: new Date().toISOString(),
+            Updated_By: karierkuSession.username,
+          };
+          await writePakHistoryRow(
+            accessToken,
+            Number(targetRecord.rowIndex),
+            KARIERKU_PAK_HISTORY_HEADERS.map((header) => failedRecord[header] ?? ''),
+          );
+          throw error;
+        }
+      }
+
+      return new Response(JSON.stringify({ error: 'Aksi PAK bulanan tidak dikenal.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const requestedRanges = [
+      range,
+      ...(Array.isArray(body?.updates) ? body.updates.map((update: { range?: string }) => update?.range) : []),
+    ];
+    const touchesPakHistory = requestedRanges.some((requestedRange) => {
+      const normalizedRange = String(requestedRange || '').replace(/'/g, '').trim().toLowerCase();
+      return normalizedRange === KARIERKU_PAK_HISTORY_SHEET
+        || normalizedRange.startsWith(`${KARIERKU_PAK_HISTORY_SHEET}!`);
+    });
+    if (
+      spreadsheetId === KARIERKU_PAK_SPREADSHEET_ID
+      && touchesPakHistory
+    ) {
+      return new Response(JSON.stringify({ error: 'Riwayat PAK bulanan hanya dapat diakses melalui layanan KarierKu yang memeriksa Satker.' }), {
+        status: 403,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }

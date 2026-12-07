@@ -513,7 +513,7 @@ function validateDocumentCreation(item, folder) {
   return { skip: false, reason: 'create_new', url: null, docName: docName };
 }
 
-function createDocument(templateFile, folder, docName, row, headers, idx) {
+function createDocument(templateFile, folder, docName, row, headers, idx, useExistingRecommendation) {
   const map = {};
   headers.forEach((h, i) => {
     let val = row[i] ?? '';
@@ -539,7 +539,9 @@ function createDocument(templateFile, folder, docName, row, headers, idx) {
   map['<<Tanggal Penetapan>>'] = getTanggalPenetapanOtomatis(row[idx('Tahun')], row[idx('Jenis Periode')], row[idx('Semester')]);
   map['<<Prosentase>>'] = formatAngkaSmart(getProsentase(row[idx('Predikat Kinerja')] || 'Baik'));
   map['<<Koefisien>>'] = formatAngkaSmart(getKoefisien(row[idx('Jabatan')], row[idx('Golongan')]));
-  map['<<Rekomendasi>>'] = generateRekomendasi(row, headers);
+  map['<<Rekomendasi>>'] = useExistingRecommendation && row[idx('Rekomendasi')]
+    ? row[idx('Rekomendasi')].toString()
+    : generateRekomendasi(row, headers);
 
   const copy = templateFile.makeCopy(docName, folder);
   const doc = DocumentApp.openById(copy.getId());
@@ -570,6 +572,144 @@ function createDocument(templateFile, folder, docName, row, headers, idx) {
 
   doc.saveAndClose();
   return copy.getUrl();
+}
+
+function doPost(e) {
+  try {
+    const request = JSON.parse(e.postData.contents || '{}');
+    const expectedToken = PropertiesService.getScriptProperties().getProperty('KARIERKU_PAK_GAS_TOKEN');
+    if (!expectedToken || request.token !== expectedToken) {
+      return ContentService.createTextOutput(JSON.stringify({ error: 'Token integrasi tidak valid.' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    if (request.action !== 'generate-monthly-pak' || !request.record) {
+      return ContentService.createTextOutput(JSON.stringify({ error: 'Permintaan PAK bulanan tidak valid.' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const record = request.record;
+    const year = Number(record.Tahun);
+    const month = Number(record.Bulan);
+    const name = String(record.Nama || '').trim();
+    const nip = String(record.NIP || '').trim();
+    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12 || !name || !nip) {
+      return ContentService.createTextOutput(JSON.stringify({ error: 'Identitas atau periode PAK bulanan tidak lengkap.' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const headers = [
+      'ID', 'Nomor Konversi', 'Nomor PAK', 'Nomor Akumulasi', 'Tahun', 'Semester', 'Periode',
+      'Jenis Periode', 'Nama', 'NIP', 'Nomor Karpeg', 'Tempat Lahir', 'Tanggal Lahir',
+      'Jenis Kelamin', 'Pangkat', 'Golongan', 'TMT Pangkat', 'Jabatan', 'TMT Jabatan',
+      'Predikat Kinerja', 'Tanggal Penetapan', 'Kebutuhan Pangkat', 'Kebutuhan Jabatan',
+      'AK Sebelumnya', 'AK Periode Ini', 'Total Kumulatif', 'Selisih Pangkat', 'Selisih Jabatan',
+      'Kurleb Pangkat', 'Kurleb Jabatan', 'Status Kenaikan', 'Jenis Kenaikan', 'Estimasi Bulan',
+      'Rekomendasi', 'Pertimbangan Khusus', 'Status', 'Last Update', 'Generate', 'Prosentase',
+      'Koefisien', 'Link', 'Status Dokumen',
+    ];
+    const sequence = String(record.rowIndex || 1).padStart(4, '0');
+    const yearSuffix = String(year).slice(-2);
+    const valuesByHeader = {
+      ID: `AK-${yearSuffix}${String(month).padStart(2, '0')}${sequence}`,
+      'Nomor Konversi': `3210.${sequence}/KONV/ST/${year}`,
+      'Nomor PAK': `3210.${sequence}/PAK/ST/${year}`,
+      'Nomor Akumulasi': `3210.${sequence}/AKM/ST/${year}`,
+      Tahun: year,
+      Semester: month,
+      Periode: getTeksPeriodeDenganTahun('Bulanan', month, year),
+      'Jenis Periode': 'Bulanan',
+      Nama: name,
+      NIP: nip,
+      'Nomor Karpeg': record.Nomor_Karpeg || '',
+      'Tempat Lahir': record.Tempat_Lahir || '',
+      'Tanggal Lahir': record.Tanggal_Lahir || '',
+      'Jenis Kelamin': record.Jenis_Kelamin || '',
+      Pangkat: record.Pangkat || '',
+      Golongan: record.Golongan || '',
+      'TMT Pangkat': record.TMT_Pangkat || '',
+      Jabatan: record.Jabatan || '',
+      'TMT Jabatan': record.TMT_Jabatan || '',
+      'Predikat Kinerja': record.Predikat_Kinerja || '',
+      'Nilai SKP': record.Nilai_SKP || 0,
+      'Tanggal Penetapan': '',
+      'Kebutuhan Pangkat': record.Kebutuhan_Pangkat_AK || 0,
+      'Kebutuhan Jabatan': record.Kebutuhan_Jabatan_AK || 0,
+      'AK Sebelumnya': record.AK_Sebelumnya || 0,
+      'AK Periode Ini': record.AK_Periode_Ini || 0,
+      'Total Kumulatif': record.Total_Kumulatif || 0,
+      'Selisih Pangkat': record.Selisih_Pangkat || 0,
+      'Selisih Jabatan': record.Selisih_Jabatan || 0,
+      'Kurleb Pangkat': record.Kurleb_Pangkat || 0,
+      'Kurleb Jabatan': record.Kurleb_Jabatan || 0,
+      'Status Kenaikan': record.Status_Kenaikan || '',
+      'Jenis Kenaikan': record.Jenis_Kenaikan || '',
+      'Estimasi Bulan': record.Estimasi_Bulan || 0,
+      Rekomendasi: record.Rekomendasi || '',
+      'Pertimbangan Khusus': record.Pertimbangan_Khusus || '',
+      Status: 'Generated',
+      'Last Update': record.Last_Update || '',
+      Generate: false,
+      Prosentase: getProsentase(record.Predikat_Kinerja || 'Baik'),
+      Koefisien: getKoefisien(record.Jabatan, record.Golongan),
+      Link: '',
+      'Status Dokumen': 'Done',
+    };
+    const row = headers.map(function(header) {
+      return valuesByHeader[header] === undefined ? '' : valuesByHeader[header];
+    });
+    const templateFile = DriveApp.getFileById('1HAk0Uc4LVgSCkIsEbKYXeNaEhyxqGCfYEu_Jqjka-J0');
+    const outputFolder = DriveApp.getFolderById('1ZAKE4or-16MVD_J3jHNVNdBtCH415NCP');
+    const docName = generateDocumentName('Bulanan', year, month, name);
+    const fingerprintRecord = {};
+    Object.keys(record).sort().forEach(function(key) {
+      if (!['Error_Message', 'Google_Doc_ID', 'Last_Update', 'Link_Dokumen', 'rowIndex', 'Status', 'Updated_By'].includes(key)) {
+        fingerprintRecord[key] = record[key];
+      }
+    });
+    const fingerprint = Utilities.base64EncodeWebSafe(Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_256,
+      JSON.stringify(fingerprintRecord),
+      Utilities.Charset.UTF_8
+    )).replace(/=+$/, '');
+    const signature = `KARIERKU_PAK_BULANAN:${record.Key}:${fingerprint}`;
+    const existingFiles = outputFolder.getFilesByName(docName);
+    while (existingFiles.hasNext()) {
+      const existingFile = existingFiles.next();
+      if (existingFile.getDescription() === signature) {
+        return ContentService.createTextOutput(JSON.stringify({
+          id: existingFile.getId(),
+          name: existingFile.getName(),
+          webViewLink: existingFile.getUrl(),
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
+    const fileUrl = createDocument(templateFile, outputFolder, docName, row, headers, function(header) {
+      return headers.indexOf(header);
+    }, true);
+    const documentId = fileUrl.match(/\/d\/([A-Za-z0-9_-]+)/)?.[1];
+    if (!documentId) throw new Error('Dokumen berhasil dibuat, tetapi ID Google Docs tidak dapat dibaca.');
+    DriveApp.getFileById(documentId).setDescription(signature);
+
+    return ContentService.createTextOutput(JSON.stringify({
+      id: documentId,
+      name: docName,
+      webViewLink: fileUrl,
+    })).setMimeType(ContentService.MimeType.JSON);
+  } catch (error) {
+    const message = error && error.message ? error.message : String(error);
+    console.error('[KarierKu PAK Bulanan] Gagal membuat dokumen:', message);
+    return ContentService.createTextOutput(JSON.stringify({ error: message }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function authorizeKarierKuPakDriveAccess() {
+  const templateId = '1HAk0Uc4LVgSCkIsEbKYXeNaEhyxqGCfYEu_Jqjka-J0';
+  const outputFolderId = '1ZAKE4or-16MVD_J3jHNVNdBtCH415NCP';
+  DriveApp.getFileById(templateId).getName();
+  DriveApp.getFolderById(outputFolderId).getName();
+  DocumentApp.openById(templateId).getBody().getText();
 }
 
 function updateSheetWithLink(sheet, rowNum, idx, url, timestamp) {
@@ -615,6 +755,8 @@ function jalankanSemuaProses() {
     if (data.length <= 1) {
       console.log('⚠️ Hanya header, tidak ada data di sheet konversi_predikat');
       safeAlert('ℹ️ INFORMASI: Tidak ada data di sheet "konversi_predikat".\n\nSilakan isi data terlebih dahulu sebelum menjalankan proses.');
+      return;
+    }
 
     const headers = data[0];
     console.log('📋 Headers:', headers);

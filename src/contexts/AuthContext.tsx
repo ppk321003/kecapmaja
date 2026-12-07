@@ -7,6 +7,7 @@ interface User {
   role: string;
   satker: string;
   sitatanToken?: string;
+  karierkuToken?: string;
 }
 
 interface AuthContextType {
@@ -157,6 +158,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (foundUser) {
         let sitatanToken: string | undefined;
+        let karierkuToken: string | undefined;
         if (foundUser.satker) {
           try {
             const { data, error } = await supabase.functions.invoke('google-sheets', {
@@ -172,6 +174,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } catch (sessionError) {
             console.warn('[AuthContext.login] Tidak dapat membuat sesi Sitatan:', sessionError);
           }
+
+          try {
+            const { data, error } = await supabase.functions.invoke('google-sheets', {
+              body: {
+                operation: 'karierku-authenticate',
+                username: foundUser.username,
+                password,
+                satker: foundUser.satker,
+              },
+            });
+            if (error) throw error;
+            if (typeof data?.sessionToken === 'string') karierkuToken = data.sessionToken;
+          } catch (sessionError) {
+            console.warn('[AuthContext.login] Tidak dapat membuat sesi KarierKu:', sessionError);
+          }
         }
 
         console.log('[AuthContext.login] User found:', {
@@ -185,6 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           role: foundUser.role,
           satker: foundUser.satker,
           sitatanToken,
+          karierkuToken,
         });
 
         const loginTimestamp = new Date().toISOString();

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { FileText, Download, HelpCircle, MessageSquare } from 'lucide-react';
+import { FileText, Download, MessageSquare } from 'lucide-react';
 import KonversiPredikat from '@/components/KonversiPredikat';
+import GeneratePAKBulanan from '@/components/GeneratePAKBulanan';
 import DownloadPAK from '@/components/DownloadPAK';
 import { ManualWABroadcast } from '@/components/ManualWABroadcast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -19,9 +20,7 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
   const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
   const userRole = user?.role ? [user.role] : [];
 
-  const [activeTab, setActiveTab] = useState<'generate' | 'download' | 'broadcast'>(
-    isPPK ? 'generate' : 'download'
-  );
+  const [activeTab, setActiveTab] = useState<'generate' | 'download' | 'broadcast'>('generate');
 
   const [allEmployees, setAllEmployees] = useState<Karyawan[]>([]);
   const [allMitra, setAllMitra] = useState<Karyawan[]>([]);
@@ -199,8 +198,7 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="max-w-xs">
-                  <p>Konversi SKP (Surat Keterangan Pelaksanaan) menjadi PAK (Penetapan Angka Kredit)</p>
-                  <p className="text-xs mt-1 opacity-75">Hanya Pejabat Pembuat Komitmen (PPK) yang dapat mengakses</p>
+                  <p>Buat PAK bulanan dari data semester/tahunan untuk pegawai di Satker Anda.</p>
                 </TooltipContent>
               </Tooltip>
 
@@ -254,24 +252,17 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
       {/* KONTEN */}
       <div className="max-w-screen-2xl mx-auto px-6 lg:px-12 py-8 relative">
         {activeTab === 'generate' && (
-          <div className="relative">
-            {/* Banner read-only untuk non-PPK */}
-            {!isPPK && (
-              <div className="mb-6 p-5 bg-amber-50 border border-amber-200 rounded-lg text-amber-800">
-                <p className="font-medium">Mode Hanya Lihat</p>
-                <p className="text-sm mt-1">
-                  Anda dapat melihat data konversi predikat. Hanya Pejabat Pembuat Komitmen (PPK) yang
-                  dapat mengedit atau generate PAK.
-                </p>
-              </div>
-            )}
-
-            {/* Komponen asli tanpa perubahan */}
-            <KonversiPredikat karyawan={karyawan} />
-
-            {/* Overlay blokir klik untuk non-PPK */}
-            {!isPPK && (
-              <div className="absolute inset-0 bg-transparent z-10 cursor-not-allowed" />
+          <div className="space-y-8">
+            <GeneratePAKBulanan karyawan={karyawan} />
+            {isPPK && (
+              <details className="rounded-lg border p-4">
+                <summary className="cursor-pointer font-medium">
+                  Kelola konversi semester/tahunan (PPK)
+                </summary>
+                <div className="mt-4">
+                  <KonversiPredikat karyawan={karyawan} />
+                </div>
+              </details>
             )}
           </div>
         )}

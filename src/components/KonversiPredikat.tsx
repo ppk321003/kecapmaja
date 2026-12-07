@@ -151,7 +151,7 @@ class DateParser {
   }
 }
 
-class KonversiCalculator {
+export class KonversiCalculator {
   static getKoefisien(jabatan: string, kategori: string, golongan: string): number {
     if (kategori === 'Reguler') return 0;
 
