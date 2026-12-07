@@ -40,6 +40,7 @@ interface SheetOperation {
   action?: 'list' | 'save' | 'generate';
   nip?: string;
   sourceRowIndex?: number;
+  sourceType?: 'conversion' | 'master';
   month?: number;
   predikatKinerja?: string;
   nilaiSkp?: number;
@@ -62,7 +63,7 @@ const KARIERKU_PAK_HISTORY_HEADERS = [
   'AK_Sebelumnya', 'AK_Periode_Ini', 'Total_Kumulatif', 'Selisih_Pangkat', 'Selisih_Jabatan',
   'Kurleb_Pangkat', 'Kurleb_Jabatan', 'Status_Kenaikan', 'Jenis_Kenaikan', 'Estimasi_Bulan',
   'Rekomendasi', 'Pertimbangan_Khusus', 'Status', 'Catatan', 'Link_Dokumen', 'Google_Doc_ID',
-  'Last_Update', 'Updated_By', 'Error_Message',
+  'Last_Update', 'Updated_By', 'Error_Message', 'Source_Type', 'Master_Snapshot_Date',
 ];
 const SITATAN_CONFIG_CACHE_TTL_MS = 60_000;
 const SITATAN_TYPES = [
@@ -682,6 +683,96 @@ function parsePakNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function parsePakNumberStrict(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const text = String(value ?? '').trim().replace(/\s/g, '').replace(',', '.');
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+interface PakDate {
+  year: number;
+  month: number;
+  day: number;
+  iso: string;
+}
+
+function parsePakDate(value: unknown): PakDate | null {
+  let year: number;
+  let month: number;
+  let day: number;
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86_400_000);
+    year = date.getUTCFullYear();
+    month = date.getUTCMonth() + 1;
+    day = date.getUTCDate();
+  } else {
+    const text = String(value ?? '').trim();
+    const isoMatch = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    const numericMatch = text.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+    const monthNames: Record<string, number> = {
+      januari: 1, jan: 1,
+      februari: 2, feb: 2,
+      maret: 3, mar: 3,
+      april: 4, apr: 4,
+      mei: 5,
+      juni: 6, jun: 6,
+      juli: 7, jul: 7,
+      agustus: 8, agu: 8, aug: 8,
+      september: 9, sep: 9,
+      oktober: 10, okt: 10, oct: 10,
+      november: 11, nov: 11,
+      desember: 12, des: 12, dec: 12,
+    };
+    const namedMatch = text.toLowerCase().match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/);
+
+    if (isoMatch) {
+      year = Number(isoMatch[1]);
+      month = Number(isoMatch[2]);
+      day = Number(isoMatch[3]);
+    } else if (numericMatch) {
+      day = Number(numericMatch[1]);
+      month = Number(numericMatch[2]);
+      year = Number(numericMatch[3]);
+    } else if (namedMatch && monthNames[namedMatch[2]]) {
+      day = Number(namedMatch[1]);
+      month = monthNames[namedMatch[2]];
+      year = Number(namedMatch[3]);
+    } else {
+      return null;
+    }
+  }
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    !Number.isInteger(year)
+    || !Number.isInteger(month)
+    || !Number.isInteger(day)
+    || date.getUTCFullYear() !== year
+    || date.getUTCMonth() + 1 !== month
+    || date.getUTCDate() !== day
+  ) return null;
+
+  return {
+    year,
+    month,
+    day,
+    iso: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+  };
+}
+
+function firstPakMonthAfterMasterDate(date: PakDate): { year: number; month: number } {
+  let year = date.year;
+  let month = date.day <= 2 ? date.month : date.month + 1;
+  if (month > 12) {
+    month = 1;
+    year += 1;
+  }
+  return { year, month };
+}
+
 function roundPakNumber(value: number): number {
   return Math.round((value + Number.EPSILON) * 1000) / 1000;
 }
@@ -760,7 +851,53 @@ async function ensurePakHistorySheet(accessToken: string): Promise<void> {
     );
     return;
   }
-  if (KARIERKU_PAK_HISTORY_HEADERS.some((header, index) => currentHeaders[index] !== header)) {
+  const isPreviousSchema = currentHeaders.length === KARIERKU_PAK_HISTORY_HEADERS.length - 2
+    && currentHeaders.every((header, index) => header === KARIERKU_PAK_HISTORY_HEADERS[index]);
+  if (isPreviousSchema) {
+    const sheet = (metadata.sheets || []).find(
+      (item: any) => item.properties?.title === KARIERKU_PAK_HISTORY_SHEET,
+    );
+    const sheetId = sheet?.properties?.sheetId;
+    const currentColumnCount = sheet?.properties?.gridProperties?.columnCount;
+    if (!Number.isInteger(sheetId) || !Number.isInteger(currentColumnCount)) {
+      throw new Error('Tidak dapat membaca dimensi tab riwayat PAK bulanan.');
+    }
+    if (currentColumnCount < KARIERKU_PAK_HISTORY_HEADERS.length) {
+      await fetchGoogleSheetsWithRetry(
+        `${spreadsheetUrl}:batchUpdate`,
+        {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            requests: [{
+              appendDimension: {
+                sheetId,
+                dimension: 'COLUMNS',
+                length: KARIERKU_PAK_HISTORY_HEADERS.length - currentColumnCount,
+              },
+            }],
+          }),
+        },
+        'Expand monthly PAK history columns',
+        3,
+      );
+    }
+    await fetchGoogleSheetsWithRetry(
+      `${spreadsheetUrl}/values/${encodedRange}?valueInputOption=RAW`,
+      {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: [KARIERKU_PAK_HISTORY_HEADERS] }),
+      },
+      'Add monthly PAK source audit columns',
+      3,
+    );
+    return;
+  }
+  if (
+    currentHeaders.length !== KARIERKU_PAK_HISTORY_HEADERS.length
+    || KARIERKU_PAK_HISTORY_HEADERS.some((header, index) => currentHeaders[index] !== header)
+  ) {
     throw new Error(`Header sheet ${KARIERKU_PAK_HISTORY_SHEET} tidak sesuai dengan skema KarierKu PAK Bulanan.`);
   }
 }
@@ -850,6 +987,77 @@ function getKarierkuCoefficient(jabatan: string, kategori: string, golongan: str
     if (grade.includes('ii/')) return 5;
   }
   return 12.5;
+}
+
+function getKarierkuKebutuhanJabatan(
+  jabatan: string,
+  kategori: string,
+  golongan: string,
+  tmtPns: string,
+  tmtPangkat: string,
+): number {
+  if (kategori === 'Reguler') return 0;
+  const normalizedJob = jabatan.toLowerCase();
+  if (kategori === 'Keahlian') {
+    const requirements: Record<string, number> = {
+      'ahli pertama': 100,
+      'ahli muda': 200,
+      'ahli madya': 450,
+      'ahli utama': 0,
+    };
+    for (const [title, requirement] of Object.entries(requirements)) {
+      if (normalizedJob.includes(title)) return requirement;
+    }
+    return 0;
+  }
+
+  if (
+    normalizedJob.includes('terampil')
+    && golongan === 'II/c'
+    && tmtPns
+    && tmtPangkat
+  ) {
+    const pnsDate = parsePakDate(tmtPns);
+    const pangkatDate = parsePakDate(tmtPangkat);
+    if (pnsDate?.iso && pnsDate.iso === pangkatDate?.iso) return 40;
+  }
+
+  const requirements: Record<string, number> = {
+    terampil: 60,
+    mahir: 100,
+    penyelia: 0,
+  };
+  for (const [title, requirement] of Object.entries(requirements)) {
+    if (normalizedJob.includes(title)) return requirement;
+  }
+  return 0;
+}
+
+function getKarierkuKebutuhanPangkat(
+  golongan: string,
+  kategori: string,
+  jabatan: string,
+  tmtPns: string,
+  tmtPangkat: string,
+): number {
+  if (kategori === 'Reguler') return 0;
+  const requirements = kategori === 'Keahlian'
+    ? { 'III/a': 50, 'III/b': 50, 'III/c': 100, 'III/d': 100, 'IV/a': 150, 'IV/b': 150, 'IV/c': 150, 'IV/d': 200 }
+    : { 'II/a': 15, 'II/b': 20, 'II/c': 20, 'II/d': 20, 'III/a': 50, 'III/b': 50, 'III/c': 100 };
+  let requirement = requirements[golongan as keyof typeof requirements] || 0;
+  const normalizedJob = jabatan.toLowerCase();
+  const normalizedGrade = golongan.toLowerCase();
+  const simultaneousTransitions = [
+    ['ahli pertama', 'iii/b'],
+    ['ahli muda', 'iii/d'],
+    ['ahli madya', 'iv/c'],
+    ['terampil', 'ii/d'],
+    ['mahir', 'iii/b'],
+  ];
+  if (simultaneousTransitions.some(([job, grade]) => normalizedJob.includes(job) && normalizedGrade === grade)) {
+    requirement = getKarierkuKebutuhanJabatan(jabatan, kategori, golongan, tmtPns, tmtPangkat);
+  }
+  return requirement;
 }
 
 function getKarierkuPakAnalysis(
@@ -959,6 +1167,7 @@ serve(async (req: Request) => {
       action,
       nip,
       sourceRowIndex,
+      sourceType,
       month,
       predikatKinerja,
       nilaiSkp,
@@ -1225,15 +1434,79 @@ serve(async (req: Request) => {
       const masterNipIndex = getHeaderIndex(masterHeaders, 'NIP');
       // The existing Master Organik layout stores NIP in column C.
       const employeeNipColumn = masterNipIndex >= 0 ? masterNipIndex : 2;
-      const employeeRow = masterRows.slice(1).find((row) =>
-        String(row[employeeNipColumn] ?? '').trim() === nip.trim(),
+      const masterEmployeeRowIndex = masterRows.findIndex((row, index) =>
+        index > 0 && String(row[employeeNipColumn] ?? '').trim() === nip.trim(),
       );
+      const employeeRow = masterRows[masterEmployeeRowIndex];
       if (!employeeRow) {
         return new Response(JSON.stringify({ error: 'NIP karyawan tidak ditemukan pada Satker pengguna.' }), {
           status: 403,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
+      const masterColumn = (fallback: number, ...names: string[]) => {
+        const index = getHeaderIndex(masterHeaders, ...names);
+        return employeeRow[index >= 0 ? index : fallback];
+      };
+      const masterJob = String(masterColumn(4, 'Jabatan') ?? '').trim();
+      const masterGrade = String(masterColumn(6, 'Golongan', 'Gol.Akhir') ?? '').trim();
+      const masterCategoryValue = String(masterColumn(11, 'Kategori', 'Kategori Jabatan') ?? '').trim();
+      const normalizedMasterJob = masterJob.toLowerCase();
+      const masterCategory = masterCategoryValue || (
+        normalizedMasterJob.includes('ahli')
+          ? 'Keahlian'
+          : ['terampil', 'mahir', 'penyelia'].some((title) => normalizedMasterJob.includes(title))
+            ? 'Keterampilan'
+            : 'Reguler'
+      );
+      const masterSnapshot = parsePakDate(masterColumn(12, 'TglPenghitunganAkTerakhir', 'Tanggal Penghitungan AK Terakhir'));
+      const masterAkRaw = masterColumn(13, 'AK Kumulatif', 'AK_Kumulatif', 'Angka Kredit Kumulatif');
+      const masterAk = parsePakNumberStrict(masterAkRaw);
+      let masterFallbackError = '';
+      if (!masterSnapshot) {
+        masterFallbackError = 'tanggal hitung AK terakhir di kolom M tidak valid atau kosong.';
+      } else if (masterAk === null || masterAk < 0) {
+        masterFallbackError = 'saldo AK kumulatif di kolom N tidak valid atau kosong.';
+      }
+      const masterFirstPakMonth = masterSnapshot ? firstPakMonthAfterMasterDate(masterSnapshot) : null;
+      const nipText = nip.trim();
+      const tmtPns = /^\d{8}(\d{6})\d/.test(nipText)
+        ? `${nipText.slice(8, 12)}-${nipText.slice(12, 14)}-01`
+        : '';
+      const masterSource: Record<string, unknown> = {
+        NIP: nipText,
+        Nama: masterColumn(3, 'Nama') ?? '',
+        Jabatan: masterJob,
+        Golongan: masterGrade,
+        Pangkat: masterColumn(7, 'Pangkat') ?? '',
+        Kategori: masterCategory,
+        AK_Kumulatif: masterAk ?? 0,
+        Master_Snapshot_Date: masterSnapshot?.iso ?? '',
+        TMT_Pangkat: masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? '',
+        TMT_Jabatan: masterColumn(16, 'TMT Jabatan', 'TMT_Jabatan') ?? '',
+        TMT_PNS: tmtPns,
+        Nomor_Karpeg: masterColumn(15, 'Karpeg', 'Nomor Karpeg') ?? '',
+        Tempat_Lahir: masterColumn(14, 'Tempat Lahir') ?? '',
+        Kebutuhan_Pangkat_AK: getKarierkuKebutuhanPangkat(
+          masterGrade,
+          masterCategory,
+          masterJob,
+          tmtPns,
+          String(masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? ''),
+        ),
+        Kebutuhan_Jabatan_AK: getKarierkuKebutuhanJabatan(
+          masterJob,
+          masterCategory,
+          masterGrade,
+          tmtPns,
+          String(masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? ''),
+        ),
+        fallbackError: masterFallbackError,
+        ...(masterFallbackError || !masterFirstPakMonth
+          ? {}
+          : { firstPakYear: masterFirstPakMonth.year, firstPakMonth: masterFirstPakMonth.month }),
+        sourceRowIndex: masterEmployeeRowIndex + 1,
+      };
 
       const sourceRange = encodeURIComponent('konversi_predikat!A:AZ');
       const sourceData = await fetchGoogleSheetsWithRetry(
@@ -1265,7 +1538,7 @@ serve(async (req: Request) => {
         .filter((record) => String(record.NIP ?? '').trim() === nip.trim());
 
       if (action === 'list') {
-        return new Response(JSON.stringify({ sources: sourceRecords, history: historyRecords }), {
+        return new Response(JSON.stringify({ sources: sourceRecords, history: historyRecords, masterSource }), {
           status: 200,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
@@ -1276,8 +1549,10 @@ serve(async (req: Request) => {
         const targetMonth = Number(month);
         const targetSourceRowIndex = Number(sourceRowIndex);
         const targetPredikat = String(predikatKinerja ?? '');
+        const targetSourceType = sourceType === 'master' ? 'master' : sourceType === 'conversion' ? 'conversion' : '';
         if (
-          !Number.isInteger(targetSourceRowIndex)
+          !targetSourceType
+          || !Number.isInteger(targetSourceRowIndex)
           || targetSourceRowIndex < 2
           || !Number.isInteger(targetMonth)
           || targetMonth < 1
@@ -1299,36 +1574,157 @@ serve(async (req: Request) => {
           });
         }
 
-        const sourceRow = sourceRows[targetSourceRowIndex - 1];
-        if (!sourceRow || String(sourceRow[sourceNipIndex] ?? '').trim() !== nip.trim()) {
-          return new Response(JSON.stringify({ error: 'Sumber semester/tahunan tidak cocok dengan NIP karyawan.' }), {
-            status: 403,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        let sourceRow: unknown[] | null = null;
+        let sourcePeriod = '';
+        let sourceYear = targetYear;
+        let sourceSemester = 0;
+        let akSebelumnya = 0;
+        let kebutuhanPangkat = 0;
+        let kebutuhanJabatan = 0;
+        let category = masterCategory;
+        let job = masterJob;
+        let grade = masterGrade;
+        let sourceName: unknown = masterSource.Nama;
+        let sourceKarpeg: unknown = masterSource.Nomor_Karpeg;
+        let sourceTempatLahir: unknown = masterSource.Tempat_Lahir;
+        let sourceTanggalLahir: unknown = '';
+        let sourceJenisKelamin: unknown = '';
+        let sourcePangkat: unknown = masterSource.Pangkat;
+        let sourceTmtPangkat: unknown = masterSource.TMT_Pangkat;
+        let sourceTmtJabatan: unknown = masterSource.TMT_Jabatan;
+        let masterSnapshotDate = '';
+
+        if (targetSourceType === 'conversion') {
+          sourceRow = sourceRows[targetSourceRowIndex - 1] ?? null;
+          if (!sourceRow || String(sourceRow[sourceNipIndex] ?? '').trim() !== nip.trim()) {
+            return new Response(JSON.stringify({ error: 'Sumber semester/tahunan tidak cocok dengan NIP karyawan.' }), {
+              status: 403,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          sourceYear = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Tahun'));
+          sourcePeriod = String(getSheetValue(sourceHeaders, sourceRow, 'Jenis Periode') ?? '').trim();
+          sourceSemester = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Semester'));
+          if (sourceYear !== targetYear) {
+            return new Response(JSON.stringify({ error: 'Tahun bulan PAK harus sama dengan tahun data sumber.' }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          if (
+            sourcePeriod === 'Semester'
+            && !((sourceSemester === 1 && targetMonth <= 6) || (sourceSemester === 2 && targetMonth >= 7))
+          ) {
+            return new Response(JSON.stringify({ error: 'Bulan yang dipilih berada di luar semester sumber.' }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          if (sourcePeriod !== 'Semester' && sourcePeriod !== 'Tahunan') {
+            return new Response(JSON.stringify({ error: 'Jenis periode sumber harus Semester atau Tahunan.' }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          akSebelumnya = roundPakNumber(
+            parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Sebelumnya'))
+            + (parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Periode Ini', 'AK Konversi'))
+              / (sourcePeriod === 'Tahunan' ? 12 : 6))
+              * (sourcePeriod === 'Tahunan'
+                ? targetMonth - 1
+                : sourceSemester === 1 ? targetMonth - 1 : targetMonth - 7),
+          );
+          kebutuhanPangkat = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Pangkat (AK)', 'Kebutuhan Pangkat AK'));
+          kebutuhanJabatan = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Jabatan (AK)', 'Kebutuhan Jabatan AK'));
+          job = String(getSheetValue(sourceHeaders, sourceRow, 'Jabatan') ?? '');
+          grade = String(getSheetValue(sourceHeaders, sourceRow, 'Golongan') ?? '');
+          sourceName = getSheetValue(sourceHeaders, sourceRow, 'Nama') || sourceName;
+          sourceKarpeg = getSheetValue(sourceHeaders, sourceRow, 'Nomor Karpeg', 'Karpeg');
+          sourceTempatLahir = getSheetValue(sourceHeaders, sourceRow, 'Tempat Lahir');
+          sourceTanggalLahir = getSheetValue(sourceHeaders, sourceRow, 'Tanggal Lahir');
+          sourceJenisKelamin = getSheetValue(sourceHeaders, sourceRow, 'Jenis Kelamin');
+          sourcePangkat = getSheetValue(sourceHeaders, sourceRow, 'Pangkat');
+          sourceTmtPangkat = getSheetValue(sourceHeaders, sourceRow, 'TMT Pangkat');
+          sourceTmtJabatan = getSheetValue(sourceHeaders, sourceRow, 'TMT Jabatan');
+        } else {
+          const matchingConversionExists = sourceRecords.some((record) => {
+            const recordYear = parsePakNumber(record.Tahun);
+            const recordType = String(record['Jenis Periode'] ?? '').trim();
+            const recordSemester = parsePakNumber(record.Semester);
+            return recordYear === targetYear && (
+              recordType === 'Tahunan'
+              || (recordType === 'Semester'
+                && ((recordSemester === 1 && targetMonth <= 6) || (recordSemester === 2 && targetMonth >= 7)))
+            );
           });
-        }
-        const sourceYear = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Tahun'));
-        const sourcePeriod = String(getSheetValue(sourceHeaders, sourceRow, 'Jenis Periode') ?? '').trim();
-        const sourceSemester = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Semester'));
-        if (sourceYear !== targetYear) {
-          return new Response(JSON.stringify({ error: 'Tahun bulan PAK harus sama dengan tahun data sumber.' }), {
-            status: 400,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-        if (
-          sourcePeriod === 'Semester'
-          && !((sourceSemester === 1 && targetMonth <= 6) || (sourceSemester === 2 && targetMonth >= 7))
-        ) {
-          return new Response(JSON.stringify({ error: 'Bulan yang dipilih berada di luar semester sumber.' }), {
-            status: 400,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-        if (sourcePeriod !== 'Semester' && sourcePeriod !== 'Tahunan') {
-          return new Response(JSON.stringify({ error: 'Jenis periode sumber harus Semester atau Tahunan.' }), {
-            status: 400,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
+          if (matchingConversionExists) {
+            return new Response(JSON.stringify({ error: 'Data konversi tersedia untuk bulan ini dan harus digunakan sebelum saldo Master.Organik.' }), {
+              status: 409,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          if (masterFallbackError || !masterSnapshot || masterAk === null || masterAk < 0) {
+            return new Response(JSON.stringify({ error: `Saldo Master.Organik tidak dapat digunakan: ${masterFallbackError || 'tanggal atau saldo tidak valid.'}` }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          if (targetSourceRowIndex !== masterEmployeeRowIndex + 1) {
+            return new Response(JSON.stringify({ error: 'Baris saldo Master.Organik tidak cocok dengan NIP karyawan.' }), {
+              status: 403,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          const firstPakMonth = firstPakMonthAfterMasterDate(masterSnapshot);
+          if (
+            targetYear < firstPakMonth.year
+            || (targetYear === firstPakMonth.year && targetMonth < firstPakMonth.month)
+          ) {
+            return new Response(JSON.stringify({
+              error: `Saldo Master.Organik per ${masterSnapshot.iso} baru dapat dipakai mulai ${firstPakMonth.month}/${firstPakMonth.year}.`,
+            }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          let cursorYear = firstPakMonth.year;
+          let cursorMonth = firstPakMonth.month;
+          akSebelumnya = masterAk;
+          while (cursorYear < targetYear || (cursorYear === targetYear && cursorMonth < targetMonth)) {
+            const previousKey = `${nip.trim()}|${cursorYear}|${String(cursorMonth).padStart(2, '0')}`;
+            const previousRecord = historyRecords.find((record) => record.Key === previousKey);
+            const previousTotal = parsePakNumberStrict(previousRecord?.Total_Kumulatif);
+            if (!previousRecord || previousTotal === null) {
+              return new Response(JSON.stringify({
+                error: `PAK ${cursorMonth}/${cursorYear} belum tersimpan. Proses setiap bulan secara berurutan sebelum melanjutkan.`,
+              }), {
+                status: 409,
+                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+              });
+            }
+            if (
+              previousRecord.Source_Type === 'master'
+              && String(previousRecord.Master_Snapshot_Date) !== masterSnapshot.iso
+            ) {
+              return new Response(JSON.stringify({
+                error: `Snapshot Master.Organik berubah sejak PAK ${cursorMonth}/${cursorYear} disimpan. Periksa dan hitung ulang urutan bulan dari saldo terbaru.`,
+              }), {
+                status: 409,
+                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+              });
+            }
+            akSebelumnya = roundPakNumber(previousTotal);
+            cursorMonth += 1;
+            if (cursorMonth > 12) {
+              cursorMonth = 1;
+              cursorYear += 1;
+            }
+          }
+          sourcePeriod = 'Master';
+          sourceSemester = 0;
+          kebutuhanPangkat = Number(masterSource.Kebutuhan_Pangkat_AK);
+          kebutuhanJabatan = Number(masterSource.Kebutuhan_Jabatan_AK);
+          masterSnapshotDate = masterSnapshot.iso;
         }
 
         const historyKey = `${nip.trim()}|${targetYear}|${String(targetMonth).padStart(2, '0')}`;
@@ -1340,27 +1736,12 @@ serve(async (req: Request) => {
           });
         }
 
-        const duration = sourcePeriod === 'Tahunan' ? 12 : 6;
-        const monthOffset = sourcePeriod === 'Tahunan'
-          ? targetMonth - 1
-          : (sourceSemester === 1 ? targetMonth - 1 : targetMonth - 7);
-        const sourceAk = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Periode Ini', 'AK Konversi'));
-        const akSebelumnya = roundPakNumber(
-          parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Sebelumnya'))
-          + (sourceAk / duration) * monthOffset,
-        );
         const currentAk = roundPakNumber(akPeriodeIni);
         const totalKumulatif = roundPakNumber(akSebelumnya + currentAk);
-        const kebutuhanPangkat = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Pangkat (AK)', 'Kebutuhan Pangkat AK'));
-        const kebutuhanJabatan = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Jabatan (AK)', 'Kebutuhan Jabatan AK'));
         const selisihPangkat = roundPakNumber(kebutuhanPangkat - totalKumulatif);
         const selisihJabatan = roundPakNumber(kebutuhanJabatan - totalKumulatif);
         const kurlebPangkat = roundPakNumber(Math.max(0, selisihPangkat));
         const kurlebJabatan = roundPakNumber(Math.max(0, selisihJabatan));
-        const categoryIndex = getHeaderIndex(masterHeaders, 'Kategori', 'Kategori Jabatan');
-        const category = String(employeeRow[categoryIndex >= 0 ? categoryIndex : 11] ?? '').trim();
-        const job = String(getSheetValue(sourceHeaders, sourceRow, 'Jabatan') ?? '');
-        const grade = String(getSheetValue(sourceHeaders, sourceRow, 'Golongan') ?? '');
         const coefficient = getKarierkuCoefficient(job, category, grade);
         const predicateFactor: Record<string, number> = {
           'Sangat Baik': 1.5,
@@ -1391,20 +1772,21 @@ serve(async (req: Request) => {
           Tahun: targetYear,
           Bulan: targetMonth,
           NIP: nip.trim(),
-          Nama: getSheetValue(sourceHeaders, sourceRow, 'Nama') || employeeRow[3] || '',
+          Nama: sourceName,
           Source_Row: targetSourceRowIndex,
+          Source_Type: targetSourceType,
           Source_Jenis_Periode: sourcePeriod,
           Source_Tahun: sourceYear,
           Source_Semester: sourceSemester,
-          Nomor_Karpeg: getSheetValue(sourceHeaders, sourceRow, 'Nomor Karpeg', 'Karpeg'),
-          Tempat_Lahir: getSheetValue(sourceHeaders, sourceRow, 'Tempat Lahir'),
-          Tanggal_Lahir: getSheetValue(sourceHeaders, sourceRow, 'Tanggal Lahir'),
-          Jenis_Kelamin: getSheetValue(sourceHeaders, sourceRow, 'Jenis Kelamin'),
-          Pangkat: getSheetValue(sourceHeaders, sourceRow, 'Pangkat'),
+          Nomor_Karpeg: sourceKarpeg,
+          Tempat_Lahir: sourceTempatLahir,
+          Tanggal_Lahir: sourceTanggalLahir,
+          Jenis_Kelamin: sourceJenisKelamin,
+          Pangkat: sourcePangkat,
           Golongan: grade,
-          TMT_Pangkat: getSheetValue(sourceHeaders, sourceRow, 'TMT Pangkat'),
+          TMT_Pangkat: sourceTmtPangkat,
           Jabatan: job,
-          TMT_Jabatan: getSheetValue(sourceHeaders, sourceRow, 'TMT Jabatan'),
+          TMT_Jabatan: sourceTmtJabatan,
           Predikat_Kinerja: targetPredikat,
           Nilai_SKP: nilaiSkp,
           AK_Konversi: currentAk,
@@ -1430,6 +1812,7 @@ serve(async (req: Request) => {
           Last_Update: now,
           Updated_By: karierkuSession.username,
           Error_Message: '',
+          Master_Snapshot_Date: masterSnapshotDate,
         };
         const historyRow = KARIERKU_PAK_HISTORY_HEADERS.map((header) => record[header] ?? '');
         const rowIndex = await writePakHistoryRow(
