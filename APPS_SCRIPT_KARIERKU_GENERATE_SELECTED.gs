@@ -506,11 +506,12 @@ function generateDocumentName(jenis, tahun, semester, nama) {
 }
 
 function getMonthlyPakPeriod(record, month, year) {
-  if (record.Source_Type !== 'master') {
+  const snapshotDate = String(record.Master_Snapshot_Date || '');
+  if (record.Source_Type !== 'master' && !snapshotDate) {
     return `${getMonthName(1)} - ${getMonthName(month)} ${year}`;
   }
 
-  const match = String(record.Master_Snapshot_Date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const match = snapshotDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) {
     throw new Error('Tanggal snapshot Master Organik tidak valid untuk menentukan periode dokumen.');
   }
@@ -522,7 +523,13 @@ function getMonthlyPakPeriod(record, month, year) {
     firstYear++;
   }
   if (year < firstYear) {
-    throw new Error('Periode dokumen tidak boleh sebelum bulan akrual pertama dari snapshot Master Organik.');
+    if (record.Source_Type === 'master') {
+      throw new Error('Periode dokumen tidak boleh sebelum bulan akrual pertama dari snapshot Master Organik.');
+    }
+    return `${getMonthName(1)} - ${getMonthName(month)} ${year}`;
+  }
+  if (year === firstYear && month < firstPakMonth) {
+    throw new Error('Periode dokumen berada sebelum bulan akrual pertama dari snapshot Master Organik.');
   }
   const startMonth = year === firstYear ? firstPakMonth : 1;
   const startLabel = `${getMonthName(startMonth)} ${year}`;

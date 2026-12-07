@@ -106,23 +106,44 @@ function getYearOpeningBalance(source: SheetRecord, sources: SheetRecord[]): num
 function getMasterSnapshotBalance(master: SheetRecord): number | null {
   const match = String(master.Master_Snapshot_Date ?? '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const balance = parseFiniteNumber(master.AK_Kumulatif);
-  const firstPakYear = Number(master.firstPakYear);
-  const firstPakMonth = Number(master.firstPakMonth);
-  if (
-    !match
-    || balance === null
-    || !Number.isInteger(firstPakYear)
-    || !Number.isInteger(firstPakMonth)
-  ) return null;
+  if (!match || balance === null) return null;
   return balance;
 }
 
+function getFirstPakPeriod(master: SheetRecord): { year: number; month: number } | null {
+  const year = Number(master.firstPakYear);
+  const month = Number(master.firstPakMonth);
+  return Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12
+    ? { year, month }
+    : null;
+}
+
+function isBeforeFirstPakMonth(master: SheetRecord, year: number, month: number): boolean {
+  const firstPakPeriod = getFirstPakPeriod(master);
+  return Boolean(
+    firstPakPeriod
+    && year === firstPakPeriod.year
+    && month < firstPakPeriod.month,
+  );
+}
+
+function isMasterAvailableForPeriod(master: SheetRecord, year: number, month: number): boolean {
+  const firstPakPeriod = getFirstPakPeriod(master);
+  return Boolean(
+    firstPakPeriod
+    && (
+      year > firstPakPeriod.year
+      || (year === firstPakPeriod.year && month >= firstPakPeriod.month)
+    ),
+  );
+}
+
 function getMasterPeriodMonthCount(master: SheetRecord, year: number, month: number): number {
-  const firstPakYear = Number(master.firstPakYear);
-  const firstPakMonth = Number(master.firstPakMonth);
-  if (!Number.isInteger(firstPakYear) || !Number.isInteger(firstPakMonth)) return 0;
-  if (year < firstPakYear) return 0;
-  return year === firstPakYear ? Math.max(0, month - firstPakMonth + 1) : month;
+  const firstPakPeriod = getFirstPakPeriod(master);
+  if (!firstPakPeriod || year < firstPakPeriod.year) return month;
+  return year === firstPakPeriod.year
+    ? Math.max(0, month - firstPakPeriod.month + 1)
+    : month;
 }
 
 function getMasterYearOpeningBalance(
@@ -163,12 +184,17 @@ function getMasterYearOpeningBalance(
   return rounded(snapshotBalance + monthlyAk * monthsBeforeYear);
 }
 
-function getPakPeriodRangeLabel(source: SheetRecord, year: number, month: number): string {
+function getPakPeriodRangeLabel(
+  source: SheetRecord,
+  masterSource: SheetRecord | null,
+  year: number,
+  month: number,
+): string {
   const endMonth = MONTHS[month - 1];
-  if (source.sourceType !== 'master') return `Januari–${endMonth} ${year}`;
-  const firstPakYear = Number(source.firstPakYear);
-  const firstPakMonth = Number(source.firstPakMonth);
-  const startMonth = year > firstPakYear ? 1 : firstPakMonth;
+  const periodAnchor = source.sourceType === 'master' ? source : masterSource;
+  const firstPakPeriod = periodAnchor ? getFirstPakPeriod(periodAnchor) : null;
+  if (!firstPakPeriod || year < firstPakPeriod.year) return `Januari–${endMonth} ${year}`;
+  const startMonth = year > firstPakPeriod.year ? 1 : firstPakPeriod.month;
   const startName = MONTHS[startMonth - 1];
   return startMonth === month
     ? `${startName} ${year}`
@@ -203,9 +229,14 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
     [currentMonth, currentYear, year],
   );
   const selectedMonthAvailable = availableMonths.includes(month);
+  const beforeMasterStart = Boolean(
+    masterSource && isBeforeFirstPakMonth(masterSource, year, month),
+  );
   const eligibleSources = useMemo(
-    () => sources.filter((source) => sourceCoversMonth(source, year, month)),
-    [sources, year, month],
+    () => beforeMasterStart
+      ? []
+      : sources.filter((source) => sourceCoversMonth(source, year, month)),
+    [beforeMasterStart, sources, year, month],
   );
   const existingRecord = useMemo(
     () => history.find((record) => record.Key === `${karyawan.nip}|${year}|${String(month).padStart(2, '0')}`),
@@ -213,12 +244,8 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
   );
   const fallbackAvailable = Boolean(
     masterSource
-    && Number.isInteger(masterSource.firstPakYear)
-    && Number.isInteger(masterSource.firstPakMonth)
-    && (
-      year > Number(masterSource.firstPakYear)
-      || (year === Number(masterSource.firstPakYear) && month >= Number(masterSource.firstPakMonth))
-    ),
+    && !masterSource.fallbackError
+    && isMasterAvailableForPeriod(masterSource, year, month),
   );
   const selectedSource = useMemo(() => {
     if (eligibleSources.length > 0) {
@@ -229,7 +256,7 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
         )
         ?? eligibleSources[0];
     }
-    if (existingRecord?.Source_Type === 'master' && masterSource) return masterSource;
+    if (existingRecord?.Source_Type === 'master' && fallbackAvailable && masterSource) return masterSource;
     return fallbackAvailable && masterSource ? masterSource : null;
   }, [eligibleSources, existingRecord, fallbackAvailable, masterSource, selectedSourceRow]);
   const isGenerated = existingRecord?.Status === 'Generated';
@@ -247,8 +274,9 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
     if (predicateFactor === undefined) return 0;
     return predicateFactor * coefficient / 12;
   }, [karyawan, predikat, selectedSource]);
-  const masterPeriodMonthCount = selectedSource?.sourceType === 'master'
-    ? getMasterPeriodMonthCount(selectedSource, year, month)
+  const periodAnchor = selectedSource?.sourceType === 'master' ? selectedSource : masterSource;
+  const masterPeriodMonthCount = periodAnchor && isMasterAvailableForPeriod(periodAnchor, year, month)
+    ? getMasterPeriodMonthCount(periodAnchor, year, month)
     : month;
   const akPeriodeIni = rounded(estimatedMonthlyAk * masterPeriodMonthCount);
   const openingBalance = useMemo(() => {
@@ -676,7 +704,13 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
             </div>
           )}
 
-          {selectedMonthAvailable && !loading && eligibleSources.length === 0 && !fallbackAvailable && (
+          {selectedMonthAvailable && !loading && beforeMasterStart && (
+            <div className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
+              Snapshot Master.Organik sudah mencakup periode ini. Penghitungan PAK baru dapat dimulai pada {MONTHS[Number(masterSource?.firstPakMonth) - 1]} {masterSource?.firstPakYear}.
+            </div>
+          )}
+
+          {selectedMonthAvailable && !loading && eligibleSources.length === 0 && !fallbackAvailable && !beforeMasterStart && (
             <div className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
               {masterSource?.fallbackError
                 ? `Saldo Master.Organik tidak dapat digunakan: ${masterSource.fallbackError}`
@@ -729,7 +763,7 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
                 </div>
               )}
               <p className="text-xs text-muted-foreground">
-                AK {getPakPeriodRangeLabel(selectedSource, year, month)} = estimasi AK bulanan × {masterPeriodMonthCount} bulan.
+                AK {getPakPeriodRangeLabel(selectedSource, masterSource, year, month)} = estimasi AK bulanan × {masterPeriodMonthCount} bulan.
               </p>
             </>
           )}

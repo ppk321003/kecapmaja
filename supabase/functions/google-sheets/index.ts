@@ -1503,7 +1503,7 @@ serve(async (req: Request) => {
           String(masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? ''),
         ),
         fallbackError: masterFallbackError,
-        ...(masterFallbackError || !masterFirstPakMonth
+        ...(!masterSnapshot || !masterFirstPakMonth
           ? {}
           : { firstPakYear: masterFirstPakMonth.year, firstPakMonth: masterFirstPakMonth.month }),
         sourceRowIndex: masterEmployeeRowIndex + 1,
@@ -1623,6 +1623,23 @@ serve(async (req: Request) => {
               headers: { ...corsHeaders, 'Content-Type': 'application/json' },
             });
           }
+          if (masterSnapshot) {
+            masterFirstPakMonth = firstPakMonthAfterMasterDate(masterSnapshot);
+            if (targetYear >= masterFirstPakMonth.year) {
+              if (
+                targetYear === masterFirstPakMonth.year
+                && targetMonth < masterFirstPakMonth.month
+              ) {
+                return new Response(JSON.stringify({
+                  error: `Penghitungan PAK baru dapat dimulai pada ${masterFirstPakMonth.month}/${masterFirstPakMonth.year} berdasarkan snapshot Master.Organik.`,
+                }), {
+                  status: 400,
+                  headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+                });
+              }
+              masterSnapshotDate = masterSnapshot.iso;
+            }
+          }
           let openingAkValue: unknown;
           if (sourcePeriod === 'Semester' && sourceSemester === 2) {
             const firstSemester = sourceRecords.find((record) =>
@@ -1740,13 +1757,16 @@ serve(async (req: Request) => {
         };
         const akPerMonth = (predicateFactor[targetPredikat] * coefficient) / 12;
         let periodMonthCount = targetMonth;
+        if (
+          masterFirstPakMonth
+          && targetYear === masterFirstPakMonth.year
+        ) {
+          periodMonthCount = targetMonth - masterFirstPakMonth.month + 1;
+        }
         if (targetSourceType === 'master') {
           if (!masterSnapshot || !masterFirstPakMonth || masterAk === null) {
             throw new Error('Snapshot saldo Master Organik tidak tersedia untuk menghitung AK tahun berjalan.');
           }
-          periodMonthCount = targetYear === masterFirstPakMonth.year
-            ? targetMonth - masterFirstPakMonth.month + 1
-            : targetMonth;
           if (!Number.isInteger(periodMonthCount) || periodMonthCount < 1) {
             return new Response(JSON.stringify({
               error: 'Bulan PAK harus berada pada atau setelah bulan akrual pertama dari snapshot Master Organik.',
