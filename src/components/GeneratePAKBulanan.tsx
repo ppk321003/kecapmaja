@@ -513,9 +513,9 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
                     ))
                     .map((record) => (
                       <TableRow key={String(record.Key)}>
-                        <TableCell>{MONTHS[parseNumber(record.Bulan) - 1]} {record.Tahun}</TableCell>
-                        <TableCell>{record.Source_Jenis_Periode} {record.Source_Tahun}{record.Source_Semester ? ` / S${record.Source_Semester}` : ''}</TableCell>
-                        <TableCell>{record.Predikat_Kinerja}</TableCell>
+                        <TableCell>{MONTHS[parseNumber(record.Bulan) - 1]} {String(record.Tahun ?? '')}</TableCell>
+                        <TableCell>{String(record.Source_Jenis_Periode ?? '')} {String(record.Source_Tahun ?? '')}{record.Source_Semester ? ` / S${String(record.Source_Semester)}` : ''}</TableCell>
+                        <TableCell>{String(record.Predikat_Kinerja ?? '')}</TableCell>
                         <TableCell>{parseNumber(record.AK_Periode_Ini).toFixed(3)}</TableCell>
                         <TableCell>
                           <Badge variant={record.Status === 'Generated' ? 'default' : record.Status === 'Error' ? 'destructive' : 'secondary'}>
