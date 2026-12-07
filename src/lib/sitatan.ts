@@ -313,7 +313,16 @@ const NUMBER_RULES: Record<SitatanType, NumberRule> = {
   [SITATAN_BAST_TYPE]: { prefix: '', padding: 3, includeUnit: true, includeArchive: true, includeYear: true },
 };
 
-export const SITATAN_UNIT_CODE = '3210';
+export const requiresUnitCode = (type: SitatanType): boolean =>
+  NUMBER_RULES[type].includeUnit;
+
+export function getSitatanUnitCode(satkerCode: string): string {
+  const normalizedSatkerCode = satkerCode.trim();
+  if (!/^\d{4}$/.test(normalizedSatkerCode)) {
+    throw new Error('Kode Satker untuk nomor surat harus terdiri dari 4 angka.');
+  }
+  return `${normalizedSatkerCode}00`;
+}
 
 export function normalizeArchiveSubcode(value: string): string {
   const subcode = value.trim();
@@ -327,6 +336,7 @@ export function formatSitatanNumber(
   type: SitatanType,
   serial: number,
   year: string,
+  unitCode: string,
   code: string,
   subcode: string,
   nature: string,
@@ -341,7 +351,10 @@ export function formatSitatanNumber(
   }
   const parts = [`${prefix}${serialText}`];
 
-  if (rule.includeUnit) parts.push(SITATAN_UNIT_CODE);
+  if (rule.includeUnit) {
+    if (!/^\d{6}$/.test(unitCode)) throw new Error('Kode unit untuk nomor surat tidak valid.');
+    parts.push(unitCode);
+  }
   if (rule.includeArchive) {
     if (!code || !subcode) throw new Error('Kode dan subkode arsip wajib dipilih untuk jenis surat ini.');
     parts.push(`${code}.${normalizeArchiveSubcode(subcode)}`);

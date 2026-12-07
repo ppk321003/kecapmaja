@@ -58,11 +58,13 @@ import {
   SitatanType,
   SITATAN_SK_HEADERS,
   formatSitatanNumber,
+  getSitatanUnitCode,
   isSitatanType,
   normalizeArchiveSubcode,
   SitatanBastFormData,
   parseArchiveRows,
   parseSitatanRows,
+  requiresUnitCode,
   requiresArchiveCode,
 } from '@/lib/sitatan';
 import {
@@ -1412,6 +1414,9 @@ export default function Sitatan() {
           }
         }
       } else {
+        const unitCode = requiresUnitCode(registryDraft.type)
+          ? getSitatanUnitCode(user.satker)
+          : '';
         const year = currentYear();
         const { data: reservation, error: reservationError } = await supabase.functions.invoke('google-sheets', {
           body: {
@@ -1434,6 +1439,7 @@ export default function Sitatan() {
           registryDraft.type,
           serial,
           year,
+          unitCode,
           registryDraft.archiveCode,
           registryDraft.archiveSubcode,
           registryDraft.nature,
