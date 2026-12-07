@@ -12,12 +12,19 @@ import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { Karyawan } from '@/types';
 import { KonversiCalculator } from '@/components/KonversiPredikat';
+import { FunctionsHttpError } from '@supabase/supabase-js';
 
 const PAK_SPREADSHEET_ID = '16bW5Jj-WWQ9hOhhHX96B1a9SSawGJvfgn3SCosWMD80';
 const MONTHS = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
+const PREDICATE_FACTORS: Record<string, number> = {
+  'Sangat Baik': 1.5,
+  Baik: 1,
+  Cukup: 0.75,
+  Kurang: 0.5,
+};
 
 type SheetRecord = Record<string, unknown> & {
   rowIndex?: number;
@@ -42,12 +49,16 @@ function parseNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function rounded(value: number): number {
-  return Math.round((value + Number.EPSILON) * 1000) / 1000;
+function parseFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const text = String(value ?? '').trim().replace(/\s/g, '').replace(',', '.');
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
-function formatInputNumber(value: number): string {
-  return String(rounded(value));
+function rounded(value: number): number {
+  return Math.round((value + Number.EPSILON) * 1000) / 1000;
 }
 
 function sourcePeriod(record: SheetRecord): { duration: number } | null {
@@ -78,6 +89,92 @@ function getSourceNumber(record: SheetRecord, ...keys: string[]): number {
   return 0;
 }
 
+function getYearOpeningBalance(source: SheetRecord, sources: SheetRecord[]): number | null {
+  const year = parseNumber(source.Tahun);
+  const period = String(source['Jenis Periode'] ?? '').trim();
+  const semester = parseNumber(source.Semester);
+  const openingValue = period === 'Semester' && semester === 2
+    ? sources.find((record) =>
+      parseNumber(record.Tahun) === year
+      && String(record['Jenis Periode'] ?? '').trim() === 'Semester'
+      && parseNumber(record.Semester) === 1,
+    )?.['AK Sebelumnya']
+    : source['AK Sebelumnya'];
+  return parseFiniteNumber(openingValue);
+}
+
+function getMasterSnapshotBalance(master: SheetRecord): number | null {
+  const match = String(master.Master_Snapshot_Date ?? '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const balance = parseFiniteNumber(master.AK_Kumulatif);
+  const firstPakYear = Number(master.firstPakYear);
+  const firstPakMonth = Number(master.firstPakMonth);
+  if (
+    !match
+    || balance === null
+    || !Number.isInteger(firstPakYear)
+    || !Number.isInteger(firstPakMonth)
+  ) return null;
+  return balance;
+}
+
+function getMasterPeriodMonthCount(master: SheetRecord, year: number, month: number): number {
+  const firstPakYear = Number(master.firstPakYear);
+  const firstPakMonth = Number(master.firstPakMonth);
+  if (!Number.isInteger(firstPakYear) || !Number.isInteger(firstPakMonth)) return 0;
+  if (year < firstPakYear) return 0;
+  return year === firstPakYear ? Math.max(0, month - firstPakMonth + 1) : month;
+}
+
+function getMasterYearOpeningBalance(
+  master: SheetRecord,
+  year: number,
+  monthlyAk: number,
+  history: SheetRecord[],
+  nip: string,
+): number | null {
+  const snapshotBalance = getMasterSnapshotBalance(master);
+  const firstPakYear = Number(master.firstPakYear);
+  const firstPakMonth = Number(master.firstPakMonth);
+  if (
+    snapshotBalance === null
+    || !Number.isInteger(firstPakYear)
+    || !Number.isInteger(firstPakMonth)
+    || year < firstPakYear
+  ) return null;
+  if (year === firstPakYear) return snapshotBalance;
+
+  const priorYearEnd = history
+    .filter((record) =>
+      record.Source_Type === 'master'
+      && record.Status === 'Generated'
+      && Number(record.Bulan) === 12
+      && Number(record.Tahun) < year
+      && String(record.Key ?? '').startsWith(`${nip}|`),
+    )
+    .sort((left, right) => Number(right.Tahun) - Number(left.Tahun))[0];
+  if (priorYearEnd) {
+    const recordedBalance = parseFiniteNumber(priorYearEnd.Total_Kumulatif);
+    if (recordedBalance !== null) {
+      return rounded(recordedBalance + monthlyAk * Math.max(0, year - Number(priorYearEnd.Tahun) - 1) * 12);
+    }
+  }
+
+  const monthsBeforeYear = (year - firstPakYear) * 12 - firstPakMonth + 1;
+  return rounded(snapshotBalance + monthlyAk * monthsBeforeYear);
+}
+
+function getPakPeriodRangeLabel(source: SheetRecord, year: number, month: number): string {
+  const endMonth = MONTHS[month - 1];
+  if (source.sourceType !== 'master') return `Januari–${endMonth} ${year}`;
+  const firstPakYear = Number(source.firstPakYear);
+  const firstPakMonth = Number(source.firstPakMonth);
+  const startMonth = year > firstPakYear ? 1 : firstPakMonth;
+  const startName = MONTHS[startMonth - 1];
+  return startMonth === month
+    ? `${startName} ${year}`
+    : `${startName} ${year}–${endMonth} ${year}`;
+}
+
 const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -88,13 +185,24 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [month, setMonth] = useState(new Date().getMonth() + 1);
+  const [year, setYear] = useState(() => {
+    const now = new Date();
+    return now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+  });
+  const [month, setMonth] = useState(() => new Date().getMonth() || 12);
   const [selectedSourceRow, setSelectedSourceRow] = useState<number | null>(null);
   const [predikat, setPredikat] = useState('Baik');
-  const [nilaiSkp, setNilaiSkp] = useState('95');
-  const [akPeriodeIni, setAkPeriodeIni] = useState('0');
 
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  const availableMonths = useMemo(
+    () => MONTHS.map((_, index) => index + 1).filter((value) =>
+      year < currentYear || (year === currentYear && value < currentMonth),
+    ),
+    [currentMonth, currentYear, year],
+  );
+  const selectedMonthAvailable = availableMonths.includes(month);
   const eligibleSources = useMemo(
     () => sources.filter((source) => sourceCoversMonth(source, year, month)),
     [sources, year, month],
@@ -112,39 +220,6 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
       || (year === Number(masterSource.firstPakYear) && month >= Number(masterSource.firstPakMonth))
     ),
   );
-  const fallbackPrerequisite = useMemo(() => {
-    if (!masterSource || !fallbackAvailable) return null;
-    let cursorYear = Number(masterSource.firstPakYear);
-    let cursorMonth = Number(masterSource.firstPakMonth);
-    let previousRecord: SheetRecord | undefined;
-    while (cursorYear < year || (cursorYear === year && cursorMonth < month)) {
-      const key = `${karyawan.nip}|${cursorYear}|${String(cursorMonth).padStart(2, '0')}`;
-      const record = history.find((item) => item.Key === key);
-      const previousTotal = Number(String(record?.Total_Kumulatif ?? '').trim().replace(/\s/g, '').replace(',', '.'));
-      if (!record || String(record.Total_Kumulatif ?? '').trim() === '' || !Number.isFinite(previousTotal)) {
-        return { missingYear: cursorYear, missingMonth: cursorMonth, akSebelumnya: null as number | null };
-      }
-      if (
-        record.Source_Type === 'master'
-        && String(record.Master_Snapshot_Date) !== String(masterSource.Master_Snapshot_Date)
-      ) {
-        return { missingYear: cursorYear, missingMonth: cursorMonth, akSebelumnya: null as number | null };
-      }
-      previousRecord = record;
-      cursorMonth += 1;
-      if (cursorMonth > 12) {
-        cursorMonth = 1;
-        cursorYear += 1;
-      }
-    }
-    return {
-      missingYear: null as number | null,
-      missingMonth: null as number | null,
-      akSebelumnya: previousRecord
-        ? parseNumber(previousRecord.Total_Kumulatif)
-        : parseNumber(masterSource.AK_Kumulatif),
-    };
-  }, [fallbackAvailable, history, karyawan.nip, masterSource, month, year]);
   const selectedSource = useMemo(() => {
     if (eligibleSources.length > 0) {
       return eligibleSources.find((source) => source.sourceRowIndex === selectedSourceRow)
@@ -158,6 +233,35 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
     return fallbackAvailable && masterSource ? masterSource : null;
   }, [eligibleSources, existingRecord, fallbackAvailable, masterSource, selectedSourceRow]);
   const isGenerated = existingRecord?.Status === 'Generated';
+  const selectedPakPeriod = selectedMonthAvailable ? `${MONTHS[month - 1]} ${year}` : '';
+  const selectedAkLabel = selectedPakPeriod ? `AK s.d. ${selectedPakPeriod}` : 'AK s.d. bulan terpilih';
+
+  const estimatedMonthlyAk = useMemo(() => {
+    if (!['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(predikat)) return 0;
+    const coefficient = KonversiCalculator.getKoefisien(
+      selectedSource ? String(selectedSource.Jabatan || karyawan.jabatan) : karyawan.jabatan,
+      selectedSource ? String(selectedSource.Kategori || karyawan.kategori) : karyawan.kategori,
+      selectedSource ? String(selectedSource.Golongan || karyawan.golongan) : karyawan.golongan,
+    );
+    const predicateFactor = PREDICATE_FACTORS[predikat];
+    if (predicateFactor === undefined) return 0;
+    return predicateFactor * coefficient / 12;
+  }, [karyawan, predikat, selectedSource]);
+  const masterPeriodMonthCount = selectedSource?.sourceType === 'master'
+    ? getMasterPeriodMonthCount(selectedSource, year, month)
+    : month;
+  const akPeriodeIni = rounded(estimatedMonthlyAk * masterPeriodMonthCount);
+  const openingBalance = useMemo(() => {
+    if (!selectedSource) return null;
+    return selectedSource.sourceType === 'master'
+      ? getMasterYearOpeningBalance(selectedSource, year, estimatedMonthlyAk, history, karyawan.nip)
+      : getYearOpeningBalance(selectedSource, sources);
+  }, [estimatedMonthlyAk, history, karyawan.nip, selectedSource, sources, year]);
+  const openingBalanceError = selectedSource && openingBalance === null
+    ? selectedSource.sourceType === 'master'
+      ? 'Saldo awal tahun tidak dapat dihitung dari tanggal dan AK snapshot Master.Organik.'
+      : 'Data pembuka tahun tidak tersedia. Untuk sumber Semester 2, diperlukan sumber Semester 1 pada tahun yang sama.'
+    : '';
 
   const loadRecords = useCallback(async () => {
     if (!user?.karierkuToken) {
@@ -223,92 +327,51 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
         && Number(existingRecord.Source_Row) === selectedSource.sourceRowIndex)
     )) {
       setPredikat(String(existingRecord.Predikat_Kinerja || 'Baik'));
-      setNilaiSkp(formatInputNumber(parseNumber(existingRecord.Nilai_SKP)));
-      setAkPeriodeIni(formatInputNumber(parseNumber(existingRecord.AK_Periode_Ini)));
       return;
     }
     if (selectedSource.sourceType === 'master') {
       setPredikat('');
-      setNilaiSkp('');
-      setAkPeriodeIni('');
       return;
     }
-    const period = sourcePeriod(selectedSource);
-    if (!period) return;
-    const sourceAk = getSourceNumber(selectedSource, 'AK Periode Ini', 'AK Konversi');
-    const rawSkp = selectedSource['Nilai SKP'];
     setPredikat(String(selectedSource['Predikat Kinerja'] || 'Baik'));
-    setNilaiSkp(formatInputNumber(rawSkp === undefined || rawSkp === '' ? 95 : parseNumber(rawSkp)));
-    setAkPeriodeIni(formatInputNumber(sourceAk / period.duration));
-  }, [existingRecord, karyawan, month, selectedSource]);
+  }, [existingRecord, month, selectedSource]);
 
   const computed = useMemo(() => {
-    if (!selectedSource) return null;
-    if (selectedSource.sourceType === 'master') {
-      const savedMasterRecord = existingRecord?.Source_Type === 'master' ? existingRecord : null;
-      const akSebelumnya = rounded(
-        savedMasterRecord
-          ? parseNumber(savedMasterRecord.AK_Sebelumnya)
-          : fallbackPrerequisite?.akSebelumnya ?? parseNumber(selectedSource.AK_Kumulatif),
-      );
-      const monthlyAk = parseNumber(akPeriodeIni);
-      const total = rounded(akSebelumnya + monthlyAk);
-      const kebutuhanPangkat = parseNumber(savedMasterRecord?.Kebutuhan_Pangkat_AK ?? selectedSource.Kebutuhan_Pangkat_AK);
-      const kebutuhanJabatan = parseNumber(savedMasterRecord?.Kebutuhan_Jabatan_AK ?? selectedSource.Kebutuhan_Jabatan_AK);
-      const selisihPangkat = rounded(kebutuhanPangkat - total);
-      const selisihJabatan = rounded(kebutuhanJabatan - total);
-      const kurlebPangkat = Math.max(0, selisihPangkat);
-      const kurlebJabatan = Math.max(0, selisihJabatan);
-      const coefficient = KonversiCalculator.getKoefisien(karyawan.jabatan, karyawan.kategori, karyawan.golongan);
-      const estimasiBulan = KonversiCalculator.calculateEstimasiBulan(kurlebPangkat, predikat, coefficient);
-      const analysis = KonversiCalculator.generateAnalisis(
-        karyawan,
-        predikat,
-        monthlyAk,
-        total,
-        kebutuhanPangkat,
-        kebutuhanJabatan,
-        estimasiBulan,
-      );
-      return {
-        akSebelumnya,
-        monthlyAk,
-        total,
-        kebutuhanPangkat,
-        kebutuhanJabatan,
-        selisihPangkat,
-        selisihJabatan,
-        kurlebPangkat,
-        kurlebJabatan,
-        estimasiBulan,
-        ...analysis,
-      };
-    }
-    const period = sourcePeriod(selectedSource);
-    if (!period) return null;
-    const semester = parseNumber(selectedSource.Semester);
-    const monthOffset = period.duration === 12
-      ? month - 1
-      : month - (semester === 1 ? 1 : 7);
-    const sourceAk = getSourceNumber(selectedSource, 'AK Periode Ini', 'AK Konversi');
-    const akSebelumnya = rounded(
-      getSourceNumber(selectedSource, 'AK Sebelumnya')
-      + (sourceAk / period.duration) * monthOffset,
+    if (
+      !selectedSource
+      || !selectedMonthAvailable
+      || openingBalance === null
+      || !['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(predikat)
+    ) return null;
+    const akSebelumnya = openingBalance;
+    const periodAk = akPeriodeIni;
+    const total = rounded(akSebelumnya + periodAk);
+    const kebutuhanPangkat = getSourceNumber(
+      selectedSource,
+      'Kebutuhan_Pangkat_AK',
+      'Kebutuhan Pangkat (AK)',
+      'Kebutuhan Pangkat AK',
     );
-    const monthlyAk = parseNumber(akPeriodeIni);
-    const total = rounded(akSebelumnya + monthlyAk);
-    const kebutuhanPangkat = getSourceNumber(selectedSource, 'Kebutuhan Pangkat (AK)', 'Kebutuhan Pangkat AK');
-    const kebutuhanJabatan = getSourceNumber(selectedSource, 'Kebutuhan Jabatan (AK)', 'Kebutuhan Jabatan AK');
+    const kebutuhanJabatan = getSourceNumber(
+      selectedSource,
+      'Kebutuhan_Jabatan_AK',
+      'Kebutuhan Jabatan (AK)',
+      'Kebutuhan Jabatan AK',
+    );
     const selisihPangkat = rounded(kebutuhanPangkat - total);
     const selisihJabatan = rounded(kebutuhanJabatan - total);
     const kurlebPangkat = Math.max(0, selisihPangkat);
     const kurlebJabatan = Math.max(0, selisihJabatan);
-    const coefficient = KonversiCalculator.getKoefisien(karyawan.jabatan, karyawan.kategori, karyawan.golongan);
+    const coefficient = KonversiCalculator.getKoefisien(
+      String(selectedSource.Jabatan || karyawan.jabatan),
+      String(selectedSource.Kategori || karyawan.kategori),
+      String(selectedSource.Golongan || karyawan.golongan),
+    );
     const estimasiBulan = KonversiCalculator.calculateEstimasiBulan(kurlebPangkat, predikat, coefficient);
     const analysis = KonversiCalculator.generateAnalisis(
       karyawan,
       predikat,
-      monthlyAk,
+      periodAk,
       total,
       kebutuhanPangkat,
       kebutuhanJabatan,
@@ -316,7 +379,7 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
     );
     return {
       akSebelumnya,
-      monthlyAk,
+      monthlyAk: periodAk,
       total,
       kebutuhanPangkat,
       kebutuhanJabatan,
@@ -327,9 +390,9 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
       estimasiBulan,
       ...analysis,
     };
-  }, [akPeriodeIni, existingRecord, fallbackPrerequisite, karyawan, month, predikat, selectedSource]);
+  }, [akPeriodeIni, karyawan, openingBalance, predikat, selectedMonthAvailable, selectedSource]);
 
-  const invokeMonthlyOperation = async (action: 'save' | 'generate', extra: Record<string, unknown>) => {
+  const invokeMonthlyOperation = async (action: 'save' | 'backfill-save' | 'generate', extra: Record<string, unknown>) => {
     if (!user?.karierkuToken) throw new Error('Sesi PAK tidak tersedia. Silakan masuk kembali.');
     const { data, error } = await supabase.functions.invoke('google-sheets', {
       body: {
@@ -341,27 +404,38 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
         ...extra,
       },
     });
+    if (error instanceof FunctionsHttpError) {
+      const responseText = await error.context.text();
+      let responseError = '';
+      try {
+        const responseBody: unknown = JSON.parse(responseText);
+        if (isSheetRecord(responseBody) && typeof responseBody.error === 'string') {
+          responseError = responseBody.error;
+        }
+      } catch {
+        responseError = '';
+      }
+      throw new Error(responseError || responseText || error.message);
+    }
     if (error) throw error;
     return data;
   };
 
   const saveDraft = async (): Promise<SheetRecord | null> => {
+    if (!selectedMonthAvailable) {
+      toast({ title: 'Bulan belum selesai', description: 'Pilih bulan yang sudah terlewati untuk membuat PAK.', variant: 'destructive' });
+      return null;
+    }
     if (!selectedSource) {
       toast({ title: 'Sumber belum tersedia', description: 'Tidak ada data konversi yang mencakup bulan ini dan saldo Master Organik belum dapat digunakan.', variant: 'destructive' });
       return null;
     }
-    const skpValue = Number(nilaiSkp.replace(',', '.'));
-    const akValue = Number(akPeriodeIni.replace(',', '.'));
-    if (
-      !nilaiSkp.trim()
-      || !akPeriodeIni.trim()
-      || !['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(predikat)
-      || !Number.isFinite(skpValue)
-      || skpValue < 0
-      || !Number.isFinite(akValue)
-      || akValue < 0
-    ) {
-      toast({ title: 'Nilai belum lengkap', description: 'Pilih predikat dan isi Nilai SKP serta AK bulan ini dengan angka nol atau lebih.', variant: 'destructive' });
+    if (!computed || openingBalanceError || !['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(predikat)) {
+      toast({
+        title: 'Data PAK belum lengkap',
+        description: openingBalanceError || 'Pilih predikat kinerja agar AK periode dapat dihitung.',
+        variant: 'destructive',
+      });
       return null;
     }
 
@@ -373,8 +447,6 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
         year,
         month,
         predikatKinerja: predikat,
-        nilaiSkp: skpValue,
-        akPeriodeIni: akValue,
       });
       if (!isSheetRecord(result?.record) || typeof result.record.Key !== 'string') {
         throw new Error('Respons penyimpanan PAK bulanan tidak memuat rekaman yang valid.');
@@ -384,7 +456,12 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
         ...current.filter((record) => record.Key !== savedRecord.Key),
         savedRecord,
       ]);
-      toast({ title: 'Draft tersimpan', description: 'Snapshot bulanan tersimpan tanpa mengubah data sumber.' });
+      toast({
+        title: existingRecord?.Status === 'Generated' ? 'Pembuatan ulang disiapkan' : 'Draft tersimpan',
+        description: existingRecord?.Status === 'Generated'
+          ? 'Tautan dokumen saat ini tetap aktif sampai dokumen terbaru berhasil dibuat.'
+          : 'Snapshot bulanan tersimpan tanpa mengubah data sumber.',
+      });
       return savedRecord;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Gagal menyimpan draft PAK.';
@@ -400,6 +477,47 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
     if (!selectedSource || !computed) return;
     setGenerating(true);
     try {
+      const autoGeneratedRecords: SheetRecord[] = [];
+      if (selectedSource.sourceType === 'master') {
+        const firstPakYear = Number(selectedSource.firstPakYear);
+        for (let backfillYear = firstPakYear; backfillYear < year; backfillYear += 1) {
+          const backfillKey = `${karyawan.nip}|${backfillYear}|12`;
+          const alreadyGenerated = history.find((record) =>
+            record.Key === backfillKey && record.Status === 'Generated',
+          );
+          if (alreadyGenerated) continue;
+
+          const backfillSaveResult = await invokeMonthlyOperation('backfill-save', {
+            sourceType: 'master',
+            sourceRowIndex: selectedSource.sourceRowIndex,
+            year: backfillYear,
+            month: 12,
+            backfillForYear: year,
+            backfillForMonth: month,
+            predikatKinerja: predikat,
+          });
+          if (!isSheetRecord(backfillSaveResult?.record) || typeof backfillSaveResult.record.Key !== 'string') {
+            throw new Error(`Respons penyimpanan PAK Desember ${backfillYear} tidak memuat rekaman yang valid.`);
+          }
+          const backfillDraft = backfillSaveResult.record;
+          setHistory((current) => [
+            ...current.filter((record) => record.Key !== backfillDraft.Key),
+            backfillDraft,
+          ]);
+
+          const backfillResult = await invokeMonthlyOperation('generate', { key: backfillDraft.Key });
+          if (!isSheetRecord(backfillResult?.record) || typeof backfillResult.record.Key !== 'string') {
+            throw new Error(`Respons pembuatan PAK Desember ${backfillYear} tidak memuat rekaman yang valid.`);
+          }
+          const backfillRecord = backfillResult.record;
+          autoGeneratedRecords.push(backfillRecord);
+          setHistory((current) => [
+            ...current.filter((record) => record.Key !== backfillRecord.Key),
+            backfillRecord,
+          ]);
+        }
+      }
+
       const savedRecord = await saveDraft();
       if (!savedRecord) return;
       const result = await invokeMonthlyOperation('generate', { key: savedRecord.Key });
@@ -411,7 +529,14 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
         ...current.filter((record) => record.Key !== generatedRecord.Key),
         generatedRecord,
       ]);
-      toast({ title: 'PAK berhasil dibuat', description: 'Google Docs tersimpan di Drive dan tautannya tercatat pada riwayat bulanan.' });
+      toast({
+        title: existingRecord?.Status === 'Generated' ? 'PAK berhasil dibuat ulang' : 'PAK berhasil dibuat',
+        description: autoGeneratedRecords.length > 0
+          ? `Dokumen untuk ${autoGeneratedRecords.map((record) => `${MONTHS[parseNumber(record.Bulan) - 1]} ${record.Tahun}`).join(', ')} dan periode pilihan berhasil dibuat.`
+          : existingRecord?.Status === 'Generated'
+          ? 'Tautan riwayat kini mengarah ke dokumen terbaru.'
+          : 'Google Docs tersimpan di Drive dan tautannya tercatat pada riwayat bulanan.',
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Gagal membuat Google Docs PAK.';
       toast({ title: 'Gagal membuat dokumen', description: message, variant: 'destructive' });
@@ -434,14 +559,36 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
   return (
     <div className="space-y-6">
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5" />
-            Generate PAK Bulanan — {karyawan.nama}
-          </CardTitle>
-          <CardDescription>
-            Data konversi semester/tahunan tetap diprioritaskan. Jika tidak ada, saldo Master.Organik menjadi saldo awal dan bulan harus diproses berurutan. Pada fallback, predikat dan Nilai SKP harus diisi; AK mengikuti predikat terpilih dan dapat diedit.
-          </CardDescription>
+        <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5" />
+              Generate PAK Bulanan — {karyawan.nama}
+            </CardTitle>
+            <CardDescription>
+              AK periode dihitung otomatis dari saldo awal sumber hingga bulan terpilih dengan estimasi predikat kinerja.
+            </CardDescription>
+          </div>
+          <div className="w-full space-y-2 sm:w-80 sm:shrink-0">
+            <Label htmlFor="pak-source">Sumber data</Label>
+            <Select
+              value={!selectedSource ? '' : selectedSource.sourceType === 'master' ? 'master' : String(selectedSource.sourceRowIndex)}
+              onValueChange={(value) => setSelectedSourceRow(value === 'master' ? -1 : Number(value))}
+              disabled={loading || Boolean(isGenerated) || !selectedMonthAvailable}
+            >
+              <SelectTrigger id="pak-source"><SelectValue placeholder="Pilih data sumber" /></SelectTrigger>
+              <SelectContent>
+                {eligibleSources.map((source) => (
+                  <SelectItem key={String(source.sourceRowIndex)} value={String(source.sourceRowIndex)}>
+                    {sourceLabel(source)}
+                  </SelectItem>
+                ))}
+                {eligibleSources.length === 0 && selectedSource?.sourceType === 'master' && masterSource && (
+                  <SelectItem value="master">{sourceLabel(masterSource)}</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
         </CardHeader>
         <CardContent className="space-y-5">
           {loadError && (
@@ -450,14 +597,20 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
             <div className="space-y-2">
               <Label htmlFor="pak-month">Bulan PAK</Label>
-              <Select value={String(month)} onValueChange={(value) => setMonth(Number(value))}>
-                <SelectTrigger id="pak-month"><SelectValue /></SelectTrigger>
+              <Select
+                value={selectedMonthAvailable ? String(month) : ''}
+                onValueChange={(value) => setMonth(Number(value))}
+                disabled={availableMonths.length === 0}
+              >
+                <SelectTrigger id="pak-month">
+                  <SelectValue placeholder={availableMonths.length === 0 ? 'Belum ada bulan selesai' : 'Pilih bulan'} />
+                </SelectTrigger>
                 <SelectContent>
-                  {MONTHS.map((name, index) => (
-                    <SelectItem key={name} value={String(index + 1)}>{name}</SelectItem>
+                  {availableMonths.map((value) => (
+                    <SelectItem key={MONTHS[value - 1]} value={String(value)}>{MONTHS[value - 1]}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -468,34 +621,62 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
                 id="pak-year"
                 type="number"
                 min={1900}
-                max={2200}
+                max={currentYear}
                 value={year}
-                onChange={(event) => setYear(Number(event.target.value))}
+                onChange={(event) => {
+                  const enteredYear = Number(event.target.value);
+                  if (!Number.isInteger(enteredYear)) return;
+                  const nextYear = Math.min(enteredYear, currentYear);
+                  const latestAvailableMonth = nextYear < currentYear ? 12 : currentMonth - 1;
+                  setYear(nextYear);
+                  setMonth((currentMonthValue) => {
+                    if (latestAvailableMonth < 1) return 0;
+                    return currentMonthValue < 1
+                      ? latestAvailableMonth
+                      : Math.min(currentMonthValue, latestAvailableMonth);
+                  });
+                }}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="pak-source">Sumber data</Label>
-              <Select
-                value={!selectedSource ? '' : selectedSource.sourceType === 'master' ? 'master' : String(selectedSource.sourceRowIndex)}
-                onValueChange={(value) => setSelectedSourceRow(value === 'master' ? -1 : Number(value))}
-                disabled={loading || Boolean(isGenerated)}
-              >
-                <SelectTrigger id="pak-source"><SelectValue placeholder="Pilih data sumber" /></SelectTrigger>
-                <SelectContent>
-                  {eligibleSources.map((source) => (
-                    <SelectItem key={String(source.sourceRowIndex)} value={String(source.sourceRowIndex)}>
-                      {sourceLabel(source)}
-                    </SelectItem>
-                  ))}
-                  {eligibleSources.length === 0 && selectedSource?.sourceType === 'master' && masterSource && (
-                    <SelectItem value="master">{sourceLabel(masterSource)}</SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
+            {selectedMonthAvailable && selectedSource && (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="pak-predikat">Predikat Kinerja</Label>
+                  <Select
+                    value={predikat}
+                    onValueChange={setPredikat}
+                    disabled={Boolean(isGenerated)}
+                  >
+                    <SelectTrigger id="pak-predikat"><SelectValue placeholder="Pilih predikat" /></SelectTrigger>
+                    <SelectContent>
+                      {['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].map((value) => (
+                        <SelectItem key={value} value={value}>{value}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="pak-ak-month">{selectedAkLabel}</Label>
+                  <Input
+                    id="pak-ak-month"
+                    type="number"
+                    min={0}
+                    step="0.001"
+                    value={['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(predikat) ? akPeriodeIni : ''}
+                    readOnly
+                  />
+                </div>
+              </>
+            )}
           </div>
 
-          {!loading && eligibleSources.length === 0 && !fallbackAvailable && (
+          {!selectedMonthAvailable && (
+            <div className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
+              Belum ada bulan yang selesai untuk tahun {year}. Pilih tahun sebelumnya atau tunggu sampai bulan berjalan berakhir.
+            </div>
+          )}
+
+          {selectedMonthAvailable && !loading && eligibleSources.length === 0 && !fallbackAvailable && (
             <div className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
               {masterSource?.fallbackError
                 ? `Saldo Master.Organik tidak dapat digunakan: ${masterSource.fallbackError}`
@@ -505,13 +686,13 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
             </div>
           )}
 
-          {!loading && selectedSource?.sourceType === 'master' && fallbackPrerequisite?.missingMonth && (
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
-              Simpan PAK {MONTHS[fallbackPrerequisite.missingMonth - 1]} {fallbackPrerequisite.missingYear} terlebih dahulu. Perhitungan bulan berikutnya memakai total kumulatif bulan sebelumnya.
+          {selectedMonthAvailable && openingBalanceError && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+              {openingBalanceError}
             </div>
           )}
 
-          {selectedSource && computed && (
+          {selectedMonthAvailable && selectedSource && (
             <>
               {existingRecord && (
                 <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 p-3 text-sm">
@@ -535,68 +716,20 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
                 </div>
               )}
 
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="space-y-2">
-                  <Label htmlFor="pak-predikat">Predikat Kinerja</Label>
-                  <Select
-                    value={predikat}
-                    onValueChange={(value) => {
-                      setPredikat(value);
-                      if (selectedSource.sourceType === 'master') {
-                        const coefficient = KonversiCalculator.getKoefisien(
-                          karyawan.jabatan,
-                          karyawan.kategori,
-                          karyawan.golongan,
-                        );
-                        setAkPeriodeIni(formatInputNumber(
-                          KonversiCalculator.calculateAKProporsional(value, coefficient, 1),
-                        ));
-                      }
-                    }}
-                    disabled={Boolean(isGenerated)}
-                  >
-                    <SelectTrigger id="pak-predikat"><SelectValue placeholder="Pilih predikat" /></SelectTrigger>
-                    <SelectContent>
-                      {['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].map((value) => (
-                        <SelectItem key={value} value={value}>{value}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              {computed && (
+                <div className="grid gap-3 rounded-lg border bg-muted/20 p-4 text-sm sm:grid-cols-2 lg:grid-cols-5">
+                  <div>
+                    <span className="text-muted-foreground">{selectedAkLabel}</span>
+                    <div className="font-semibold">{computed.monthlyAk.toFixed(3)}</div>
+                  </div>
+                  <div><span className="text-muted-foreground">AK Sebelumnya</span><div className="font-semibold">{computed.akSebelumnya.toFixed(3)}</div></div>
+                  <div><span className="text-muted-foreground">Total Kumulatif</span><div className="font-semibold">{computed.total.toFixed(3)}</div></div>
+                  <div><span className="text-muted-foreground">Status Kenaikan</span><div className="font-semibold">{computed.statusKenaikan}</div></div>
+                  <div><span className="text-muted-foreground">Rekomendasi</span><div className="font-semibold">{computed.rekomendasi}</div></div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="pak-skp">Nilai SKP</Label>
-                  <Input
-                    id="pak-skp"
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={nilaiSkp}
-                    onChange={(event) => setNilaiSkp(event.target.value)}
-                    disabled={Boolean(isGenerated)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="pak-ak-month">AK bulan ini</Label>
-                  <Input
-                    id="pak-ak-month"
-                    type="number"
-                    min={0}
-                    step="0.001"
-                    value={akPeriodeIni}
-                    onChange={(event) => setAkPeriodeIni(event.target.value)}
-                    disabled={Boolean(isGenerated)}
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-3 rounded-lg border bg-muted/20 p-4 text-sm sm:grid-cols-4">
-                <div><span className="text-muted-foreground">AK Sebelumnya</span><div className="font-semibold">{computed.akSebelumnya.toFixed(3)}</div></div>
-                <div><span className="text-muted-foreground">Total Kumulatif</span><div className="font-semibold">{computed.total.toFixed(3)}</div></div>
-                <div><span className="text-muted-foreground">Status Kenaikan</span><div className="font-semibold">{computed.statusKenaikan}</div></div>
-                <div><span className="text-muted-foreground">Rekomendasi</span><div className="font-semibold">{computed.rekomendasi}</div></div>
-              </div>
+              )}
               <p className="text-xs text-muted-foreground">
-                Angka ditampilkan hingga 3 desimal. Untuk sumber semester, AK bulanan = AK sumber ÷ 6; untuk sumber tahunan, AK sumber ÷ 12.
+                AK {getPakPeriodRangeLabel(selectedSource, year, month)} = estimasi AK bulanan × {masterPeriodMonthCount} bulan.
               </p>
             </>
           )}
@@ -610,9 +743,7 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
               type="button"
               variant="secondary"
               onClick={() => void saveDraft()}
-              disabled={!selectedSource || Boolean(isGenerated) || loading || saving || generating || Boolean(
-                selectedSource.sourceType === 'master' && (!fallbackAvailable || fallbackPrerequisite?.missingMonth),
-              )}
+              disabled={!selectedMonthAvailable || !selectedSource || !computed || Boolean(isGenerated) || loading || saving || generating}
             >
               <Save className="mr-2 h-4 w-4" />
               {saving ? 'Menyimpan…' : 'Simpan Draft'}
@@ -620,12 +751,12 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
             <Button
               type="button"
               onClick={() => void generateDocument()}
-              disabled={!selectedSource || Boolean(isGenerated) || loading || saving || generating || Boolean(
-                selectedSource.sourceType === 'master' && (!fallbackAvailable || fallbackPrerequisite?.missingMonth),
-              )}
+              disabled={!selectedMonthAvailable || !selectedSource || !computed || loading || saving || generating}
             >
               <FileText className="mr-2 h-4 w-4" />
-              {generating ? 'Membuat dokumen…' : 'Buat Google Docs'}
+              {generating
+                ? isGenerated ? 'Membuat ulang dokumen…' : 'Membuat dokumen…'
+                : isGenerated ? 'Buat Ulang Google Docs' : 'Buat Google Docs'}
             </Button>
           </div>
         </CardContent>
@@ -649,7 +780,7 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
                     <TableHead>Periode</TableHead>
                     <TableHead>Sumber</TableHead>
                     <TableHead>Predikat</TableHead>
-                    <TableHead>AK Bulan Ini</TableHead>
+                    <TableHead>AK Periode</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Dokumen</TableHead>
                   </TableRow>

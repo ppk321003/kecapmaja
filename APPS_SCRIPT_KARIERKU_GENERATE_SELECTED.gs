@@ -292,10 +292,47 @@ function getTanggalPenetapanOtomatis(tahun, jenisPeriode, semester) {
 
 function formatTanggalIndonesia(d) {
   if (!d) return '';
+  const isoMatch = String(d).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() !== year
+      || date.getUTCMonth() + 1 !== month
+      || date.getUTCDate() !== day
+    ) return '';
+    const bulan = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    return `${day} ${bulan[month]} ${year}`;
+  }
   if (!(d instanceof Date)) d = new Date(d);
   if (isNaN(d)) return '';
   const bulan = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
   return `${d.getDate()} ${bulan[d.getMonth() + 1]} ${d.getFullYear()}`;
+}
+
+function getNipIdentity(nip) {
+  const value = String(nip || '').replace(/\s+/g, '');
+  if (!/^\d{18}$/.test(value)) return null;
+
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(4, 6));
+  const day = Number(value.slice(6, 8));
+  const birthDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+   birthDate.getUTCFullYear() !== year
+   || birthDate.getUTCMonth() + 1 !== month
+   || birthDate.getUTCDate() !== day
+  ) return null;
+
+  const genderCode = value.charAt(14);
+  if (genderCode !== '1' && genderCode !== '2') return null;
+
+  return {
+   tanggalLahir: new Date(year, month - 1, day),
+   jenisKelamin: genderCode === '1' ? 'Laki-laki' : 'Perempuan',
+  };
 }
 
 function generateRekomendasi(row, headers) {
@@ -468,6 +505,32 @@ function generateDocumentName(jenis, tahun, semester, nama) {
   return `${jenis || 'PAK'} ${tahun} - ${namaClean}`;
 }
 
+function getMonthlyPakPeriod(record, month, year) {
+  if (record.Source_Type !== 'master') {
+    return `${getMonthName(1)} - ${getMonthName(month)} ${year}`;
+  }
+
+  const match = String(record.Master_Snapshot_Date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    throw new Error('Tanggal snapshot Master Organik tidak valid untuk menentukan periode dokumen.');
+  }
+  const firstPakYear = Number(match[1]);
+  let firstPakMonth = Number(match[2]) + (Number(match[3]) <= 2 ? 0 : 1);
+  let firstYear = firstPakYear;
+  if (firstPakMonth > 12) {
+    firstPakMonth = 1;
+    firstYear++;
+  }
+  if (year < firstYear) {
+    throw new Error('Periode dokumen tidak boleh sebelum bulan akrual pertama dari snapshot Master Organik.');
+  }
+  const startMonth = year === firstYear ? firstPakMonth : 1;
+  const startLabel = `${getMonthName(startMonth)} ${year}`;
+  const endLabel = `${getMonthName(month)} ${year}`;
+  if (startMonth === month) return startLabel;
+  return `${startLabel} - ${endLabel}`;
+}
+
 function validateDocumentCreation(item, folder) {
   const row = item.values;
   const headers = item.headers;
@@ -531,7 +594,12 @@ function createDocument(templateFile, folder, docName, row, headers, idx, useExi
         val = formatAngkaSmart(num);
       }
     }
-    if (h === 'Periode') val = getTeksPeriodeDenganTahun(row[idx('Jenis Periode')], row[idx('Semester')], row[idx('Tahun')]);
+    if (h === 'Periode' && row[idx('Jenis Periode')] !== 'Bulanan') {
+      const jenisPeriode = row[idx('Jenis Periode')];
+      const semester = row[idx('Semester')];
+      const tahun = row[idx('Tahun')];
+      val = getTeksPeriodeDenganTahun(jenisPeriode, semester, tahun);
+    }
     if (h === 'Semester') val = getTeksSemesterTanpaTahun(row[idx('Jenis Periode')], row[idx('Semester')]);
     map[`<<${h}>>`] = val.toString();
   });
@@ -592,6 +660,7 @@ function doPost(e) {
     const month = Number(record.Bulan);
     const name = String(record.Nama || '').trim();
     const nip = String(record.NIP || '').trim();
+    const nipIdentity = getNipIdentity(nip);
     if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12 || !name || !nip) {
       return ContentService.createTextOutput(JSON.stringify({ error: 'Identitas atau periode PAK bulanan tidak lengkap.' }))
         .setMimeType(ContentService.MimeType.JSON);
@@ -616,21 +685,20 @@ function doPost(e) {
       'Nomor Akumulasi': `3210.${sequence}/AKM/ST/${year}`,
       Tahun: year,
       Semester: month,
-      Periode: getTeksPeriodeDenganTahun('Bulanan', month, year),
+      Periode: getMonthlyPakPeriod(record, month, year),
       'Jenis Periode': 'Bulanan',
       Nama: name,
       NIP: nip,
       'Nomor Karpeg': record.Nomor_Karpeg || '',
       'Tempat Lahir': record.Tempat_Lahir || '',
-      'Tanggal Lahir': record.Tanggal_Lahir || '',
-      'Jenis Kelamin': record.Jenis_Kelamin || '',
+      'Tanggal Lahir': nipIdentity ? nipIdentity.tanggalLahir : (record.Tanggal_Lahir || ''),
+      'Jenis Kelamin': nipIdentity ? nipIdentity.jenisKelamin : (record.Jenis_Kelamin || ''),
       Pangkat: record.Pangkat || '',
       Golongan: record.Golongan || '',
       'TMT Pangkat': record.TMT_Pangkat || '',
       Jabatan: record.Jabatan || '',
       'TMT Jabatan': record.TMT_Jabatan || '',
       'Predikat Kinerja': record.Predikat_Kinerja || '',
-      'Nilai SKP': record.Nilai_SKP || 0,
       'Tanggal Penetapan': '',
       'Kebutuhan Pangkat': record.Kebutuhan_Pangkat_AK || 0,
       'Kebutuhan Jabatan': record.Kebutuhan_Jabatan_AK || 0,

@@ -1,8 +1,20 @@
 # KarierKu PAK Bulanan
 
-PAK bulanan prioritizes an existing semester/tahunan conversion row. Semester AK is divided by 6 and annual AK by 12. AK Sebelumnya includes the prorated months before the selected month within that source period; cumulative AK and related assessment fields are recalculated. Predikat, Nilai SKP, and the current month's AK can be edited. The source row is not changed.
+AK periode dihitung dari estimasi bulanan berdasarkan koefisien jabatan, pangkat/golongan, dan predikat kinerja. Nilai antara memakai presisi penuh dan pembulatan 3 desimal hanya dilakukan pada hasil akhir agar konsisten dengan perhitungan AK KarierKu. Nilai SKP tidak diperlukan atau dipakai dalam perhitungan baru.
 
-If no conversion row covers the selected month, the employee's `MASTER.ORGANIK` data can provide a fallback balance: column M (`TglPenghitunganAkTerakhir`) is the snapshot date and column N (`akKumulatif`) is the starting AK. The first fallback month is the snapshot month when its date is the 1st or 2nd (consistent with existing KarierKu accrual logic), otherwise it is the following month. The current month's AK is calculated from the selected performance predicate and monthly job coefficient, and remains editable; missing prior-month predicates or SKP values are never inferred. For later months, every intervening month must already have a saved PAK snapshot, and its cumulative AK becomes the next month's starting balance. A changed Master snapshot date requires reviewing the sequence from its first month again.
+Untuk sumber konversi, data Tahunan atau Semester 1 menyediakan AK Sebelumnya sebagai saldo pembuka tahun dan AK periode dihitung dari Januari sampai bulan terpilih. Sumber Semester 2 menggunakan AK Sebelumnya dari data Semester 1 pada tahun yang sama; jika data Semester 1 atau saldo pembukanya tidak tersedia, penyimpanan ditolak dengan pesan yang jelas. Data sumber hanya dibaca dan tidak diubah.
+
+Jika tidak ada baris konversi yang mencakup bulan yang dipilih, data `MASTER.ORGANIK` dapat menjadi sumber saldo. Kolom M (`TglPenghitunganAkTerakhir`) adalah tanggal snapshot dan kolom N (`akKumulatif`) adalah AK snapshot. Bulan pertama adalah bulan snapshot jika tanggalnya tanggal 1 atau 2, selain itu bulan berikutnya, sesuai logika akrual KarierKu. Untuk tahun pertama, AK periode dihitung dari bulan akrual pertama sampai Desember atau bulan pilihan. Untuk tahun berikutnya, periode direset ke Januari dan AK Sebelumnya memakai total akhir tahun sebelumnya. Saat membuat dokumen pada tahun berikutnya, sistem otomatis membuat dokumen akhir tahun yang belum ada secara berurutan, misalnya `Oktober 2025 - Desember 2025`, lalu membuat dokumen pilihan dengan periode `Januari 2026 - November 2026`. Backfill akhir tahun tetap memakai snapshot Master yang sama meskipun data konversi tersedia pada tahun backfill; validasi tetap menolak Master jika data konversi mencakup bulan pilihan pengguna. Snapshot dan sumber dicatat di riwayat bulanan untuk audit.
+
+Pengguna memilih predikat kinerja; AK periode dan total kumulatif dihitung otomatis dan tidak dapat diedit. Kolom Nilai SKP tidak lagi ditampilkan atau diminta. Kolom `Nilai_SKP` lama tetap dipertahankan pada header riwayat agar rekaman terdahulu tetap kompatibel, tetapi rekaman baru mengosongkannya.
+
+Saat membuat dokumen, `Tanggal Lahir` dan `Jenis Kelamin` diturunkan dari NIP 18 digit; spasi pemisah pada tampilan NIP diabaikan. Delapan digit pertama harus berupa tanggal kalender yang valid, dan digit ke-15 `1` berarti `Laki-laki` sedangkan `2` berarti `Perempuan`. Jika NIP tidak valid untuk derivasi, nilai yang sudah tersimpan tetap digunakan.
+
+Periode berstatus `Generated` dapat dibuat ulang. Saat proses ulang dimulai, tautan dokumen lama tetap disimpan; setelah dokumen baru berhasil dibuat, riwayat mengganti tautan dengan URL dokumen terbaru. Dokumen akhir tahun yang telah berstatus `Generated` tidak dibuat ulang saat sistem melengkapi tahun-tahun yang terlewat. Edge Function mengirim revisi pembuatan unik ke Apps Script agar permintaan ulang menghasilkan file baru, sedangkan retry pada revisi yang sama tetap idempoten.
+
+Dropdown Bulan PAK hanya menampilkan bulan yang sudah selesai. Bulan berjalan dan bulan mendatang tidak dapat dipilih; jika belum ada bulan selesai pada tahun berjalan, pilih tahun sebelumnya.
+
+Dokumen menampilkan `Periode` dari Januari sampai bulan PAK terpilih pada setiap tahun setelah tahun akrual pertama, misalnya `Januari 2026 - November 2026`. Untuk tahun akrual pertama, periode dimulai dari bulan akrual pertama, misalnya `Oktober 2025 - Desember 2025`. Jika ada tahun sebelumnya yang belum memiliki dokumen akhir tahun, dokumen tersebut dibuat otomatis sebelum dokumen untuk tahun pilihan.
 
 Monthly snapshots are stored separately in the `pak_bulanan` tab of the PAK spreadsheet, one row per employee and month. The tab is created on first authorized access. The `Source_Type` and `Master_Snapshot_Date` audit columns are added automatically when the existing history header is first checked after deployment. Direct access to this tab through the generic Google Sheets operation is blocked; use the KarierKu monthly PAK operation, which validates the signed session and employee's Satker.
 
@@ -11,7 +23,7 @@ Monthly snapshots are stored separately in the `pak_bulanan` tab of the PAK spre
 1. Update the Apps Script project with `APPS_SCRIPT_KARIERKU_GENERATE_SELECTED.gs`.
 2. Run `authorizeKarierKuPakDriveAccess` once from the Apps Script editor while signed in as the owner, and approve the Google Drive and Docs permissions.
 3. In Apps Script project settings, add a Script Property named `KARIERKU_PAK_GAS_TOKEN` with a strong random value. Do not commit the value.
-4. Deploy a new version as a Web App, executing as the owner's account. Allow the Web App to be called by anyone; the handler validates the shared token supplied only by the Edge Function.
+4. Deploy a new version as a Web App, executing as the owner's account. Deploy a new version whenever the script changes; the handler validates the shared token supplied only by the Edge Function.
 5. Configure the Supabase secrets:
 
    ```powershell

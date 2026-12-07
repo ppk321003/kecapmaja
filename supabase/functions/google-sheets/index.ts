@@ -37,14 +37,14 @@ interface SheetOperation {
   updates?: Array<{ range: string; values: any[][] }>;
   module?: 'sitatan';
   satker?: string;
-  action?: 'list' | 'save' | 'generate';
+  action?: 'list' | 'save' | 'backfill-save' | 'generate';
   nip?: string;
   sourceRowIndex?: number;
   sourceType?: 'conversion' | 'master';
   month?: number;
+  backfillForYear?: number;
+  backfillForMonth?: number;
   predikatKinerja?: string;
-  nilaiSkp?: number;
-  akPeriodeIni?: number;
   key?: string;
 }
 
@@ -1169,9 +1169,9 @@ serve(async (req: Request) => {
       sourceRowIndex,
       sourceType,
       month,
+      backfillForYear,
+      backfillForMonth,
       predikatKinerja,
-      nilaiSkp,
-      akPeriodeIni,
       key,
     }: SheetOperation = body;
     
@@ -1255,6 +1255,7 @@ serve(async (req: Request) => {
         redirect: 'follow',
       });
       const appsScriptText = await appsScriptResponse.text();
+      const appsScriptContentType = appsScriptResponse.headers.get('content-type')?.split(';')[0].trim() ?? '';
       let createdFile: Record<string, unknown> | null = null;
       try {
         const parsed: unknown = JSON.parse(appsScriptText);
@@ -1544,7 +1545,7 @@ serve(async (req: Request) => {
         });
       }
 
-      if (action === 'save') {
+      if (action === 'save' || action === 'backfill-save') {
         const targetYear = Number(year);
         const targetMonth = Number(month);
         const targetSourceRowIndex = Number(sourceRowIndex);
@@ -1552,6 +1553,7 @@ serve(async (req: Request) => {
         const targetSourceType = sourceType === 'master' ? 'master' : sourceType === 'conversion' ? 'conversion' : '';
         if (
           !targetSourceType
+          || (action === 'backfill-save' && targetSourceType !== 'master')
           || !Number.isInteger(targetSourceRowIndex)
           || targetSourceRowIndex < 2
           || !Number.isInteger(targetMonth)
@@ -1561,12 +1563,6 @@ serve(async (req: Request) => {
           || targetYear < 1900
           || targetYear > 2200
           || !['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(targetPredikat)
-          || typeof nilaiSkp !== 'number'
-          || !Number.isFinite(nilaiSkp)
-          || nilaiSkp < 0
-          || typeof akPeriodeIni !== 'number'
-          || !Number.isFinite(akPeriodeIni)
-          || akPeriodeIni < 0
         ) {
           return new Response(JSON.stringify({ error: 'Data PAK bulanan tidak valid.' }), {
             status: 400,
@@ -1593,6 +1589,7 @@ serve(async (req: Request) => {
         let sourceTmtPangkat: unknown = masterSource.TMT_Pangkat;
         let sourceTmtJabatan: unknown = masterSource.TMT_Jabatan;
         let masterSnapshotDate = '';
+        let masterFirstPakMonth: { year: number; month: number } | null = null;
 
         if (targetSourceType === 'conversion') {
           sourceRow = sourceRows[targetSourceRowIndex - 1] ?? null;
@@ -1626,16 +1623,36 @@ serve(async (req: Request) => {
               headers: { ...corsHeaders, 'Content-Type': 'application/json' },
             });
           }
-          akSebelumnya = roundPakNumber(
-            parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Sebelumnya'))
-            + (parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'AK Periode Ini', 'AK Konversi'))
-              / (sourcePeriod === 'Tahunan' ? 12 : 6))
-              * (sourcePeriod === 'Tahunan'
-                ? targetMonth - 1
-                : sourceSemester === 1 ? targetMonth - 1 : targetMonth - 7),
-          );
+          let openingAkValue: unknown;
+          if (sourcePeriod === 'Semester' && sourceSemester === 2) {
+            const firstSemester = sourceRecords.find((record) =>
+              parsePakNumber(record.Tahun) === targetYear
+              && String(record['Jenis Periode'] ?? '').trim() === 'Semester'
+              && parsePakNumber(record.Semester) === 1,
+            );
+            if (!firstSemester) {
+              return new Response(JSON.stringify({
+                error: `Data Semester 1 tahun ${targetYear} diperlukan untuk menentukan saldo AK awal tahun.`,
+              }), {
+                status: 400,
+                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+              });
+            }
+            openingAkValue = firstSemester['AK Sebelumnya'];
+          } else {
+            openingAkValue = getSheetValue(sourceHeaders, sourceRow, 'AK Sebelumnya');
+          }
+          const openingAk = parsePakNumberStrict(openingAkValue);
+          if (openingAk === null || openingAk < 0) {
+            return new Response(JSON.stringify({ error: 'Saldo AK awal tahun pada data sumber tidak valid.' }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          akSebelumnya = openingAk;
           kebutuhanPangkat = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Pangkat (AK)', 'Kebutuhan Pangkat AK'));
           kebutuhanJabatan = parsePakNumber(getSheetValue(sourceHeaders, sourceRow, 'Kebutuhan Jabatan (AK)', 'Kebutuhan Jabatan AK'));
+          category = String(getSheetValue(sourceHeaders, sourceRow, 'Kategori') || masterCategory);
           job = String(getSheetValue(sourceHeaders, sourceRow, 'Jabatan') ?? '');
           grade = String(getSheetValue(sourceHeaders, sourceRow, 'Golongan') ?? '');
           sourceName = getSheetValue(sourceHeaders, sourceRow, 'Nama') || sourceName;
@@ -1647,17 +1664,33 @@ serve(async (req: Request) => {
           sourceTmtPangkat = getSheetValue(sourceHeaders, sourceRow, 'TMT Pangkat');
           sourceTmtJabatan = getSheetValue(sourceHeaders, sourceRow, 'TMT Jabatan');
         } else {
-          const matchingConversionExists = sourceRecords.some((record) => {
+          const conversionCoversMonth = (checkYear: number, checkMonth: number) => sourceRecords.some((record) => {
             const recordYear = parsePakNumber(record.Tahun);
             const recordType = String(record['Jenis Periode'] ?? '').trim();
             const recordSemester = parsePakNumber(record.Semester);
-            return recordYear === targetYear && (
+            return recordYear === checkYear && (
               recordType === 'Tahunan'
               || (recordType === 'Semester'
-                && ((recordSemester === 1 && targetMonth <= 6) || (recordSemester === 2 && targetMonth >= 7)))
+                && ((recordSemester === 1 && checkMonth <= 6) || (recordSemester === 2 && checkMonth >= 7)))
             );
           });
-          if (matchingConversionExists) {
+          const parentYear = Number(backfillForYear);
+          const parentMonth = Number(backfillForMonth);
+          const isMasterBackfill = action === 'backfill-save'
+            && targetMonth === 12
+            && Number.isInteger(parentYear)
+            && Number.isInteger(parentMonth)
+            && parentMonth >= 1
+            && parentMonth <= 12
+            && (parentYear > targetYear || (parentYear === targetYear && parentMonth > targetMonth))
+            && !conversionCoversMonth(parentYear, parentMonth);
+          if (action === 'backfill-save' && !isMasterBackfill) {
+            return new Response(JSON.stringify({ error: 'Periode pengisian otomatis Master tidak valid.' }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          if (conversionCoversMonth(targetYear, targetMonth) && !isMasterBackfill) {
             return new Response(JSON.stringify({ error: 'Data konversi tersedia untuk bulan ini dan harus digunakan sebelum saldo Master.Organik.' }), {
               status: 409,
               headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -1687,39 +1720,7 @@ serve(async (req: Request) => {
               headers: { ...corsHeaders, 'Content-Type': 'application/json' },
             });
           }
-          let cursorYear = firstPakMonth.year;
-          let cursorMonth = firstPakMonth.month;
-          akSebelumnya = masterAk;
-          while (cursorYear < targetYear || (cursorYear === targetYear && cursorMonth < targetMonth)) {
-            const previousKey = `${nip.trim()}|${cursorYear}|${String(cursorMonth).padStart(2, '0')}`;
-            const previousRecord = historyRecords.find((record) => record.Key === previousKey);
-            const previousTotal = parsePakNumberStrict(previousRecord?.Total_Kumulatif);
-            if (!previousRecord || previousTotal === null) {
-              return new Response(JSON.stringify({
-                error: `PAK ${cursorMonth}/${cursorYear} belum tersimpan. Proses setiap bulan secara berurutan sebelum melanjutkan.`,
-              }), {
-                status: 409,
-                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-              });
-            }
-            if (
-              previousRecord.Source_Type === 'master'
-              && String(previousRecord.Master_Snapshot_Date) !== masterSnapshot.iso
-            ) {
-              return new Response(JSON.stringify({
-                error: `Snapshot Master.Organik berubah sejak PAK ${cursorMonth}/${cursorYear} disimpan. Periksa dan hitung ulang urutan bulan dari saldo terbaru.`,
-              }), {
-                status: 409,
-                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-              });
-            }
-            akSebelumnya = roundPakNumber(previousTotal);
-            cursorMonth += 1;
-            if (cursorMonth > 12) {
-              cursorMonth = 1;
-              cursorYear += 1;
-            }
-          }
+          masterFirstPakMonth = firstPakMonth;
           sourcePeriod = 'Master';
           sourceSemester = 0;
           kebutuhanPangkat = Number(masterSource.Kebutuhan_Pangkat_AK);
@@ -1729,19 +1730,7 @@ serve(async (req: Request) => {
 
         const historyKey = `${nip.trim()}|${targetYear}|${String(targetMonth).padStart(2, '0')}`;
         const matchingHistory = historyRecords.find((record) => record.Key === historyKey);
-        if (matchingHistory?.Status === 'Generated') {
-          return new Response(JSON.stringify({ error: 'PAK bulan ini sudah dibuat. Dokumen yang sudah terbit tidak dapat ditimpa.' }), {
-            status: 409,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
 
-        const currentAk = roundPakNumber(akPeriodeIni);
-        const totalKumulatif = roundPakNumber(akSebelumnya + currentAk);
-        const selisihPangkat = roundPakNumber(kebutuhanPangkat - totalKumulatif);
-        const selisihJabatan = roundPakNumber(kebutuhanJabatan - totalKumulatif);
-        const kurlebPangkat = roundPakNumber(Math.max(0, selisihPangkat));
-        const kurlebJabatan = roundPakNumber(Math.max(0, selisihJabatan));
         const coefficient = getKarierkuCoefficient(job, category, grade);
         const predicateFactor: Record<string, number> = {
           'Sangat Baik': 1.5,
@@ -1750,6 +1739,44 @@ serve(async (req: Request) => {
           Kurang: 0.5,
         };
         const akPerMonth = (predicateFactor[targetPredikat] * coefficient) / 12;
+        let periodMonthCount = targetMonth;
+        if (targetSourceType === 'master') {
+          if (!masterSnapshot || !masterFirstPakMonth || masterAk === null) {
+            throw new Error('Snapshot saldo Master Organik tidak tersedia untuk menghitung AK tahun berjalan.');
+          }
+          periodMonthCount = targetYear === masterFirstPakMonth.year
+            ? targetMonth - masterFirstPakMonth.month + 1
+            : targetMonth;
+          if (!Number.isInteger(periodMonthCount) || periodMonthCount < 1) {
+            return new Response(JSON.stringify({
+              error: 'Bulan PAK harus berada pada atau setelah bulan akrual pertama dari snapshot Master Organik.',
+            }), {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            });
+          }
+          if (targetYear === masterFirstPakMonth.year) {
+            akSebelumnya = masterAk;
+          } else {
+            const priorYearEndKey = `${nip.trim()}|${targetYear - 1}|12`;
+            const priorYearEnd = historyRecords
+              .find((record) =>
+                record.Key === priorYearEndKey
+                && record.Source_Type === 'master'
+                && record.Status === 'Generated',
+              );
+            const recordedBalance = parsePakNumberStrict(priorYearEnd?.Total_Kumulatif);
+            const monthsBeforeYear = (targetYear - masterFirstPakMonth.year) * 12
+              - masterFirstPakMonth.month + 1;
+            akSebelumnya = recordedBalance ?? roundPakNumber(masterAk + akPerMonth * monthsBeforeYear);
+          }
+        }
+        const currentAk = roundPakNumber(akPerMonth * periodMonthCount);
+        const totalKumulatif = roundPakNumber(akSebelumnya + currentAk);
+        const selisihPangkat = roundPakNumber(kebutuhanPangkat - totalKumulatif);
+        const selisihJabatan = roundPakNumber(kebutuhanJabatan - totalKumulatif);
+        const kurlebPangkat = roundPakNumber(Math.max(0, selisihPangkat));
+        const kurlebJabatan = roundPakNumber(Math.max(0, selisihJabatan));
         const estimasiBulan = akPerMonth > 0 ? Math.ceil(kurlebPangkat / akPerMonth) : 0;
         const analysis = getKarierkuPakAnalysis(
           category,
@@ -1766,7 +1793,11 @@ serve(async (req: Request) => {
           'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
           'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
         ];
-        const now = new Date().toISOString();
+        const previousUpdateTime = Date.parse(String(matchingHistory?.Last_Update ?? ''));
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousUpdateTime) ? previousUpdateTime + 1 : 0,
+        )).toISOString();
         const record: Record<string, unknown> = {
           Key: historyKey,
           Tahun: targetYear,
@@ -1788,7 +1819,7 @@ serve(async (req: Request) => {
           Jabatan: job,
           TMT_Jabatan: sourceTmtJabatan,
           Predikat_Kinerja: targetPredikat,
-          Nilai_SKP: nilaiSkp,
+          Nilai_SKP: '',
           AK_Konversi: currentAk,
           Tanggal_Penetapan: `2 ${monthNames[targetMonth % 12]} ${targetMonth === 12 ? targetYear + 1 : targetYear}`,
           Kebutuhan_Pangkat_AK: kebutuhanPangkat,
@@ -1805,10 +1836,10 @@ serve(async (req: Request) => {
           Estimasi_Bulan: estimasiBulan,
           Rekomendasi: analysis.rekomendasi,
           Pertimbangan_Khusus: analysis.pertimbanganKhusus,
-          Status: 'Draft',
+          Status: matchingHistory?.Status === 'Generated' ? 'Generated' : 'Draft',
           Catatan: '',
-          Link_Dokumen: '',
-          Google_Doc_ID: '',
+          Link_Dokumen: matchingHistory?.Link_Dokumen ?? '',
+          Google_Doc_ID: matchingHistory?.Google_Doc_ID ?? '',
           Last_Update: now,
           Updated_By: karierkuSession.username,
           Error_Message: '',
@@ -1834,13 +1865,6 @@ serve(async (req: Request) => {
             headers: { ...corsHeaders, 'Content-Type': 'application/json' },
           });
         }
-        if (targetRecord.Status === 'Generated') {
-          return new Response(JSON.stringify({ error: 'PAK bulan ini sudah dibuat sebelumnya.' }), {
-            status: 409,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-          });
-        }
-
         const appsScriptUrl = Deno.env.get('KARIERKU_PAK_APPS_SCRIPT_URL')?.trim() ?? '';
         const sharedToken = Deno.env.get('KARIERKU_PAK_GAS_TOKEN') ?? '';
         if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(appsScriptUrl) || !sharedToken) {
@@ -1859,7 +1883,10 @@ serve(async (req: Request) => {
             body: JSON.stringify({
               token: sharedToken,
               action: 'generate-monthly-pak',
-              record: targetRecord,
+              record: {
+                ...targetRecord,
+                Generation_Revision: String(targetRecord.Last_Update ?? targetRecord.Key),
+              },
             }),
             redirect: 'follow',
           });
@@ -1872,10 +1899,15 @@ serve(async (req: Request) => {
             // Apps Script may redirect to an HTML error page if the Web App is not publicly callable.
           }
           if (!appsScriptResponse.ok || typeof createdFile?.id !== 'string' || createdFile.error) {
+            console.error('[KarierKu PAK] Apps Script returned no document:', {
+              status: appsScriptResponse.status,
+              contentType: appsScriptContentType,
+              hasJsonResponse: createdFile !== null,
+            });
             throw new Error(
               typeof createdFile?.error === 'string'
                 ? createdFile.error
-                : 'Google Apps Script tidak mengembalikan dokumen. Pastikan Web App dapat dipanggil.',
+                : `Google Apps Script tidak mengembalikan ID dokumen (HTTP ${appsScriptResponse.status}${appsScriptContentType ? `, ${appsScriptContentType}` : ''}). Pastikan URL Web App memakai deployment aktif dan aksesnya diizinkan.`,
             );
           }
 
@@ -1888,7 +1920,6 @@ serve(async (req: Request) => {
             Status: 'Generated',
             Link_Dokumen: webViewLink,
             Google_Doc_ID: docId,
-            Last_Update: new Date().toISOString(),
             Updated_By: karierkuSession.username,
             Error_Message: '',
           };
@@ -1907,7 +1938,6 @@ serve(async (req: Request) => {
             ...targetRecord,
             Status: 'Error',
             Error_Message: errorMessage,
-            Last_Update: new Date().toISOString(),
             Updated_By: karierkuSession.username,
           };
           await writePakHistoryRow(

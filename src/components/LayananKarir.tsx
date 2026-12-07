@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { FileText, Download, MessageSquare } from 'lucide-react';
-import KonversiPredikat from '@/components/KonversiPredikat';
+import { FileText, MessageSquare } from 'lucide-react';
 import GeneratePAKBulanan from '@/components/GeneratePAKBulanan';
-import DownloadPAK from '@/components/DownloadPAK';
 import { ManualWABroadcast } from '@/components/ManualWABroadcast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Karyawan } from '@/types';
@@ -20,7 +18,7 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
   const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
   const userRole = user?.role ? [user.role] : [];
 
-  const [activeTab, setActiveTab] = useState<'generate' | 'download' | 'broadcast'>('generate');
+  const [activeTab, setActiveTab] = useState<'generate' | 'broadcast'>('generate');
 
   const [allEmployees, setAllEmployees] = useState<Karyawan[]>([]);
   const [allMitra, setAllMitra] = useState<Karyawan[]>([]);
@@ -178,7 +176,6 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
   return (
     <TooltipProvider>
       <div className="min-h-screen bg-background">
-        {/* TAB HEADER — Kedua tab selalu muncul */}
         <div className="sticky top-0 z-10 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/70 border-b">
           <div className="max-w-screen-2xl mx-auto px-6 lg:px-12 py-4">
             <div className="inline-flex rounded-xl shadow-sm border overflow-hidden text-sm font-medium gap-0">
@@ -199,26 +196,6 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="max-w-xs">
                   <p>Buat PAK bulanan dari data semester/tahunan untuk pegawai di Satker Anda.</p>
-                </TooltipContent>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() => setActiveTab('download')}
-                    className={`flex items-center gap-2.5 px-7 py-2.5 transition-all relative overflow-hidden ${
-                      activeTab === 'download' ? 'text-white' : 'text-foreground/70 hover:text-foreground'
-                    }`}
-                  >
-                    {activeTab === 'download' && (
-                      <div className="absolute inset-0 bg-gradient-to-r from-primary to-primary/80" />
-                    )}
-                    <Download className="w-4 h-4 relative z-10" />
-                    <span className="relative z-10">Download PAK</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="max-w-xs">
-                  <p>Unduh dokumen PAK yang telah di-generate sebelumnya</p>
                 </TooltipContent>
               </Tooltip>
 
@@ -254,22 +231,6 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
         {activeTab === 'generate' && (
           <div className="space-y-8">
             <GeneratePAKBulanan karyawan={karyawan} />
-            {isPPK && (
-              <details className="rounded-lg border p-4">
-                <summary className="cursor-pointer font-medium">
-                  Kelola konversi semester/tahunan (PPK)
-                </summary>
-                <div className="mt-4">
-                  <KonversiPredikat karyawan={karyawan} />
-                </div>
-              </details>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'download' && (
-          <div className="w-full">
-            <DownloadPAK karyawan={karyawan} />
           </div>
         )}
 
