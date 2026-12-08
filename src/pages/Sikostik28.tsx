@@ -17,7 +17,6 @@ const Sikostik28 = () => {
   const [selectedAnggotaId, setSelectedAnggotaId] = useState<string>('');
   const { user } = useAuth();
   const navigate = useNavigate();
-  const isPpk = user?.role === 'Pejabat Pembuat Komitmen';
 
   // Guard: only allow satker 3210
   useEffect(() => {
@@ -48,7 +47,7 @@ const Sikostik28 = () => {
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className={`grid w-full grid-cols-2 sm:grid-cols-4 ${isPpk ? 'lg:grid-cols-7' : 'lg:grid-cols-6'} lg:w-auto lg:inline-flex`}>
+        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 lg:w-auto lg:inline-flex">
           <TabsTrigger value="rekap-anggota" className="gap-2">
             <Users className="h-4 w-4 hidden sm:block" />
             <span>Rekap Anggota</span>
@@ -73,12 +72,10 @@ const Sikostik28 = () => {
             <Settings className="h-4 w-4 hidden sm:block" />
             <span>Usul Perubahan</span>
           </TabsTrigger>
-          {isPpk && (
-            <TabsTrigger value="laporan-tahunan" className="gap-2">
-              <Presentation className="h-4 w-4 hidden sm:block" />
-              <span>Laporan Tahunan</span>
-            </TabsTrigger>
-          )}
+          <TabsTrigger value="laporan-tahunan" className="gap-2">
+            <Presentation className="h-4 w-4 hidden sm:block" />
+            <span>Laporan Tahunan</span>
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="rekap-anggota">
@@ -105,11 +102,9 @@ const Sikostik28 = () => {
           <UsulPerubahan />
         </TabsContent>
 
-        {isPpk && (
-          <TabsContent value="laporan-tahunan">
-            <LaporanTahunan />
-          </TabsContent>
-        )}
+        <TabsContent value="laporan-tahunan">
+          <LaporanTahunan />
+        </TabsContent>
       </Tabs>
     </div>
   );
