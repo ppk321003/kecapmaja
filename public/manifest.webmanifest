@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "KECAP MAJA - BPS Majalengka",
+  "short_name": "KECAP MAJA",
+  "description": "Aplikasi administrasi dan pengelolaan kerja BPS Kabupaten Majalengka.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#6A82A4",
+  "theme_color": "#6A82A4",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

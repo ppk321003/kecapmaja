@@ -128,7 +128,7 @@ export const LaporanTahunan = () => {
     setError(null);
     try {
       const data = await fetchAnnualReportData();
-      const years = [...new Set(data.rekap.map((row) => row.periodeTahun))].sort((a, b) => b - a);
+      const years = [...new Set(data.rekap.map((row) => row.periodeTahun))].sort((a, b) => Number(b) - Number(a));
       setReportData(data);
       setSelectedYear((current) => years.includes(Number(current)) ? current : String(years[0] || ''));
     } catch (loadError) {
