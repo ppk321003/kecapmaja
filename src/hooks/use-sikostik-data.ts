@@ -308,6 +308,120 @@ export const useSikostikData = () => {
     }
   }, [fetchSheet, mapRowToRekap]);
 
+  const fetchAnnualReportData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [rekapRows, pinjamanRows, pengambilanRows, perubahanRows, anggotaRows] = await Promise.all([
+        fetchSheet('rekap_dashboard', SIKOSTIK_SPREADSHEET_ID),
+        fetchSheet('usul_pinjaman', SIKOSTIK_SPREADSHEET_ID),
+        fetchSheet('usul_pengambilan', SIKOSTIK_SPREADSHEET_ID),
+        fetchSheet('usul_perubahan', SIKOSTIK_SPREADSHEET_ID),
+        fetchSheet('anggota_master', SIKOSTIK_SPREADSHEET_ID),
+      ]);
+
+      const normalizeRow = (row: Record<string, unknown>) => {
+        const normalized: Record<string, unknown> = Object.fromEntries(
+          Object.entries(row).map(([key, value]) => [
+            key.replace(/[^a-z0-9]/gi, '').toLowerCase(),
+            value,
+          ]),
+        );
+        const get = (...keys: string[]): unknown => {
+          for (const key of keys) {
+            const value = normalized[key.replace(/[^a-z0-9]/gi, '').toLowerCase()];
+            if (value !== undefined && value !== null && value !== '') return value;
+          }
+          return '';
+        };
+        const getText = (...keys: string[]) => String(get(...keys) ?? '');
+        return { get, getText };
+      };
+
+      const usulPinjaman = pinjamanRows.map((row: Record<string, unknown>) => {
+        const { get, getText } = normalizeRow(row);
+        const rawStatus = getText('status');
+        return {
+          id: getText('id'),
+          anggotaId: getText('anggotaId'),
+          nama: getText('nama'),
+          nip: getText('nip'),
+          jumlahPinjaman: parseNum(get('jumlahPinjaman', 'jumlah')),
+          jangkaWaktu: parseInt(getText('jangkaWaktu') || '0', 10),
+          cicilanPokok: parseNum(get('cicilanPokok')),
+          tujuanPinjaman: getText('tujuanPinjaman', 'tujuan'),
+          tanggalUsul: getText('tanggalUsul', 'tanggal'),
+          status: rawStatus === 'Disetujui' || rawStatus === 'Ditolak' ? rawStatus : 'Proses',
+          keterangan: getText('keterangan'),
+        };
+      }).filter((item: UsulPinjaman) => item.nama && item.nip);
+
+      const usulPengambilan = pengambilanRows.map((row: Record<string, unknown>) => {
+        const { get, getText } = normalizeRow(row);
+        const rawJenis = getText('jenisPengambilan');
+        const rawStatus = getText('status');
+        const jenisPengambilan: UsulPengambilan['jenisPengambilan'] =
+          rawJenis === 'Wajib' || rawJenis === 'Lebaran' || rawJenis === 'Lainnya' ? rawJenis : 'Sukarela';
+        return {
+          id: getText('id'),
+          anggotaId: getText('anggotaId'),
+          nama: getText('nama'),
+          nip: getText('nip'),
+          jenisPengambilan,
+          jumlahPengambilan: parseNum(get('jumlahPengambilan', 'jumlah')),
+          alasanPengambilan: getText('alasanPengambilan', 'alasan'),
+          tanggalUsul: getText('tanggalUsul', 'tanggal'),
+          status: rawStatus === 'Disetujui' || rawStatus === 'Ditolak' ? rawStatus : 'Proses',
+          keterangan: getText('keterangan'),
+        };
+      }).filter((item: UsulPengambilan) => item.nama && item.nip);
+
+      const usulPerubahan = perubahanRows.map((row: Record<string, unknown>) => {
+        const { get, getText } = normalizeRow(row);
+        const rawStatus = getText('status');
+        return {
+          id: getText('id'),
+          anggotaId: getText('anggotaId'),
+          nama: getText('nama'),
+          nip: getText('nip'),
+          jenisPerubahan: getText('jenisPerubahan'),
+          nilaiLama: parseNum(get('nilaiLama')),
+          nilaiBaru: parseNum(get('nilaiBaru')),
+          alasanPerubahan: getText('alasanPerubahan', 'alasan'),
+          tanggalUsul: getText('tanggalUsul', 'tanggal'),
+          status: rawStatus === 'Disetujui' || rawStatus === 'Ditolak' ? rawStatus : 'Menunggu',
+          keterangan: getText('keterangan'),
+        };
+      }).filter((item: UsulPerubahan) => item.nama && item.nip);
+
+      const anggota = anggotaRows.map((row: Record<string, unknown>) => {
+        const { getText } = normalizeRow(row);
+        return {
+          id: getText('id', 'kodeAnggota', 'kode'),
+          kodeAnggota: getText('kodeAnggota', 'kode'),
+          nama: getText('nama'),
+          nip: getText('nip'),
+          status: getText('status') === 'Aktif' ? 'Aktif' : 'Tidak Aktif',
+          tanggalBergabung: getText('tanggalBergabung', 'tglBergabung'),
+        };
+      }).filter((item: AnggotaMaster) => item.nama || item.nip);
+
+      return {
+        rekap: rekapRows.map((row: Record<string, unknown>, index: number) => mapRowToRekap(row, index))
+          .filter((row: RekapDashboard) => row.periodeTahun >= 2000 && row.periodeBulan >= 1 && row.periodeBulan <= 12),
+        usulPinjaman,
+        usulPengambilan,
+        usulPerubahan,
+        anggota,
+      };
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat data laporan tahunan');
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchSheet, mapRowToRekap]);
+
   /**
    * Ambil rekap TERBARU per anggota dari semua periode yang tersedia.
    * Dipakai di FormPengajuanPerubahan agar Nilai Saat Ini tidak 0
@@ -914,6 +1028,7 @@ export const useSikostikData = () => {
     error,
     fetchAnggotaMaster,
     fetchRekapDashboard,
+    fetchAnnualReportData,
     fetchLatestRekapPerAnggota,
     fetchLimitAnggota,
     fetchUsulPinjaman,

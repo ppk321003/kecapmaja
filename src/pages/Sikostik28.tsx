@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Users, User, Calculator, HandCoins, Settings, Download } from 'lucide-react';
+import { Users, User, Calculator, HandCoins, Settings, Download, Presentation } from 'lucide-react';
 import { RekapAnggota } from '@/components/sikostik/RekapAnggota';
 import { RekapIndividu } from '@/components/sikostik/RekapIndividu';
 import { CekLimit } from '@/components/sikostik/CekLimit';
 import { UsulPinjaman } from '@/components/sikostik/UsulPinjaman';
 import { UsulPerubahan } from '@/components/sikostik/UsulPerubahan';
 import { UsulPengambilan } from '@/components/sikostik/UsulPengambilan';
+import { LaporanTahunan } from '@/components/sikostik/LaporanTahunan';
 
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
@@ -16,6 +17,7 @@ const Sikostik28 = () => {
   const [selectedAnggotaId, setSelectedAnggotaId] = useState<string>('');
   const { user } = useAuth();
   const navigate = useNavigate();
+  const isPpk = user?.role === 'Pejabat Pembuat Komitmen';
 
   // Guard: only allow satker 3210
   useEffect(() => {
@@ -46,7 +48,7 @@ const Sikostik28 = () => {
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid w-full grid-cols-6 lg:w-auto lg:inline-flex">
+        <TabsList className={`grid w-full grid-cols-2 sm:grid-cols-4 ${isPpk ? 'lg:grid-cols-7' : 'lg:grid-cols-6'} lg:w-auto lg:inline-flex`}>
           <TabsTrigger value="rekap-anggota" className="gap-2">
             <Users className="h-4 w-4 hidden sm:block" />
             <span>Rekap Anggota</span>
@@ -71,6 +73,12 @@ const Sikostik28 = () => {
             <Settings className="h-4 w-4 hidden sm:block" />
             <span>Usul Perubahan</span>
           </TabsTrigger>
+          {isPpk && (
+            <TabsTrigger value="laporan-tahunan" className="gap-2">
+              <Presentation className="h-4 w-4 hidden sm:block" />
+              <span>Laporan Tahunan</span>
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="rekap-anggota">
@@ -96,6 +104,12 @@ const Sikostik28 = () => {
         <TabsContent value="usul-perubahan">
           <UsulPerubahan />
         </TabsContent>
+
+        {isPpk && (
+          <TabsContent value="laporan-tahunan">
+            <LaporanTahunan />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );
