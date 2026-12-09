@@ -162,7 +162,7 @@ export default function KalkulatorKBLI() {
     && finalSelection.title
     && !isVerified(selectedRecord.verificationStatus)
     && headersAreCurrent
-    && user?.username,
+    && user?.role,
   );
 
   const selectRecord = (record: KbliRecord) => {
@@ -237,10 +237,10 @@ export default function KalkulatorKBLI() {
       });
       return;
     }
-    if (!user?.username) {
+    if (!user?.role) {
       toast({
-        title: "Sesi pengguna tidak tersedia",
-        description: "Silakan masuk kembali sebelum menyimpan verifikasi.",
+        title: "Role pengguna tidak tersedia",
+        description: "Akun Anda belum memiliki role. Hubungi administrator sebelum menyimpan verifikasi.",
         variant: "destructive",
       });
       return;
@@ -273,7 +273,7 @@ export default function KalkulatorKBLI() {
           operation: "update",
           range: `'${SHEET_NAME}'!Y${selectedRecord.rowNumber}:AA${selectedRecord.rowNumber}`,
           values: [[
-            `${VERIFIED_PREFIX}${user.username}`,
+            `${VERIFIED_PREFIX}${user.role}`,
             finalSelection.code,
             finalSelection.title,
           ]],
@@ -287,7 +287,7 @@ export default function KalkulatorKBLI() {
       await sheetQuery.refetch();
       toast({
         title: "Verifikasi tersimpan",
-        description: `Baris ${savedRowNumber} diperbarui oleh ${user.username}.`,
+        description: `Baris ${savedRowNumber} diperbarui oleh role ${user.role}.`,
       });
     } catch (error) {
       toast({
@@ -313,17 +313,17 @@ export default function KalkulatorKBLI() {
   }, [records]);
 
   const verifierRows = useMemo(() => {
-    const byVerifier = new Map<string, number>();
+    const byRole = new Map<string, number>();
     for (const record of records) {
       if (!isVerified(record.verificationStatus)) continue;
-      const verifier = record.verificationStatus
+      const role = record.verificationStatus
         .slice(VERIFIED_PREFIX.length)
-        .trim() || "Nama tidak tercatat";
-      byVerifier.set(verifier, (byVerifier.get(verifier) ?? 0) + 1);
+        .trim() || "Role tidak tercatat";
+      byRole.set(role, (byRole.get(role) ?? 0) + 1);
     }
-    return [...byVerifier.entries()]
-      .map(([username, count]) => ({ username, count }))
-      .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username, "id"));
+    return [...byRole.entries()]
+      .map(([role, count]) => ({ role, count }))
+      .sort((a, b) => b.count - a.count || a.role.localeCompare(b.role, "id"));
   }, [records]);
 
   const rekapRows = useMemo(() => {
@@ -592,11 +592,11 @@ export default function KalkulatorKBLI() {
             <MetricCard label="Total data" value={records.length} />
             <MetricCard label="Terverifikasi" value={records.length - pendingCount} tone="emerald" />
             <MetricCard label="Belum diverifikasi" value={pendingCount} tone="amber" />
-            <MetricCard label="Petugas verifikator" value={verifierRows.length} tone="sky" />
+            <MetricCard label="Role verifikator" value={verifierRows.length} tone="sky" />
           </div>
           <Card className="border-slate-200 shadow-sm">
             <CardHeader>
-              <CardTitle className="text-base">Monitoring per petugas</CardTitle>
+              <CardTitle className="text-base">Monitoring per role</CardTitle>
             </CardHeader>
             <CardContent>
               {sheetQuery.isPending ? (
@@ -606,25 +606,23 @@ export default function KalkulatorKBLI() {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Petugas verifikator</TableHead>
+                        <TableHead>Role verifikator</TableHead>
                         <TableHead className="text-right">Jumlah verifikasi</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {verifierRows.map((row) => {
-                        return (
-                          <TableRow key={row.username}>
-                            <TableCell className="font-medium">{row.username}</TableCell>
-                            <TableCell className="text-right text-emerald-700">
-                              {row.count.toLocaleString("id-ID")}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
+                      {verifierRows.map((row) => (
+                        <TableRow key={row.role}>
+                          <TableCell className="font-medium">{row.role}</TableCell>
+                          <TableCell className="text-right text-emerald-700">
+                            {row.count.toLocaleString("id-ID")}
+                          </TableCell>
+                        </TableRow>
+                      ))}
                       {verifierRows.length === 0 && (
                         <TableRow>
                           <TableCell colSpan={2} className="py-8 text-center text-slate-500">
-                            Belum ada data verifikasi yang mencatat nama petugas di kolom Y.
+                            Belum ada data verifikasi yang mencatat role di kolom Y.
                           </TableCell>
                         </TableRow>
                       )}
