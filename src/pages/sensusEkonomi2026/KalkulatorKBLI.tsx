@@ -413,11 +413,12 @@ export default function KalkulatorKBLI() {
         </TabsList>
 
         <TabsContent value="calculator" className="space-y-5">
-          <Card className="border-slate-200 shadow-sm">
-            <CardContent className="flex justify-end p-3">
+          <Card className="overflow-hidden border-sky-200 bg-gradient-to-r from-sky-50 via-blue-50 to-indigo-50 shadow-sm">
+            <CardContent className="flex justify-center p-4 sm:p-5">
               <Button
                 type="button"
-                variant="outline"
+                size="lg"
+                className="h-12 rounded-xl px-8 text-base font-semibold shadow-md shadow-sky-900/15 focus-visible:ring-4 focus-visible:ring-sky-200"
                 disabled={sheetQuery.isFetching || isPickingSample}
                 onClick={() => void pickRandomSample()}
               >
@@ -462,12 +463,12 @@ export default function KalkulatorKBLI() {
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
                 <section aria-label="Informasi usaha" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <InfoField label="Nama Usaha · C" value={selectedRecord.businessName} />
-                  <InfoField label="Nama Komersial · D" value={selectedRecord.commercialName} />
+                  <InfoField label="Nama Usaha" value={selectedRecord.businessName} />
+                  <InfoField label="Nama Komersial" value={selectedRecord.commercialName} />
                   <div className="grid min-w-0 grid-cols-2 gap-3 rounded-xl border bg-white p-3">
                     <div className="min-w-0">
                       <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                        Kategori Asal · G
+                        Kategori Asal
                       </div>
                       <div className="mt-1 break-words text-sm font-medium text-slate-900">
                         {selectedRecord.originalCategory || "—"}
@@ -475,16 +476,16 @@ export default function KalkulatorKBLI() {
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                        KBLI Isian Petugas · H
+                        KBLI Isian Petugas
                       </div>
                       <div className="mt-1 break-words text-sm font-medium text-slate-900">
                         {selectedRecord.staffKbliCode || "—"}
                       </div>
                     </div>
                   </div>
-                  <InfoField label="Judul KBLI Asal · I" value={selectedRecord.staffKbliTitle} />
-                  <InfoField label="Kegiatan Utama · L" value={selectedRecord.mainActivity} />
-                  <InfoField label="Produk · M" value={selectedRecord.product} />
+                  <InfoField label="Judul KBLI Asal" value={selectedRecord.staffKbliTitle} />
+                  <InfoField label="Kegiatan Utama" value={selectedRecord.mainActivity} />
+                  <InfoField label="Produk" value={selectedRecord.product} />
                 </section>
 
                 <section className="space-y-3">
