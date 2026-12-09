@@ -1,0 +1,874 @@
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  Building2,
+  Loader2,
+  RefreshCw,
+  Search,
+  Shuffle,
+} from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { useToast } from "@/hooks/use-toast";
+import { readSheetValues } from "@/lib/sheets-read";
+import { supabase } from "@/integrations/supabase/client";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+const SPREADSHEET_ID = "1hWGq4d762YKO2nD9j9I-Ohub7yJbSFMIA3y0H_WWgvM";
+const SHEET_NAME = "Sheet1";
+const SHEET_RANGE = `'${SHEET_NAME}'!A1:AA`;
+const EXPECTED_FINAL_HEADERS = ["KBLI Final", "Judul KBLI Final"] as const;
+const VERIFIED_PREFIX = "Terverifikasi - ";
+
+interface KbliSuggestion {
+  code: string;
+  title: string;
+}
+
+interface KbliRecord {
+  rowNumber: number;
+  assignmentId: string;
+  businessName: string;
+  commercialName: string;
+  originalCategory: string;
+  staffKbliCode: string;
+  staffKbliTitle: string;
+  mainActivity: string;
+  product: string;
+  suggestions: KbliSuggestion[];
+  verificationStatus: string;
+  finalKbliCode: string;
+  finalKbliTitle: string;
+}
+
+interface KbliSheetData {
+  headers: string[];
+  records: KbliRecord[];
+}
+
+const cellText = (row: string[], index: number): string =>
+  String(row[index] ?? "").trim();
+
+const isVerified = (status: string): boolean =>
+  status.trim().toLowerCase().startsWith(VERIFIED_PREFIX.toLowerCase());
+
+const shuffleRecords = (records: KbliRecord[]): KbliRecord[] => {
+  const shuffled = [...records];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
+};
+
+const fetchKbliSheet = async (): Promise<KbliSheetData> => {
+  const { values } = await readSheetValues({
+    spreadsheetId: SPREADSHEET_ID,
+    range: SHEET_RANGE,
+    preferSupabase: true,
+  });
+
+  const headers = values[0] ?? [];
+  const records = values.slice(1).map((row, index): KbliRecord => ({
+    rowNumber: index + 2,
+    assignmentId: cellText(row, 0),
+    businessName: cellText(row, 2),
+    commercialName: cellText(row, 3),
+    originalCategory: cellText(row, 6),
+    staffKbliCode: cellText(row, 7),
+    staffKbliTitle: cellText(row, 8),
+    mainActivity: cellText(row, 11),
+    product: cellText(row, 12),
+    suggestions: Array.from({ length: 5 }, (_, suggestionIndex) => ({
+      code: cellText(row, 13 + suggestionIndex * 2),
+      title: cellText(row, 14 + suggestionIndex * 2),
+    })),
+    verificationStatus: cellText(row, 24),
+    finalKbliCode: cellText(row, 25),
+    finalKbliTitle: cellText(row, 26),
+  })).filter((record) =>
+    record.assignmentId
+    || record.businessName
+    || record.commercialName
+    || record.staffKbliCode
+    || record.mainActivity
+  );
+
+  return { headers, records };
+};
+
+const getFinalSelection = (
+  record: KbliRecord,
+  choice: string,
+  manualCode: string,
+  manualTitle: string,
+): KbliSuggestion | null => {
+  if (choice === "keep") {
+    return { code: record.staffKbliCode, title: record.staffKbliTitle };
+  }
+  if (choice === "custom") {
+    return { code: manualCode.trim(), title: manualTitle.trim() };
+  }
+
+  const match = choice.match(/^suggestion-(\d)$/);
+  if (!match) return null;
+  return record.suggestions[Number(match[1])] ?? null;
+};
+
+export default function KalkulatorKBLI() {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const [activeTab, setActiveTab] = useState("calculator");
+  const [selectedRowNumber, setSelectedRowNumber] = useState<number | null>(null);
+  const [choice, setChoice] = useState("keep");
+  const [manualCode, setManualCode] = useState("");
+  const [manualTitle, setManualTitle] = useState("");
+  const [isPickingSample, setIsPickingSample] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isRenamingHeaders, setIsRenamingHeaders] = useState(false);
+
+  const sheetQuery = useQuery({
+    queryKey: ["kbli-review-sheet", SPREADSHEET_ID, SHEET_NAME],
+    queryFn: fetchKbliSheet,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  const sheetData = sheetQuery.data;
+  const records = useMemo(() => sheetData?.records ?? [], [sheetData?.records]);
+  const headersAreCurrent = EXPECTED_FINAL_HEADERS.every(
+    (header, index) => sheetData?.headers[25 + index]?.trim() === header,
+  );
+  const pendingCount = records.filter(
+    (record) => !isVerified(record.verificationStatus),
+  ).length;
+  const selectedRecord = records.find(
+    (record) => record.rowNumber === selectedRowNumber,
+  ) ?? null;
+  const finalSelection = selectedRecord
+    ? getFinalSelection(selectedRecord, choice, manualCode, manualTitle)
+    : null;
+  const canSave = Boolean(
+    selectedRecord
+    && finalSelection?.code
+    && finalSelection.title
+    && !isVerified(selectedRecord.verificationStatus)
+    && headersAreCurrent
+    && user?.username,
+  );
+
+  const selectRecord = (record: KbliRecord) => {
+    setSelectedRowNumber(record.rowNumber);
+    setChoice("keep");
+    setManualCode("");
+    setManualTitle("");
+  };
+
+  const pickRandomSample = async () => {
+    setIsPickingSample(true);
+    try {
+      const result = await sheetQuery.refetch();
+      if (result.error) throw result.error;
+      const candidates = shuffleRecords((result.data?.records ?? []).filter(
+        (record) => !isVerified(record.verificationStatus),
+      ));
+      if (candidates.length === 0) {
+        setSelectedRowNumber(null);
+        toast({
+          title: "Tidak ada sampel yang tersedia",
+          description: "Semua data sudah diverifikasi.",
+        });
+        return;
+      }
+      selectRecord(candidates[0]);
+    } catch (error) {
+      toast({
+        title: "Gagal mengambil sampel terbaru",
+        description: error instanceof Error ? error.message : "Google Sheets tidak dapat dimuat.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsPickingSample(false);
+    }
+  };
+
+  const renameFinalHeaders = async () => {
+    setIsRenamingHeaders(true);
+    try {
+      const { error } = await supabase.functions.invoke("google-sheets", {
+        body: {
+          spreadsheetId: SPREADSHEET_ID,
+          operation: "update",
+          range: `'${SHEET_NAME}'!Z1:AA1`,
+          values: [[...EXPECTED_FINAL_HEADERS]],
+        },
+      });
+      if (error) throw error;
+      toast({
+        title: "Header berhasil diperbarui",
+        description: "Kolom Z dan AA sekarang sesuai dengan hasil verifikasi KBLI.",
+      });
+      await sheetQuery.refetch();
+    } catch (error) {
+      toast({
+        title: "Gagal memperbarui header",
+        description: error instanceof Error ? error.message : "Google Sheets tidak dapat diperbarui.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsRenamingHeaders(false);
+    }
+  };
+
+  const saveVerification = async () => {
+    if (!selectedRecord || !finalSelection) {
+      toast({
+        title: "Pilih data dan hasil verifikasi",
+        description: "Pilih satu data serta keputusan KBLI sebelum menyimpan.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (!user?.username) {
+      toast({
+        title: "Sesi pengguna tidak tersedia",
+        description: "Silakan masuk kembali sebelum menyimpan verifikasi.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (!finalSelection.code || !finalSelection.title) {
+      toast({
+        title: "Kode dan judul KBLI wajib diisi",
+        description: "Lengkapi pasangan kode dan judul sebelum menyimpan.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const latestStatus = await readSheetValues({
+        spreadsheetId: SPREADSHEET_ID,
+        range: `'${SHEET_NAME}'!Y${selectedRecord.rowNumber}:Y${selectedRecord.rowNumber}`,
+        preferSupabase: true,
+      });
+      if (isVerified(latestStatus.values[0]?.[0] ?? "")) {
+        setSelectedRowNumber(null);
+        await sheetQuery.refetch();
+        throw new Error("Data ini sudah diverifikasi. Daftar terbaru telah dimuat.");
+      }
+
+      const { error } = await supabase.functions.invoke("google-sheets", {
+        body: {
+          spreadsheetId: SPREADSHEET_ID,
+          operation: "update",
+          range: `'${SHEET_NAME}'!Y${selectedRecord.rowNumber}:AA${selectedRecord.rowNumber}`,
+          values: [[
+            `${VERIFIED_PREFIX}${user.username}`,
+            finalSelection.code,
+            finalSelection.title,
+          ]],
+        },
+      });
+      if (error) throw error;
+
+      const savedRowNumber = selectedRecord.rowNumber;
+      setSelectedRowNumber(null);
+      setChoice("keep");
+      await sheetQuery.refetch();
+      toast({
+        title: "Verifikasi tersimpan",
+        description: `Baris ${savedRowNumber} diperbarui oleh ${user.username}.`,
+      });
+    } catch (error) {
+      toast({
+        title: "Gagal menyimpan verifikasi",
+        description: error instanceof Error ? error.message : "Google Sheets tidak dapat diperbarui.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const monitoringRows = useMemo(() => {
+    const byCategory = new Map<string, { category: string; total: number; verified: number }>();
+    for (const record of records) {
+      const category = record.originalCategory || "Tidak diketahui";
+      const current = byCategory.get(category) ?? { category, total: 0, verified: 0 };
+      current.total += 1;
+      if (isVerified(record.verificationStatus)) current.verified += 1;
+      byCategory.set(category, current);
+    }
+    return [...byCategory.values()].sort((a, b) => a.category.localeCompare(b.category, "id"));
+  }, [records]);
+
+  const verifierRows = useMemo(() => {
+    const byVerifier = new Map<string, number>();
+    for (const record of records) {
+      if (!isVerified(record.verificationStatus)) continue;
+      const verifier = record.verificationStatus
+        .slice(VERIFIED_PREFIX.length)
+        .trim() || "Nama tidak tercatat";
+      byVerifier.set(verifier, (byVerifier.get(verifier) ?? 0) + 1);
+    }
+    return [...byVerifier.entries()]
+      .map(([username, count]) => ({ username, count }))
+      .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username, "id"));
+  }, [records]);
+
+  const rekapRows = useMemo(() => {
+    const byKbli = new Map<string, { code: string; title: string; count: number }>();
+    for (const record of records) {
+      if (!isVerified(record.verificationStatus) || !record.finalKbliCode) continue;
+      const key = `${record.finalKbliCode}\u0000${record.finalKbliTitle}`;
+      const current = byKbli.get(key) ?? {
+        code: record.finalKbliCode,
+        title: record.finalKbliTitle,
+        count: 0,
+      };
+      current.count += 1;
+      byKbli.set(key, current);
+    }
+    return [...byKbli.values()].sort(
+      (a, b) => b.count - a.count || a.code.localeCompare(b.code, "id"),
+    );
+  }, [records]);
+
+  return (
+    <div className="space-y-5">
+      <Card className="overflow-hidden border-slate-200 shadow-sm">
+        <CardHeader className="bg-gradient-to-r from-sky-50 via-white to-white">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle className="text-xl text-slate-900">Kalkulator KBLI</CardTitle>
+              <CardDescription className="mt-1 max-w-3xl leading-relaxed">
+                Verifikasi isian KBLI petugas menggunakan data sumber dan saran GenAI.
+              </CardDescription>
+            </div>
+            <Badge variant="secondary" className="px-3 py-1">
+              {pendingCount.toLocaleString("id-ID")} belum diverifikasi
+            </Badge>
+          </div>
+        </CardHeader>
+      </Card>
+
+      {sheetData && !headersAreCurrent && (
+        <Alert className="border-amber-300 bg-amber-50 text-amber-950">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Header keluaran perlu diperbarui</AlertTitle>
+          <AlertDescription className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <span>Kolom Z dan AA perlu diberi nama “KBLI Final” dan “Judul KBLI Final”.</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isRenamingHeaders}
+              onClick={renameFinalHeaders}
+            >
+              {isRenamingHeaders && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Perbarui header
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {sheetQuery.error && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Data tidak dapat dimuat</AlertTitle>
+          <AlertDescription className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <span>
+              {sheetQuery.error instanceof Error
+                ? sheetQuery.error.message
+                : "Google Sheets tidak dapat diakses."}
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={() => void sheetQuery.refetch()}>
+              Coba lagi
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <TabsList className="grid h-auto w-full grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1.5">
+          <TabsTrigger value="calculator" className="rounded-lg py-2.5 text-xs sm:text-sm">
+            Kalkulator KBLI
+          </TabsTrigger>
+          <TabsTrigger value="monitoring" className="rounded-lg py-2.5 text-xs sm:text-sm">
+            Monitoring
+          </TabsTrigger>
+          <TabsTrigger value="rekap" className="rounded-lg py-2.5 text-xs sm:text-sm">
+            Rekap KBLI
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="calculator" className="space-y-5">
+          <Card className="border-slate-200 shadow-sm">
+            <CardContent className="flex justify-end p-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={sheetQuery.isFetching || isPickingSample}
+                onClick={() => void pickRandomSample()}
+              >
+                {isPickingSample || (sheetQuery.isFetching && !sheetData)
+                  ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  : <Shuffle className="mr-2 h-4 w-4" />}
+                Pilih sampel acak
+              </Button>
+            </CardContent>
+          </Card>
+
+          {selectedRecord ? (
+            <Card className="overflow-hidden border-slate-200 shadow-sm">
+              <CardHeader className="border-b border-slate-100 bg-gradient-to-r from-sky-50 via-white to-white px-5 py-5 sm:px-6 sm:py-6">
+                <div className="flex flex-col items-center gap-3 text-center">
+                  <div className="flex min-w-0 flex-col items-center gap-3">
+                    <div className="hidden shrink-0 rounded-2xl bg-sky-100 p-3 text-sky-700 sm:block">
+                      <Building2 className="h-6 w-6" />
+                    </div>
+                    <div className="min-w-0 text-center">
+                      <div className="text-xs font-bold uppercase tracking-[0.12em] text-sky-700">
+                        Usaha yang diverifikasi
+                      </div>
+                      <CardTitle className="mt-1 text-2xl font-bold leading-tight tracking-tight text-slate-950 sm:text-3xl">
+                        {selectedRecord.businessName || "Usaha tanpa nama"}
+                      </CardTitle>
+                      <CardDescription className="mt-2 space-y-1 text-center">
+                        <span className="block break-words text-sm font-semibold text-slate-700 sm:text-base">
+                          {selectedRecord.commercialName || "Nama komersial tidak tersedia"}
+                        </span>
+                        <span className="block break-all text-xs text-slate-500">
+                          Assignment {selectedRecord.assignmentId || "—"}
+                        </span>
+                      </CardDescription>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Badge variant="outline">Kategori {selectedRecord.originalCategory || "—"}</Badge>
+                    <Badge variant="secondary">Baris {selectedRecord.rowNumber}</Badge>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-5 pt-5">
+                <section aria-label="Informasi usaha" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <InfoField label="Nama Usaha · C" value={selectedRecord.businessName} />
+                  <InfoField label="Nama Komersial · D" value={selectedRecord.commercialName} />
+                  <div className="grid min-w-0 grid-cols-2 gap-3 rounded-xl border bg-white p-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                        Kategori Asal · G
+                      </div>
+                      <div className="mt-1 break-words text-sm font-medium text-slate-900">
+                        {selectedRecord.originalCategory || "—"}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                        KBLI Isian Petugas · H
+                      </div>
+                      <div className="mt-1 break-words text-sm font-medium text-slate-900">
+                        {selectedRecord.staffKbliCode || "—"}
+                      </div>
+                    </div>
+                  </div>
+                  <InfoField label="Judul KBLI Asal · I" value={selectedRecord.staffKbliTitle} />
+                  <InfoField label="Kegiatan Utama · L" value={selectedRecord.mainActivity} />
+                  <InfoField label="Produk · M" value={selectedRecord.product} />
+                </section>
+
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <h3 className="font-semibold text-slate-900">Konfirmasi KBLI</h3>
+                      <p className="text-sm text-slate-600">
+                        Pilih satu keputusan dari kartu berikut.
+                      </p>
+                    </div>
+                  </div>
+
+                  <RadioGroup
+                    value={choice}
+                    onValueChange={setChoice}
+                    className="grid gap-3 md:grid-cols-2"
+                  >
+                    <ChoiceCard
+                      value="keep"
+                      selectedValue={choice}
+                      title="Sudah benar"
+                      subtitle="Pertahankan isian petugas"
+                      description={`${selectedRecord.staffKbliCode || "Kode kosong"} · ${selectedRecord.staffKbliTitle || "Judul kosong"}`}
+                      tone="emerald"
+                    />
+                    {selectedRecord.suggestions.map((suggestion, index) => (
+                      <ChoiceCard
+                        key={`suggestion-${index}`}
+                        value={`suggestion-${index}`}
+                        selectedValue={choice}
+                        title={`Saran ${index + 1} GenAI`}
+                        subtitle="Saran KBLI"
+                        description={`${suggestion.code || "Kode kosong"} · ${suggestion.title || "Judul kosong"}`}
+                        disabled={!suggestion.code || !suggestion.title}
+                        tone="sky"
+                      />
+                    ))}
+                    <ChoiceCard
+                      value="custom"
+                      selectedValue={choice}
+                      title="Isian bebas"
+                      subtitle="Masukkan pilihan sendiri"
+                      description="Isi kode KBLI dan nama Kegiatan Utama."
+                      tone="amber"
+                    />
+                  </RadioGroup>
+                </section>
+
+                {choice === "custom" && (
+                  <div className="grid gap-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="manual-kbli-code">Kode KBLI</Label>
+                        <Input
+                          id="manual-kbli-code"
+                          value={manualCode}
+                          onChange={(event) => setManualCode(event.target.value)}
+                          placeholder="Masukkan kode KBLI"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="manual-kbli-title">Nama Kegiatan Utama</Label>
+                        <Input
+                          id="manual-kbli-title"
+                          value={manualTitle}
+                          onChange={(event) => setManualTitle(event.target.value)}
+                          placeholder="Masukkan nama Kegiatan Utama"
+                        />
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={() => void saveVerification()}
+                      disabled={!canSave || isSaving}
+                    >
+                      {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Simpan verifikasi
+                    </Button>
+                  </div>
+                )}
+
+                {choice !== "custom" && (
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      onClick={() => void saveVerification()}
+                      disabled={!canSave || isSaving}
+                    >
+                      {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Simpan verifikasi
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ) : (
+            <Card className="border-dashed border-slate-300 shadow-sm">
+              <CardContent className="flex min-h-44 flex-col items-center justify-center gap-2 text-center">
+                <Search className="h-8 w-8 text-slate-400" />
+                <h3 className="font-semibold text-slate-800">Belum ada data dipilih</h3>
+                <p className="max-w-md text-sm text-slate-500">
+                  Cari usaha tertentu atau ambil sampel acak. Hanya satu data yang akan dibuka untuk Anda.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="monitoring" className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <MetricCard label="Total data" value={records.length} />
+            <MetricCard label="Terverifikasi" value={records.length - pendingCount} tone="emerald" />
+            <MetricCard label="Belum diverifikasi" value={pendingCount} tone="amber" />
+            <MetricCard label="Petugas verifikator" value={verifierRows.length} tone="sky" />
+          </div>
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader>
+              <CardTitle className="text-base">Monitoring per petugas</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {sheetQuery.isPending ? (
+                <LoadingState />
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Petugas verifikator</TableHead>
+                        <TableHead className="text-right">Jumlah verifikasi</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {verifierRows.map((row) => {
+                        return (
+                          <TableRow key={row.username}>
+                            <TableCell className="font-medium">{row.username}</TableCell>
+                            <TableCell className="text-right text-emerald-700">
+                              {row.count.toLocaleString("id-ID")}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                      {verifierRows.length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={2} className="py-8 text-center text-slate-500">
+                            Belum ada data verifikasi yang mencatat nama petugas di kolom Y.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+              <div>
+                <CardTitle className="text-base">Monitoring per kategori asal</CardTitle>
+                <CardDescription className="mt-1">
+                  Progres verifikasi dari status di kolom Y.
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={sheetQuery.isFetching}
+                onClick={() => void sheetQuery.refetch()}
+              >
+                <RefreshCw className={`mr-2 h-4 w-4 ${sheetQuery.isFetching ? "animate-spin" : ""}`} />
+                Perbarui
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {sheetQuery.isPending ? (
+                <LoadingState />
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Kategori Asal</TableHead>
+                        <TableHead className="text-right">Total</TableHead>
+                        <TableHead className="text-right">Terverifikasi</TableHead>
+                        <TableHead className="text-right">Belum</TableHead>
+                        <TableHead className="min-w-40">Progres</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {monitoringRows.map((row) => {
+                        const pending = row.total - row.verified;
+                        const progress = row.total ? Math.round((row.verified / row.total) * 100) : 0;
+                        return (
+                          <TableRow key={row.category}>
+                            <TableCell className="font-medium">{row.category}</TableCell>
+                            <TableCell className="text-right">{row.total.toLocaleString("id-ID")}</TableCell>
+                            <TableCell className="text-right text-emerald-700">
+                              {row.verified.toLocaleString("id-ID")}
+                            </TableCell>
+                            <TableCell className="text-right text-amber-700">
+                              {pending.toLocaleString("id-ID")}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                  <div className="h-full rounded-full bg-emerald-500" style={{ width: `${progress}%` }} />
+                                </div>
+                                <span className="w-12 text-right text-xs text-slate-600">{progress}%</span>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                      {monitoringRows.length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={5} className="py-8 text-center text-slate-500">
+                            Belum ada data untuk ditampilkan.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="rekap" className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <MetricCard
+              label="KBLI final terisi"
+              value={records.filter((record) => isVerified(record.verificationStatus) && record.finalKbliCode).length}
+            />
+            <MetricCard label="Kode KBLI unik" value={rekapRows.length} tone="sky" />
+            <MetricCard label="Belum diverifikasi" value={pendingCount} tone="amber" />
+          </div>
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+              <div>
+                <CardTitle className="text-base">Rekap hasil KBLI final</CardTitle>
+                <CardDescription className="mt-1">
+                  Ringkasan kode dan judul final dari baris yang sudah terverifikasi.
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={sheetQuery.isFetching}
+                onClick={() => void sheetQuery.refetch()}
+              >
+                <RefreshCw className={`mr-2 h-4 w-4 ${sheetQuery.isFetching ? "animate-spin" : ""}`} />
+                Perbarui
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {sheetQuery.isPending ? (
+                <LoadingState />
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Kode KBLI Final</TableHead>
+                        <TableHead>Judul KBLI Final</TableHead>
+                        <TableHead className="text-right">Jumlah usaha</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {rekapRows.map((row) => (
+                        <TableRow key={`${row.code}-${row.title}`}>
+                          <TableCell className="font-semibold">{row.code}</TableCell>
+                          <TableCell>{row.title || "—"}</TableCell>
+                          <TableCell className="text-right">{row.count.toLocaleString("id-ID")}</TableCell>
+                        </TableRow>
+                      ))}
+                      {rekapRows.length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={3} className="py-8 text-center text-slate-500">
+                            Belum ada hasil verifikasi KBLI.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function InfoField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-xl border bg-white p-3">
+      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
+      <div className="mt-1 break-words text-sm font-medium text-slate-900">{value || "—"}</div>
+    </div>
+  );
+}
+
+function ChoiceCard({
+  value,
+  selectedValue,
+  title,
+  subtitle,
+  description,
+  disabled = false,
+  tone,
+}: {
+  value: string;
+  selectedValue: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  disabled?: boolean;
+  tone: "emerald" | "sky" | "amber";
+}) {
+  const id = `kbli-choice-${value}`;
+  const selected = selectedValue === value;
+  const colors = {
+    emerald: selected ? "border-emerald-400 bg-emerald-50 ring-1 ring-emerald-200" : "hover:border-emerald-200",
+    sky: selected ? "border-sky-400 bg-sky-50 ring-1 ring-sky-200" : "hover:border-sky-200",
+    amber: selected ? "border-amber-400 bg-amber-50 ring-1 ring-amber-200" : "hover:border-amber-200",
+  };
+
+  return (
+    <Label
+      htmlFor={id}
+      className={`flex min-h-24 cursor-pointer items-start gap-3 rounded-xl border bg-white p-4 shadow-sm transition-all ${
+        colors[tone]
+      } ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+    >
+      <RadioGroupItem id={id} value={value} disabled={disabled} className="mt-1" />
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-slate-900">{title}</span>
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            {subtitle}
+          </span>
+        </span>
+        <span className="mt-2 block break-words text-sm font-normal leading-relaxed text-slate-600">
+          {description}
+        </span>
+      </span>
+    </Label>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  tone = "slate",
+}: {
+  label: string;
+  value: number;
+  tone?: "slate" | "emerald" | "amber" | "sky";
+}) {
+  const tones = {
+    slate: "border-slate-200 bg-white text-slate-900",
+    emerald: "border-emerald-200 bg-emerald-50/60 text-emerald-800",
+    amber: "border-amber-200 bg-amber-50/60 text-amber-800",
+    sky: "border-sky-200 bg-sky-50/60 text-sky-800",
+  };
+  return (
+    <Card className={tones[tone]}>
+      <CardContent className="p-4">
+        <div className="text-sm text-slate-600">{label}</div>
+        <div className="mt-1 text-2xl font-bold">{value.toLocaleString("id-ID")}</div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-600">
+      <Loader2 className="h-4 w-4 animate-spin" />
+      Memuat ringkasan terbaru...
+    </div>
+  );
+}

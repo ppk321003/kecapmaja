@@ -70,6 +70,7 @@ import VerifikasiAkhir from "./pages/sensusEkonomi2026/VerifikasiAkhir";
 import OutlierSE26 from "./pages/sensusEkonomi2026/OutlierSE26";
 import CekInfrastruktur from "./pages/sensusEkonomi2026/CekInfrastruktur";
 import NilaiTambahBruto from "./pages/sensusEkonomi2026/NilaiTambahBruto";
+import KalkulatorKBLI from "./pages/sensusEkonomi2026/KalkulatorKBLI";
 import OlahCepatMakro from "./pages/OlahCepatMakro";
 import BahanRevisiAnggaran from "./components/bahanrevisi/BahanRevisiAnggaran";
 import BookAula from "./pages/BookAula";
@@ -169,6 +170,7 @@ const App = () => (
             <Route path="/sensus-ekonomi-2026/outlier" element={<ProtectedRoute><Layout><OutlierSE26 /></Layout></ProtectedRoute>} />
             <Route path="/sensus-ekonomi-2026/cek-infrastruktur" element={<ProtectedRoute><Layout><CekInfrastruktur /></Layout></ProtectedRoute>} />
             <Route path="/sensus-ekonomi-2026/nilai-tambah-bruto" element={<ProtectedRoute><Layout><NilaiTambahBruto /></Layout></ProtectedRoute>} />
+            <Route path="/sensus-ekonomi-2026/kalkulator-kbli" element={<ProtectedRoute><Layout><KalkulatorKBLI /></Layout></ProtectedRoute>} />
             <Route path="/olah-cepat-makro" element={<ProtectedRoute><Layout><OlahCepatMakro /></Layout></ProtectedRoute>} />
             <Route path="/monitoringlapangandash" element={<ProtectedRoute><Layout><MonitoringLapanganDash /></Layout></ProtectedRoute>} />
             <Route path="/monitoringlapangan" element={<ProtectedRoute><MonitoringLapanganAccessGate /></ProtectedRoute>} />

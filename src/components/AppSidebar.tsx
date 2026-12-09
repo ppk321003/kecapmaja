@@ -110,6 +110,7 @@ const sensusEkonomiItems = [
     ],
   },
   { title: "Nilai Tambah Bruto", url: "/sensus-ekonomi-2026/nilai-tambah-bruto", icon: BarChart3 },
+  { title: "Kalkulator KBLI", url: "/sensus-ekonomi-2026/kalkulator-kbli", icon: FileCheck },
   { title: "Olah Cepat Makro", url: "/olah-cepat-makro", icon: Database },
   { title: "Verifikasi Akhir", url: "/sensus-ekonomi-2026/verifikasi-akhir", icon: FileCheck },
   { title: "Monitoring Lapangan (old)", url: "/monitoringlapangan", icon: TrendingUp, conditional: "isPPK" },
