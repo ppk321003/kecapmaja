@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
   Building2,
+  ExternalLink,
   Loader2,
   RefreshCw,
   Search,
@@ -56,6 +57,15 @@ interface KbliSheetData {
 
 const cellText = (row: string[], index: number): string =>
   String(row[index] ?? "").trim();
+
+const getSafeHttpUrl = (value: string): string | null => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+};
 
 const isVerified = (status: string): boolean =>
   status.trim().toLowerCase().startsWith(VERIFIED_PREFIX.toLowerCase());
@@ -153,6 +163,9 @@ export default function KalkulatorKBLI() {
   const selectedRecord = records.find(
     (record) => record.rowNumber === selectedRowNumber,
   ) ?? null;
+  const assignmentUrl = selectedRecord
+    ? getSafeHttpUrl(selectedRecord.assignmentId)
+    : null;
   const finalSelection = selectedRecord
     ? getFinalSelection(selectedRecord, choice, manualCode, manualTitle)
     : null;
@@ -449,6 +462,17 @@ export default function KalkulatorKBLI() {
                         <span className="block break-words text-sm font-semibold text-slate-700 sm:text-base">
                           {selectedRecord.commercialName || "Nama komersial tidak tersedia"}
                         </span>
+                        {assignmentUrl && (
+                          <a
+                            href={assignmentUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-sm font-medium text-sky-700 hover:text-sky-900 hover:underline"
+                          >
+                            Buka link assignment
+                            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                          </a>
+                        )}
                       </CardDescription>
                     </div>
                   </div>
