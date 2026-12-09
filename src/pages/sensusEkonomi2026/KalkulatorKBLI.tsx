@@ -297,11 +297,11 @@ export default function KalkulatorKBLI() {
       const savedRowNumber = selectedRecord.rowNumber;
       setSelectedRowNumber(null);
       setChoice("keep");
-      await sheetQuery.refetch();
       toast({
         title: "Verifikasi tersimpan",
-        description: `Baris ${savedRowNumber} diperbarui oleh ${user.username}.`,
+        description: `Baris ${savedRowNumber} diperbarui oleh ${user.username}. Memuat sampel berikutnya.`,
       });
+      await pickRandomSample();
     } catch (error) {
       toast({
         title: "Gagal menyimpan verifikasi",
