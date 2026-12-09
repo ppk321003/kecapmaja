@@ -449,15 +449,8 @@ export default function KalkulatorKBLI() {
                         <span className="block break-words text-sm font-semibold text-slate-700 sm:text-base">
                           {selectedRecord.commercialName || "Nama komersial tidak tersedia"}
                         </span>
-                        <span className="block break-all text-xs text-slate-500">
-                          Assignment {selectedRecord.assignmentId || "—"}
-                        </span>
                       </CardDescription>
                     </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <Badge variant="outline">Kategori {selectedRecord.originalCategory || "—"}</Badge>
-                    <Badge variant="secondary">Baris {selectedRecord.rowNumber}</Badge>
                   </div>
                 </div>
               </CardHeader>
