@@ -8,7 +8,7 @@ Jika tidak ada baris konversi yang mencakup bulan yang dipilih, data `MASTER.ORG
 
 Pengguna memilih predikat kinerja; AK periode dan total kumulatif dihitung otomatis dan tidak dapat diedit. Kolom Nilai SKP tidak lagi ditampilkan atau diminta. Kolom `Nilai_SKP` lama tetap dipertahankan pada header riwayat agar rekaman terdahulu tetap kompatibel, tetapi rekaman baru mengosongkannya.
 
-Saat membuat dokumen, `Tanggal Lahir` dan `Jenis Kelamin` diturunkan dari NIP 18 digit; spasi pemisah pada tampilan NIP diabaikan. Delapan digit pertama harus berupa tanggal kalender yang valid, dan digit ke-15 `1` berarti `Laki-laki` sedangkan `2` berarti `Perempuan`. Jika NIP tidak valid untuk derivasi, nilai yang sudah tersimpan tetap digunakan.
+Saat menyimpan PAK bulanan, `Tanggal Lahir` dan `Jenis Kelamin` otomatis diturunkan dari NIP 18 digit; spasi pemisah pada tampilan NIP diabaikan. Delapan digit pertama harus berupa tanggal kalender yang valid, dan digit ke-15 `1` berarti `Laki-laki` sedangkan `2` berarti `Perempuan`. Jika NIP tidak valid untuk derivasi, nilai identitas dari sumber tetap digunakan. Apps Script juga menerapkan derivasi yang sama saat membuat dokumen, termasuk untuk draft lama.
 
 Periode berstatus `Generated` dapat dibuat ulang. Saat proses ulang dimulai, tautan dokumen lama tetap disimpan; setelah dokumen baru berhasil dibuat, riwayat mengganti tautan dengan URL dokumen terbaru. Dokumen akhir tahun yang telah berstatus `Generated` tidak dibuat ulang saat sistem melengkapi tahun-tahun yang terlewat. Edge Function mengirim revisi pembuatan unik ke Apps Script agar permintaan ulang menghasilkan file baru, sedangkan retry pada revisi yang sama tetap idempoten.
 

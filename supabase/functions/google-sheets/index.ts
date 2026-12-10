@@ -763,6 +763,20 @@ function parsePakDate(value: unknown): PakDate | null {
   };
 }
 
+function getKarierkuNipIdentity(nip: unknown): { tanggalLahir: string; jenisKelamin: string } | null {
+  const value = String(nip ?? '').replace(/\s/g, '');
+  if (!/^\d{18}$/.test(value)) return null;
+
+  const birthDate = parsePakDate(`${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`);
+  const genderCode = value.charAt(14);
+  if (!birthDate || (genderCode !== '1' && genderCode !== '2')) return null;
+
+  return {
+    tanggalLahir: birthDate.iso,
+    jenisKelamin: genderCode === '1' ? 'Laki-laki' : 'Perempuan',
+  };
+}
+
 function firstPakMonthAfterMasterDate(date: PakDate): { year: number; month: number } {
   let year = date.year;
   let month = date.day <= 2 ? date.month : date.month + 1;
@@ -1818,6 +1832,7 @@ serve(async (req: Request) => {
           Date.now(),
           Number.isFinite(previousUpdateTime) ? previousUpdateTime + 1 : 0,
         )).toISOString();
+        const nipIdentity = getKarierkuNipIdentity(nip);
         const record: Record<string, unknown> = {
           Key: historyKey,
           Tahun: targetYear,
@@ -1831,8 +1846,8 @@ serve(async (req: Request) => {
           Source_Semester: sourceSemester,
           Nomor_Karpeg: sourceKarpeg,
           Tempat_Lahir: sourceTempatLahir,
-          Tanggal_Lahir: sourceTanggalLahir,
-          Jenis_Kelamin: sourceJenisKelamin,
+          Tanggal_Lahir: nipIdentity?.tanggalLahir ?? sourceTanggalLahir,
+          Jenis_Kelamin: nipIdentity?.jenisKelamin ?? sourceJenisKelamin,
           Pangkat: sourcePangkat,
           Golongan: grade,
           TMT_Pangkat: sourceTmtPangkat,
