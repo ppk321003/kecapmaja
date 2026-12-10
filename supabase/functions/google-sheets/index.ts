@@ -1463,6 +1463,7 @@ serve(async (req: Request) => {
         const index = getHeaderIndex(masterHeaders, ...names);
         return employeeRow[index >= 0 ? index : fallback];
       };
+      const masterTmtPangkat = employeeRow[17] ?? '';
       const masterTmtJabatan = employeeRow[16] ?? '';
       const masterJob = String(masterColumn(4, 'Jabatan') ?? '').trim();
       const masterGrade = String(masterColumn(6, 'Golongan', 'Gol.Akhir') ?? '').trim();
@@ -1498,7 +1499,7 @@ serve(async (req: Request) => {
         Kategori: masterCategory,
         AK_Kumulatif: masterAk ?? 0,
         Master_Snapshot_Date: masterSnapshot?.iso ?? '',
-        TMT_Pangkat: masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? '',
+        TMT_Pangkat: masterTmtPangkat,
         TMT_Jabatan: masterTmtJabatan,
         TMT_PNS: tmtPns,
         Nomor_Karpeg: masterColumn(15, 'Karpeg', 'Nomor Karpeg') ?? '',
@@ -1508,14 +1509,14 @@ serve(async (req: Request) => {
           masterCategory,
           masterJob,
           tmtPns,
-          String(masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? ''),
+          String(masterTmtPangkat),
         ),
         Kebutuhan_Jabatan_AK: getKarierkuKebutuhanJabatan(
           masterJob,
           masterCategory,
           masterGrade,
           tmtPns,
-          String(masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? ''),
+          String(masterTmtPangkat),
         ),
         fallbackError: masterFallbackError,
         ...(!masterSnapshot || !masterFirstPakMonth
@@ -1601,7 +1602,7 @@ serve(async (req: Request) => {
         let sourceTanggalLahir: unknown = '';
         let sourceJenisKelamin: unknown = '';
         let sourcePangkat: unknown = masterSource.Pangkat;
-        let sourceTmtPangkat: unknown = masterSource.TMT_Pangkat;
+        let sourceTmtPangkat: unknown = masterTmtPangkat;
         let sourceTmtJabatan: unknown = masterTmtJabatan;
         let masterSnapshotDate = '';
         let masterFirstPakMonth: { year: number; month: number } | null = null;
@@ -1693,7 +1694,6 @@ serve(async (req: Request) => {
           sourceTanggalLahir = getSheetValue(sourceHeaders, sourceRow, 'Tanggal Lahir');
           sourceJenisKelamin = getSheetValue(sourceHeaders, sourceRow, 'Jenis Kelamin');
           sourcePangkat = getSheetValue(sourceHeaders, sourceRow, 'Pangkat');
-          sourceTmtPangkat = getSheetValue(sourceHeaders, sourceRow, 'TMT Pangkat');
         } else {
           const conversionCoversMonth = (checkYear: number, checkMonth: number) => sourceRecords.some((record) => {
             const recordYear = parsePakNumber(record.Tahun);

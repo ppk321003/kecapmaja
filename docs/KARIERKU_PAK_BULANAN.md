@@ -12,6 +12,8 @@ Saat menyimpan PAK bulanan, `Tanggal Lahir` dan `Jenis Kelamin` otomatis diturun
 
 `TMT Jabatan` pada PAK bulanan selalu dibaca dari `MASTER.ORGANIK` kolom Q (`tmtJabatan`), termasuk saat sumber AK yang dipilih adalah konversi.
 
+`TMT Pangkat` pada PAK bulanan selalu dibaca dari `MASTER.ORGANIK` kolom R (`tmtPangkat`), termasuk saat sumber AK yang dipilih adalah konversi.
+
 Periode berstatus `Generated` dapat dibuat ulang. Saat proses ulang dimulai, tautan dokumen lama tetap disimpan; setelah dokumen baru berhasil dibuat, riwayat mengganti tautan dengan URL dokumen terbaru. Dokumen akhir tahun yang telah berstatus `Generated` tidak dibuat ulang saat sistem melengkapi tahun-tahun yang terlewat. Edge Function mengirim revisi pembuatan unik ke Apps Script agar permintaan ulang menghasilkan file baru, sedangkan retry pada revisi yang sama tetap idempoten.
 
 Dropdown Bulan PAK hanya menampilkan bulan yang sudah selesai. Bulan berjalan dan bulan mendatang tidak dapat dipilih; jika belum ada bulan selesai pada tahun berjalan, pilih tahun sebelumnya.
