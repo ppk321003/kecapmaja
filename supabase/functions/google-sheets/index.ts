@@ -1463,8 +1463,10 @@ serve(async (req: Request) => {
         const index = getHeaderIndex(masterHeaders, ...names);
         return employeeRow[index >= 0 ? index : fallback];
       };
-      const masterTmtPangkat = employeeRow[17] ?? '';
-      const masterTmtJabatan = employeeRow[16] ?? '';
+      const masterTmtPangkatValue = employeeRow[17] ?? '';
+      const masterTmtJabatanValue = employeeRow[16] ?? '';
+      const masterTmtPangkat = parsePakDate(masterTmtPangkatValue)?.iso ?? masterTmtPangkatValue;
+      const masterTmtJabatan = parsePakDate(masterTmtJabatanValue)?.iso ?? masterTmtJabatanValue;
       const masterJob = String(masterColumn(4, 'Jabatan') ?? '').trim();
       const masterGrade = String(masterColumn(6, 'Golongan', 'Gol.Akhir') ?? '').trim();
       const masterCategoryValue = String(masterColumn(11, 'Kategori', 'Kategori Jabatan') ?? '').trim();
