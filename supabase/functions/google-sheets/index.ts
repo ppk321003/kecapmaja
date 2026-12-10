@@ -1463,6 +1463,7 @@ serve(async (req: Request) => {
         const index = getHeaderIndex(masterHeaders, ...names);
         return employeeRow[index >= 0 ? index : fallback];
       };
+      const masterTmtJabatan = employeeRow[16] ?? '';
       const masterJob = String(masterColumn(4, 'Jabatan') ?? '').trim();
       const masterGrade = String(masterColumn(6, 'Golongan', 'Gol.Akhir') ?? '').trim();
       const masterCategoryValue = String(masterColumn(11, 'Kategori', 'Kategori Jabatan') ?? '').trim();
@@ -1498,7 +1499,7 @@ serve(async (req: Request) => {
         AK_Kumulatif: masterAk ?? 0,
         Master_Snapshot_Date: masterSnapshot?.iso ?? '',
         TMT_Pangkat: masterColumn(17, 'TMT Pangkat', 'TMT_Pangkat') ?? '',
-        TMT_Jabatan: masterColumn(16, 'TMT Jabatan', 'TMT_Jabatan') ?? '',
+        TMT_Jabatan: masterTmtJabatan,
         TMT_PNS: tmtPns,
         Nomor_Karpeg: masterColumn(15, 'Karpeg', 'Nomor Karpeg') ?? '',
         Tempat_Lahir: masterColumn(14, 'Tempat Lahir') ?? '',
@@ -1601,7 +1602,7 @@ serve(async (req: Request) => {
         let sourceJenisKelamin: unknown = '';
         let sourcePangkat: unknown = masterSource.Pangkat;
         let sourceTmtPangkat: unknown = masterSource.TMT_Pangkat;
-        let sourceTmtJabatan: unknown = masterSource.TMT_Jabatan;
+        let sourceTmtJabatan: unknown = masterTmtJabatan;
         let masterSnapshotDate = '';
         let masterFirstPakMonth: { year: number; month: number } | null = null;
 
@@ -1693,7 +1694,6 @@ serve(async (req: Request) => {
           sourceJenisKelamin = getSheetValue(sourceHeaders, sourceRow, 'Jenis Kelamin');
           sourcePangkat = getSheetValue(sourceHeaders, sourceRow, 'Pangkat');
           sourceTmtPangkat = getSheetValue(sourceHeaders, sourceRow, 'TMT Pangkat');
-          sourceTmtJabatan = getSheetValue(sourceHeaders, sourceRow, 'TMT Jabatan');
         } else {
           const conversionCoversMonth = (checkYear: number, checkMonth: number) => sourceRecords.some((record) => {
             const recordYear = parsePakNumber(record.Tahun);
