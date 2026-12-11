@@ -930,7 +930,8 @@ function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
     if (!dataByPeriode[periodeKey]) {
       const bulanIdx = bulanMap[namaBulan] ?? 0;
       const bulanNum = ("0" + (bulanIdx + 1)).slice(-2);
-      const awalBulan = new Date(parseInt(tahun), bulanIdx, 1);
+      const awalBulan = new Date(parseInt(tahun), bulanIdx, 1, 12, 0, 0);
+      const awalBulanText = `1 ${namaBulan} ${tahun}`;
       const akhirBulan = new Date(parseInt(tahun), bulanIdx + 1, 0);
 
       const getPreviousWorkday = date => { 
@@ -945,6 +946,7 @@ function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
         tahun: tahun,
         bulanNum: bulanNum,
         awalBulan: awalBulan,
+        awalBulanText: awalBulanText,
         akhirBulan: akhirBulan,
         tglSPK: tglSPK,
         petugasMap: new Map(),
@@ -973,7 +975,7 @@ function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
           hari: namaHari[periodeData.tglSPK.getDay()],
           tanggal: formatTanggalSPK(periodeData.tglSPK),
           tanggalSingkat: formatTanggalIndo(periodeData.tglSPK),
-          awalBulan: formatTanggalIndo(periodeData.awalBulan),
+          awalBulan: periodeData.awalBulanText,
           akhirBulan: formatTanggalIndo(periodeData.akhirBulan),
           fungsi: [], 
           nilai: 0,
