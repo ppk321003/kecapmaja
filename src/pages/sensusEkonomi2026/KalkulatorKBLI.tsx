@@ -28,6 +28,29 @@ const SHEET_NAME = "Sheet1";
 const SHEET_RANGE = `'${SHEET_NAME}'!A1:AA`;
 const EXPECTED_FINAL_HEADERS = ["KBLI Final", "Judul KBLI Final"] as const;
 const VERIFIED_PREFIX = "Terverifikasi - ";
+const KBLI_SECTION_RANGES = [
+  { start: 1, end: 3, section: "A" },
+  { start: 5, end: 9, section: "B" },
+  { start: 10, end: 33, section: "C" },
+  { start: 35, end: 35, section: "D" },
+  { start: 36, end: 39, section: "E" },
+  { start: 41, end: 43, section: "F" },
+  { start: 45, end: 47, section: "G" },
+  { start: 49, end: 53, section: "H" },
+  { start: 55, end: 56, section: "I" },
+  { start: 58, end: 63, section: "J" },
+  { start: 64, end: 66, section: "K" },
+  { start: 68, end: 68, section: "L" },
+  { start: 69, end: 75, section: "M" },
+  { start: 77, end: 82, section: "N" },
+  { start: 84, end: 84, section: "O" },
+  { start: 85, end: 85, section: "P" },
+  { start: 86, end: 88, section: "Q" },
+  { start: 90, end: 93, section: "R" },
+  { start: 94, end: 96, section: "S" },
+  { start: 97, end: 98, section: "T" },
+  { start: 99, end: 99, section: "U" },
+] as const;
 
 interface KbliSuggestion {
   code: string;
@@ -69,6 +92,16 @@ const getSafeHttpUrl = (value: string): string | null => {
 
 const isVerified = (status: string): boolean =>
   status.trim().toLowerCase().startsWith(VERIFIED_PREFIX.toLowerCase());
+
+const getKbliSection = (code: string): string | null => {
+  const digits = code.replace(/\D/g, "");
+  if (digits.length < 2) return null;
+
+  const division = Number(digits.slice(0, 2));
+  return KBLI_SECTION_RANGES.find(
+    (range) => division >= range.start && division <= range.end,
+  )?.section ?? null;
+};
 
 const shuffleRecords = (records: KbliRecord[]): KbliRecord[] => {
   const shuffled = [...records];
@@ -314,28 +347,74 @@ export default function KalkulatorKBLI() {
   };
 
   const monitoringRows = useMemo(() => {
-    const byCategory = new Map<string, { category: string; total: number; verified: number }>();
+    const byCategory = new Map<string, {
+      category: string;
+      total: number;
+      verified: number;
+      categoryKept: number;
+      categoryChanged: number;
+    }>();
     for (const record of records) {
       const category = record.originalCategory || "Tidak diketahui";
-      const current = byCategory.get(category) ?? { category, total: 0, verified: 0 };
+      const current = byCategory.get(category) ?? {
+        category,
+        total: 0,
+        verified: 0,
+        categoryKept: 0,
+        categoryChanged: 0,
+      };
       current.total += 1;
-      if (isVerified(record.verificationStatus)) current.verified += 1;
+      if (isVerified(record.verificationStatus)) {
+        current.verified += 1;
+        const sourceCategory = category.trim().toUpperCase();
+        const destinationCategory = getKbliSection(record.finalKbliCode);
+        const sourceCategoryIsKnown = KBLI_SECTION_RANGES.some(
+          (range) => range.section === sourceCategory,
+        );
+
+        if (sourceCategoryIsKnown && destinationCategory) {
+          if (sourceCategory === destinationCategory) current.categoryKept += 1;
+          else current.categoryChanged += 1;
+        }
+      }
       byCategory.set(category, current);
     }
     return [...byCategory.values()].sort((a, b) => a.category.localeCompare(b.category, "id"));
   }, [records]);
 
+  const verifierCategories = useMemo(() => {
+    const categories = new Set(
+      records.map((record) => record.originalCategory.trim().toUpperCase() || "Tidak diketahui"),
+    );
+    return [...categories].sort((a, b) => {
+      if (a === "Tidak diketahui") return 1;
+      if (b === "Tidak diketahui") return -1;
+      return a.localeCompare(b, "id");
+    });
+  }, [records]);
+
   const verifierRows = useMemo(() => {
-    const byVerifier = new Map<string, number>();
+    const byVerifier = new Map<string, {
+      username: string;
+      count: number;
+      categoryCounts: Map<string, number>;
+    }>();
     for (const record of records) {
       if (!isVerified(record.verificationStatus)) continue;
       const verifier = record.verificationStatus
         .slice(VERIFIED_PREFIX.length)
         .trim() || "Nama tidak tercatat";
-      byVerifier.set(verifier, (byVerifier.get(verifier) ?? 0) + 1);
+      const category = record.originalCategory.trim().toUpperCase() || "Tidak diketahui";
+      const current = byVerifier.get(verifier) ?? {
+        username: verifier,
+        count: 0,
+        categoryCounts: new Map<string, number>(),
+      };
+      current.count += 1;
+      current.categoryCounts.set(category, (current.categoryCounts.get(category) ?? 0) + 1);
+      byVerifier.set(verifier, current);
     }
-    return [...byVerifier.entries()]
-      .map(([username, count]) => ({ username, count }))
+    return [...byVerifier.values()]
       .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username, "id"));
   }, [records]);
 
@@ -618,34 +697,54 @@ export default function KalkulatorKBLI() {
             <MetricCard label="Belum diverifikasi" value={pendingCount} tone="amber" />
             <MetricCard label="Petugas verifikator" value={verifierRows.length} tone="sky" />
           </div>
-          <Card className="border-slate-200 shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-base">Monitoring per petugas</CardTitle>
+          <Card className="overflow-hidden border-slate-200 shadow-sm">
+            <CardHeader className="space-y-1 border-b bg-gradient-to-r from-sky-50 via-white to-white">
+              <CardTitle className="text-lg font-semibold text-slate-900">Monitoring per petugas</CardTitle>
+              <CardDescription>Jumlah verifikasi setiap petugas berdasarkan kategori asal.</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-0">
               {sheetQuery.isPending ? (
                 <LoadingState />
               ) : (
                 <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Petugas verifikator</TableHead>
-                        <TableHead className="text-right">Jumlah verifikasi</TableHead>
+                  <Table className="border-collapse">
+                    <TableHeader className="bg-slate-100">
+                      <TableRow className="bg-slate-100 hover:bg-slate-100">
+                        <TableHead className="border border-slate-300 bg-slate-100 py-3 text-xs font-bold tracking-wide text-slate-800">
+                          Petugas verifikator
+                        </TableHead>
+                        <TableHead className="w-20 min-w-20 max-w-20 whitespace-normal break-words border border-slate-300 bg-slate-100 px-2 py-3 text-center text-xs font-bold leading-tight tracking-wide text-slate-800">
+                          Jumlah verifikasi
+                        </TableHead>
+                        {verifierCategories.map((category) => (
+                          <TableHead
+                            key={category}
+                            className="w-20 min-w-20 max-w-20 whitespace-normal break-words border border-slate-300 bg-slate-100 px-2 py-3 text-center text-xs font-bold leading-tight tracking-wide text-slate-800"
+                          >
+                            {category}
+                          </TableHead>
+                        ))}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {verifierRows.map((row) => (
-                        <TableRow key={row.username}>
-                          <TableCell className="font-medium">{row.username}</TableCell>
-                          <TableCell className="text-right text-emerald-700">
+                        <TableRow key={row.username} className="odd:bg-white even:bg-slate-50 hover:bg-sky-50">
+                          <TableCell className="border border-slate-200 font-semibold text-slate-800">
+                            {row.username}
+                          </TableCell>
+                          <TableCell className="w-20 min-w-20 max-w-20 border border-slate-200 bg-emerald-50/50 text-right font-semibold text-emerald-700">
                             {row.count.toLocaleString("id-ID")}
                           </TableCell>
+                          {verifierCategories.map((category) => (
+                            <TableCell key={category} className="w-20 min-w-20 max-w-20 border border-slate-200 text-right tabular-nums text-slate-700">
+                              {(row.categoryCounts.get(category) ?? 0).toLocaleString("id-ID")}
+                            </TableCell>
+                          ))}
                         </TableRow>
                       ))}
                       {verifierRows.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={2} className="py-8 text-center text-slate-500">
+                          <TableCell colSpan={2 + verifierCategories.length} className="py-8 text-center text-slate-500">
                             Belum ada data verifikasi yang mencatat nama petugas di kolom Y.
                           </TableCell>
                         </TableRow>
@@ -656,13 +755,10 @@ export default function KalkulatorKBLI() {
               )}
             </CardContent>
           </Card>
-          <Card className="border-slate-200 shadow-sm">
-            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+          <Card className="overflow-hidden border-slate-200 shadow-sm">
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 border-b bg-gradient-to-r from-sky-50 via-white to-white">
               <div>
-                <CardTitle className="text-base">Monitoring per kategori asal</CardTitle>
-                <CardDescription className="mt-1">
-                  Progres verifikasi dari status di kolom Y.
-                </CardDescription>
+                <CardTitle className="text-lg font-semibold text-slate-900">Monitoring per kategori asal</CardTitle>
               </div>
               <Button
                 type="button"
@@ -675,19 +771,35 @@ export default function KalkulatorKBLI() {
                 Perbarui
               </Button>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-0">
               {sheetQuery.isPending ? (
                 <LoadingState />
               ) : (
                 <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Kategori Asal</TableHead>
-                        <TableHead className="text-right">Total</TableHead>
-                        <TableHead className="text-right">Terverifikasi</TableHead>
-                        <TableHead className="text-right">Belum</TableHead>
-                        <TableHead className="min-w-40">Progres</TableHead>
+                  <Table className="border-collapse">
+                    <TableHeader className="bg-slate-100">
+                      <TableRow className="bg-slate-100 hover:bg-slate-100">
+                        <TableHead className="border border-slate-300 bg-slate-100 py-3 text-xs font-bold tracking-wide text-slate-800">
+                          Kategori Asal
+                        </TableHead>
+                        <TableHead className="border border-slate-300 bg-slate-100 py-3 text-right text-xs font-bold tracking-wide text-slate-800">
+                          Total
+                        </TableHead>
+                        <TableHead className="border border-slate-300 bg-slate-100 py-3 text-right text-xs font-bold tracking-wide text-slate-800">
+                          Terverifikasi
+                        </TableHead>
+                        <TableHead className="min-w-32 border border-slate-300 bg-slate-100 py-3 text-right text-xs font-bold tracking-wide text-slate-800">
+                          Kategori Tetap
+                        </TableHead>
+                        <TableHead className="min-w-32 border border-slate-300 bg-slate-100 py-3 text-right text-xs font-bold tracking-wide text-slate-800">
+                          Kategori Berubah
+                        </TableHead>
+                        <TableHead className="border border-slate-300 bg-slate-100 py-3 text-right text-xs font-bold tracking-wide text-slate-800">
+                          Belum
+                        </TableHead>
+                        <TableHead className="min-w-40 border border-slate-300 bg-slate-100 py-3 text-xs font-bold tracking-wide text-slate-800">
+                          Progres
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -695,16 +807,26 @@ export default function KalkulatorKBLI() {
                         const pending = row.total - row.verified;
                         const progress = row.total ? Math.round((row.verified / row.total) * 100) : 0;
                         return (
-                          <TableRow key={row.category}>
-                            <TableCell className="font-medium">{row.category}</TableCell>
-                            <TableCell className="text-right">{row.total.toLocaleString("id-ID")}</TableCell>
-                            <TableCell className="text-right text-emerald-700">
+                          <TableRow key={row.category} className="odd:bg-white even:bg-slate-50 hover:bg-sky-50">
+                            <TableCell className="border border-slate-200 font-semibold text-slate-800">
+                              {row.category}
+                            </TableCell>
+                            <TableCell className="border border-slate-200 text-right tabular-nums">
+                              {row.total.toLocaleString("id-ID")}
+                            </TableCell>
+                            <TableCell className="border border-slate-200 bg-emerald-50/50 text-right font-semibold tabular-nums text-emerald-700">
                               {row.verified.toLocaleString("id-ID")}
                             </TableCell>
-                            <TableCell className="text-right text-amber-700">
+                            <TableCell className="border border-slate-200 text-right tabular-nums text-emerald-700">
+                              {row.categoryKept.toLocaleString("id-ID")}
+                            </TableCell>
+                            <TableCell className="border border-slate-200 text-right tabular-nums text-amber-700">
+                              {row.categoryChanged.toLocaleString("id-ID")}
+                            </TableCell>
+                            <TableCell className="border border-slate-200 text-right tabular-nums text-amber-700">
                               {pending.toLocaleString("id-ID")}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="border border-slate-200">
                               <div className="flex items-center gap-2">
                                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
                                   <div className="h-full rounded-full bg-emerald-500" style={{ width: `${progress}%` }} />
@@ -717,7 +839,7 @@ export default function KalkulatorKBLI() {
                       })}
                       {monitoringRows.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={5} className="py-8 text-center text-slate-500">
+                          <TableCell colSpan={7} className="py-8 text-center text-slate-500">
                             Belum ada data untuk ditampilkan.
                           </TableCell>
                         </TableRow>
