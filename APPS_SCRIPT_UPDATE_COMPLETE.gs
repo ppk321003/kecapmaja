@@ -166,8 +166,8 @@ function doGet(e) {
       }));
     } else {
       // Default: Generate SPK & BAST
-      Logger.log("🚀 STARTING GENERATION (default action)");
-      MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK();
+      Logger.log(`🚀 STARTING GENERATION for periode: "${periode || 'ALL'}"`);
+      MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e);
       Logger.log("✅ GENERATION COMPLETED");
       return HtmlService.createHtmlOutput(JSON.stringify({
         success: true,
@@ -702,6 +702,7 @@ function cleanupAfterCompletion() {
   props.deleteProperty("batchIndex");
   props.deleteProperty("currentPeriode");
   props.deleteProperty("lastUrut");
+  props.deleteProperty("requestedPeriode");
   
   const allProperties = props.getProperties();
   Object.keys(allProperties).forEach(key => {
@@ -720,7 +721,11 @@ function cleanupAfterCompletion() {
 function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
   const startTime = new Date();
   const executionId = Utilities.getUuid().substring(0, 8);
+  const requestedPeriode = e && e.parameter && e.parameter.periode
+    ? normalizePeriode(e.parameter.periode)
+    : "";
   Logger.log(`⏰ [${executionId}] Memulai eksekusi dengan REALISASI dari spreadsheet utama...`);
+  Logger.log(`🎯 [${executionId}] Requested periode: "${requestedPeriode || 'ALL'}"`);
   
   const spreadsheetId = getConfigSpreadsheetId();
   Logger.log(`   Using spreadsheet ID: ${spreadsheetId.substring(0, 20)}...`);
@@ -781,12 +786,17 @@ function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
     currentPeriode = props.getProperty("currentPeriode") || "";
     Logger.log(`🔍 [${executionId}] Loaded state: batchIndex=${batchIndex}, lastUrut=${lastUrut}, periode=${currentPeriode}`);
   } else {
+    deleteAllTriggers();
     props.deleteProperty("batchIndex");
     props.deleteProperty("currentPeriode");
     props.deleteProperty("lastUrut");
+    props.deleteProperty("requestedPeriode");
     batchIndex = 0;
     lastUrut = 0;
-    currentPeriode = "";
+    currentPeriode = requestedPeriode;
+    if (requestedPeriode) {
+      props.setProperty("requestedPeriode", requestedPeriode);
+    }
     Logger.log(`🔁 [${executionId}] Manual execution - reset state`);
   }
 
@@ -1022,6 +1032,7 @@ function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
   if (!currentPeriodeData) {
     Logger.log(`❌ [${executionId}] Periode ${currentPeriode} not found.`);
     lock.releaseLock();
+    cleanupAfterCompletion();
     return;
   }
 
@@ -1082,6 +1093,13 @@ function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
       Logger.log(`⚠️ Status error: ${err}`);
     }
     
+    if (props.getProperty("requestedPeriode")) {
+      Logger.log(`🎯 Selected periode complete: ${currentPeriode}`);
+      lock.releaseLock();
+      cleanupAfterCompletion();
+      return;
+    }
+
     const currentIndex = semuaPeriode.indexOf(currentPeriode);
     const nextIndex = currentIndex + 1;
     
@@ -1373,6 +1391,13 @@ function MailMergeSPK_Gabungan_PreserveFormat_v20_OKSD_NIK(e) {
     }
     
     props.deleteProperty(processedPetugasKey);
+
+    if (props.getProperty("requestedPeriode")) {
+      Logger.log(`🎯 Selected periode complete: ${currentPeriode}`);
+      lock.releaseLock();
+      cleanupAfterCompletion();
+      return;
+    }
     
     const currentIndex = semuaPeriode.indexOf(currentPeriode);
     const nextIndex = currentIndex + 1;
