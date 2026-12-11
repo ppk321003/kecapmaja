@@ -52,6 +52,7 @@ import ManajemenPulsa from "./pages/ManajemenPulsa";
 import NotFound from "./pages/NotFound";
 import UsulanPencairan from "./pages/UsulanPencairan";
 import UserManagement from "./pages/UserManagement";
+import GantiPassword from "./pages/GantiPassword";
 import Sikostik28 from "./pages/Sikostik28";
 import CetakKuitansi from "./pages/CetakKuitansi";
 import BuatKuitansi from "./pages/BuatKuitansi";
@@ -150,6 +151,7 @@ const App = () => (
             <Route path="/linkers" element={<ProtectedRoute><Layout><Linkers /></Layout></ProtectedRoute>} />
             <Route path="/monitoring-pulsa" element={<ProtectedRoute><Layout><ManajemenPulsa /></Layout></ProtectedRoute>} />
             <Route path="/user-management" element={<ProtectedRoute><Layout><UserManagement /></Layout></ProtectedRoute>} />
+            <Route path="/ganti-password" element={<ProtectedRoute><Layout><GantiPassword /></Layout></ProtectedRoute>} />
             <Route path="/sikostik28" element={<ProtectedRoute><Layout><Sikostik28 /></Layout></ProtectedRoute>} />
             <Route path="/cetak-kuitansi" element={<ProtectedRoute><Layout><CetakKuitansi /></Layout></ProtectedRoute>} />
             <Route path="/buat-kuitansi" element={<ProtectedRoute><Layout><BuatKuitansi /></Layout></ProtectedRoute>} />

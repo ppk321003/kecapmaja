@@ -13,6 +13,7 @@ interface User {
 interface AuthContextType {
   user: User | null;
   login: (username: string, password: string) => Promise<boolean>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<"updated" | "invalid-current-password">;
   logout: () => void;
   isAuthenticated: boolean;
   isLoading: boolean;
@@ -234,10 +235,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<"updated" | "invalid-current-password"> => {
+    if (!user) throw new Error("Sesi pengguna tidak ditemukan");
+
+    const { values } = await readSheetValues({
+      spreadsheetId: USERS_SPREADSHEET_ID,
+      range: "user!A:F",
+    });
+    const currentUserRow = (values || [])
+      .slice(1)
+      .map((row, index) => ({
+        rowIndex: index + 2,
+        username: row[0]?.trim() || "",
+        password: row[1]?.trim() || "",
+      }))
+      .find(
+        (row) =>
+          row.username.toLowerCase() === user.username.toLowerCase() &&
+          row.password === currentPassword,
+      );
+
+    if (!currentUserRow) return "invalid-current-password";
+
+    const { error } = await supabase.functions.invoke("google-sheets", {
+      body: {
+        spreadsheetId: USERS_SPREADSHEET_ID,
+        operation: "update",
+        range: `user!B${currentUserRow.rowIndex}`,
+        values: [[newPassword]],
+      },
+    });
+    if (error) throw error;
+
+    return "updated";
+  };
+
   // logout is now defined above with useCallback
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, isAuthenticated: !!user, isLoading }}>
+    <AuthContext.Provider value={{ user, login, changePassword, logout, isAuthenticated: !!user, isLoading }}>
       {children}
     </AuthContext.Provider>
   );
