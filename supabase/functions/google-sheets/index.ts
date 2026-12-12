@@ -13,7 +13,7 @@ const corsHeaders = {
 
 interface SheetOperation {
   spreadsheetId: string;
-  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'karierku-authenticate' | 'karierku-pak-monthly' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc';
+  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'karierku-authenticate' | 'karierku-pak-monthly' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc' | 'siap-meeting';
   range?: string;
   values?: any[][];
   rowIndex?: number;
@@ -37,7 +37,8 @@ interface SheetOperation {
   updates?: Array<{ range: string; values: any[][] }>;
   module?: 'sitatan';
   satker?: string;
-  action?: 'list' | 'save' | 'backfill-save' | 'generate';
+  action?: 'list' | 'save' | 'delete' | 'backfill-save' | 'generate' | 'ensure-database';
+  payload?: Record<string, unknown>;
   nip?: string;
   sourceRowIndex?: number;
   sourceType?: 'conversion' | 'master';
@@ -1187,6 +1188,7 @@ serve(async (req: Request) => {
       backfillForMonth,
       predikatKinerja,
       key,
+      payload,
     }: SheetOperation = body;
     
     // Health check endpoint - no credentials needed
@@ -1209,11 +1211,73 @@ serve(async (req: Request) => {
       });
     }
     
-    if (!spreadsheetId && operation !== 'sitatan-authenticate' && operation !== 'karierku-authenticate') {
+    if (!spreadsheetId
+      && operation !== 'sitatan-authenticate'
+      && operation !== 'karierku-authenticate'
+      && !(operation === 'siap-meeting' && action === 'ensure-database')) {
       return new Response(JSON.stringify({ error: 'Missing required field: spreadsheetId' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
+    }
+
+    if (operation === 'siap-meeting') {
+      if (!satker?.trim() || !action) {
+        return new Response(JSON.stringify({ error: 'Satker dan aksi Siap Meeting wajib diisi.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const appsScriptUrl = Deno.env.get('SIAP_MEETING_APPS_SCRIPT_URL')?.trim() ?? '';
+      const sharedToken = Deno.env.get('SIAP_MEETING_GAS_TOKEN') ?? '';
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(appsScriptUrl) || !sharedToken) {
+        return new Response(JSON.stringify({
+          error: 'Integrasi Siap Meeting belum dikonfigurasi. Publikasikan Web App Google Apps Script dan atur URL serta token integrasi.',
+        }), {
+          status: 503,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      try {
+        const appsScriptResponse = await fetch(appsScriptUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: sharedToken,
+            action,
+            satker: satker.trim(),
+            databaseSheetId: spreadsheetId,
+            payload: payload || {},
+          }),
+          redirect: 'follow',
+        });
+        const text = await appsScriptResponse.text();
+        let result: Record<string, unknown> | null = null;
+        try {
+          const parsed: unknown = JSON.parse(text);
+          if (isRecord(parsed)) result = parsed;
+        } catch {
+          result = null;
+        }
+        if (!appsScriptResponse.ok || !result || result.error) {
+          throw new Error(typeof result?.error === 'string'
+            ? result.error
+            : 'Google Apps Script Siap Meeting tidak mengembalikan hasil.');
+        }
+        return new Response(JSON.stringify(result), {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Gagal memproses Siap Meeting.';
+        console.error('[SIAP MEETING] Apps Script request failed:', error);
+        return new Response(JSON.stringify({ error: message }), {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
     }
 
     if (operation === 'bapp-bast-bap-create-google-doc') {

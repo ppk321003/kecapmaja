@@ -40,6 +40,7 @@ export interface SatkerConfig {
   aula_sheet_id?: string;
   suratdisposisi_sheet_id?: string;
   sitatan_sheet_id?: string;
+  siapmeeting_sheet_id?: string;
 }
 
 /**
@@ -56,7 +57,7 @@ export function useSatkerConfig(enabled = true) {
         // Dibaca langsung dari Google Sheets (tanpa Supabase)
         const data = await readSheetValues({
           spreadsheetId: MASTER_CONFIG_SPREADSHEET_ID,
-          range: `${CONFIG_SHEET_NAME}!A:AG`,
+          range: `${CONFIG_SHEET_NAME}!A:AH`,
         });
         rows = Array.isArray(data?.values) ? data.values : [];
       } catch (readError) {
@@ -122,6 +123,7 @@ export function useSatkerConfig(enabled = true) {
           aula_sheet_id: row[30]?.trim() || '',
           suratdisposisi_sheet_id: row[31]?.trim() || '',
           sitatan_sheet_id: extractSheetId(row[32]),
+          siapmeeting_sheet_id: extractSheetId(row[33]),
           plotting_sheet_id: extractSheetId(row[29]),
         }));
 
@@ -145,7 +147,7 @@ export function useSatkerConfig(enabled = true) {
 export function getSheetIdBySatkerAndModule(
   configs: SatkerConfig[] | undefined,
   satker_id: string,
-  module: 'pencairan' | 'pengadaan' | 'entrikegiatan' | 'tagging' | 'masterorganik' | 'perjalanan' | 'daftarhadir' | 'dokpengadaan' | 'kak' | 'kuiperjadin' | 'kuitranport' | 'lembur' | 'spjhonor' | 'sk' | 'super' | 'tandaterima' | 'spjtranslok' | 'uh' | 'linkers' | 'kecaptobendahara' | 'kuitansi' | 'bahanrevisi' | 'spkoutput' | 'pulsa' | 'aula' | 'suratdisposisi' | 'sitatan'
+  module: 'pencairan' | 'pengadaan' | 'entrikegiatan' | 'tagging' | 'masterorganik' | 'perjalanan' | 'daftarhadir' | 'dokpengadaan' | 'kak' | 'kuiperjadin' | 'kuitranport' | 'lembur' | 'spjhonor' | 'sk' | 'super' | 'tandaterima' | 'spjtranslok' | 'uh' | 'linkers' | 'kecaptobendahara' | 'kuitansi' | 'bahanrevisi' | 'spkoutput' | 'pulsa' | 'aula' | 'suratdisposisi' | 'sitatan' | 'siapmeeting'
 ): string | null {
   if (!configs) {
     console.warn(`[getSheetIdBySatkerAndModule] Configs is undefined, cannot find satker ${satker_id}`);
@@ -186,6 +188,7 @@ export function getSheetIdBySatkerAndModule(
     aula: 'aula_sheet_id',
     suratdisposisi: 'suratdisposisi_sheet_id',
     sitatan: 'sitatan_sheet_id',
+    siapmeeting: 'siapmeeting_sheet_id',
   };
 
   const sheetId = config[moduleKeyMap[module]];

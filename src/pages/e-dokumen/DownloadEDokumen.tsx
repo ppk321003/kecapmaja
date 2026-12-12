@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link as LinkIcon, Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download as DownloadIcon, Pencil } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -9,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/components/ui/use-toast";
@@ -33,6 +35,21 @@ const indonesianOptions = {
 };
 const BAPP_BAST_BAP_LINK_HEADER = 'Link Google Doc';
 
+interface SiapMeetingDownload {
+  id?: string;
+  name?: string;
+  start?: string;
+  number?: string;
+  organizer?: string;
+  generatedFileUrl?: string;
+  generatedAt?: string;
+}
+
+interface SiapMeetingListResponse {
+  error?: string;
+  meetings?: SiapMeetingDownload[];
+}
+
 const formatIndonesianDateTime = (value: unknown): string => {
   const rawValue = String(value ?? '').trim();
   const date = new Date(rawValue);
@@ -54,6 +71,12 @@ const formatIndonesianDateTime = (value: unknown): string => {
   }).format(date);
 
   return `${hour}:${minute} - ${datePart}`;
+};
+
+const formatMeetingDate = (value: unknown): string => {
+  const rawValue = String(value ?? '').trim();
+  const match = rawValue.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : rawValue || '-';
 };
 
 // Helper function to check if link is valid
@@ -89,6 +112,7 @@ const DownloadDokumen = () => {
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
   const [downloadingBappId, setDownloadingBappId] = useState<string | null>(null);
+  const { user } = useAuth();
   const satkerContext = useSatkerConfigContext();
   const navigate = useNavigate();
 
@@ -203,6 +227,30 @@ const DownloadDokumen = () => {
 
   // Get sheet IDs from satker config
   const satkerConfig = (satkerContext?.getUserSatkerConfig() || {}) as Record<string, any>;
+  const siapMeetingSheetId = satkerContext?.getUserSatkerSheetId('siapmeeting') || '';
+  const siapMeetingQuery = useQuery({
+    queryKey: ['download-siap-meeting', siapMeetingSheetId, user?.satker],
+    enabled: activeTab === 'siap-meeting' && Boolean(siapMeetingSheetId && user?.satker),
+    queryFn: async () => {
+      const { data, error } = await supabase.functions.invoke<SiapMeetingListResponse>('google-sheets', {
+        body: {
+          spreadsheetId: siapMeetingSheetId,
+          operation: 'siap-meeting',
+          satker: user?.satker,
+          action: 'list',
+          payload: {},
+        },
+      });
+      if (error) throw error;
+      if (!data) throw new Error('Apps Script tidak mengembalikan daftar Siap Meeting.');
+      if (data.error) throw new Error(data.error);
+      if (!Array.isArray(data.meetings)) throw new Error('Daftar Siap Meeting tidak memiliki format yang valid.');
+      return data.meetings.filter((meeting) => Boolean(meeting.generatedFileUrl));
+    },
+    staleTime: 0,
+    refetchInterval: activeTab === 'siap-meeting' ? 60_000 : false,
+  });
+
   const sheetIds = {
     daftarhadir_sheet_id: satkerConfig?.daftarhadir_sheet_id || "1STp5KR6OJBGuyvp-ohkrhS_QEoTREaaA59W7AkQ4Nak",
     dokpengadaan_sheet_id: satkerConfig?.dokpengadaan_sheet_id || "1WMAggLC15LYEXfZRtkr4aEOc7l7pHsj2XH0JVLqaMiE",
@@ -707,19 +755,42 @@ const DownloadDokumen = () => {
     });
   }, [data, searchTerm, activeDocument.id, activeDocument.searchFields]);
 
+  const filteredMeetingData = useMemo(() => {
+    const meetings = siapMeetingQuery.data || [];
+    const lowercasedSearch = searchTerm.toLowerCase();
+    return meetings
+      .filter((meeting) => !searchTerm || [
+        meeting.name,
+        meeting.start,
+        meeting.organizer,
+        meeting.number,
+      ].some((value) => value && value.toLowerCase().includes(lowercasedSearch)))
+      .sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')))
+      .map((meeting) => ({
+        'Nama Kegiatan': meeting.name || '-',
+        'Tanggal Pelaksanaan': formatMeetingDate(meeting.start),
+        'Pembuat Daftar': meeting.organizer || '-',
+        'Nomor Surat Tugas': meeting.number || '-',
+        'Waktu Dibuat': formatIndonesianDateTime(meeting.generatedAt),
+        Link: meeting.generatedFileUrl || '',
+      }));
+  }, [searchTerm, siapMeetingQuery.data]);
+
+  const currentFilteredData = activeTab === 'siap-meeting' ? filteredMeetingData : filteredData;
+
   // Pagination logic
   const paginatedData = useMemo(() => {
-    if (!filteredData) return [];
+    if (!currentFilteredData) return [];
     
-    if (pageSize === 0) return filteredData; // Show all data
+    if (pageSize === 0) return currentFilteredData; // Show all data
     
     const startIndex = (currentPage - 1) * pageSize;
     const endIndex = startIndex + pageSize;
-    return filteredData.slice(startIndex, endIndex);
-  }, [filteredData, currentPage, pageSize]);
+    return currentFilteredData.slice(startIndex, endIndex);
+  }, [currentFilteredData, currentPage, pageSize]);
 
-  const totalPages = Math.ceil((filteredData?.length || 0) / (pageSize || 1));
-  const totalItems = filteredData?.length || 0;
+  const totalPages = Math.ceil((currentFilteredData?.length || 0) / (pageSize || 1));
+  const totalItems = currentFilteredData?.length || 0;
 
   // Reset pagination when data changes
   const handleTabChange = (value) => {
@@ -738,6 +809,10 @@ const DownloadDokumen = () => {
   const goToPreviousPage = () => setCurrentPage(prev => Math.max(prev - 1, 1));
   const goToNextPage = () => setCurrentPage(prev => Math.min(prev + 1, totalPages));
   const goToLastPage = () => setCurrentPage(totalPages);
+  const downloadTabs = [
+    ...documentsNoActions.map(({ id, title }) => ({ id, title })),
+    { id: 'siap-meeting', title: 'Siap Meeting' },
+  ].sort((a, b) => a.title.localeCompare(b.title, 'id', { sensitivity: 'base' }));
 
   return (
     <div className="space-y-6">
@@ -755,7 +830,7 @@ const DownloadDokumen = () => {
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
         <TabsList className="w-full h-auto flex flex-wrap mb-4 overflow-x-auto bg-muted/80 p-1 rounded-full shadow-inner justify-center">
-          {documentsNoActions.map(doc => (
+          {downloadTabs.map(doc => (
             <TabsTrigger 
               key={doc.id} 
               value={doc.id} 
@@ -882,6 +957,103 @@ const DownloadDokumen = () => {
             )}
           </TabsContent>
         ))}
+
+        <TabsContent value="siap-meeting" className="mt-0 space-y-4">
+          <div className="flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center">
+            <div className="relative w-full sm:w-64">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
+              <Input
+                placeholder="Cari Siap Meeting..."
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+                className="pl-10"
+              />
+            </div>
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <span className="text-sm text-muted-foreground whitespace-nowrap">Tampilkan:</span>
+              <Select value={pageSize.toString()} onValueChange={handlePageSizeChange}>
+                <SelectTrigger className="w-24">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="10">10 baris</SelectItem>
+                  <SelectItem value="20">20 baris</SelectItem>
+                  <SelectItem value="50">50 baris</SelectItem>
+                  <SelectItem value="100">100 baris</SelectItem>
+                  <SelectItem value="0">Semua</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {!siapMeetingSheetId ? (
+            <div className="text-center p-8">
+              <p className="text-destructive">Database Siap Meeting belum dikonfigurasi untuk satker ini.</p>
+            </div>
+          ) : siapMeetingQuery.isLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : siapMeetingQuery.isError ? (
+            <div className="text-center p-8">
+              <p className="text-destructive">Gagal memuat data Siap Meeting. Silakan coba lagi.</p>
+            </div>
+          ) : (
+            <>
+              <DataTable
+                title="Siap Meeting"
+                columns={[{
+                  key: 'Nama Kegiatan',
+                  header: 'Nama Kegiatan',
+                }, {
+                  key: 'Tanggal Pelaksanaan',
+                  header: 'Tanggal Pelaksanaan',
+                }, {
+                  key: 'Pembuat Daftar',
+                  header: 'Pembuat Daftar',
+                }, {
+                  key: 'Nomor Surat Tugas',
+                  header: 'Nomor Surat Tugas',
+                }, {
+                  key: 'Waktu Dibuat',
+                  header: 'Waktu Dibuat',
+                }, {
+                  key: 'Link',
+                  header: 'Link',
+                  render: renderLinkColumn,
+                }]}
+                data={paginatedData}
+              />
+              {pageSize > 0 && totalItems > 0 && (
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t">
+                  <div className="text-sm text-muted-foreground">
+                    Menampilkan {((currentPage - 1) * pageSize) + 1} - {Math.min(currentPage * pageSize, totalItems)} dari {totalItems} data
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={goToFirstPage} disabled={currentPage === 1}>
+                      <ChevronsLeft className="h-4 w-4" />Awal
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={goToPreviousPage} disabled={currentPage === 1}>
+                      <ChevronLeft className="h-4 w-4" />Sebelumnya
+                    </Button>
+                    <span className="text-sm text-muted-foreground mx-2">
+                      Halaman {currentPage} dari {totalPages}
+                    </span>
+                    <Button variant="outline" size="sm" onClick={goToNextPage} disabled={currentPage === totalPages}>
+                      Selanjutnya<ChevronRight className="h-4 w-4" />
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={goToLastPage} disabled={currentPage === totalPages}>
+                      Akhir<ChevronsRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </TabsContent>
       </Tabs>
     </div>
   );

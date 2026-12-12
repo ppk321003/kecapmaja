@@ -78,6 +78,7 @@ import BookAula from "./pages/BookAula";
 import SuratDisposisi from "./pages/SuratDisposisi";
 import Sitatan from "./pages/Sitatan";
 import PortalMitra from "./pages/PortalMitra";
+import SiapMeeting from "./pages/e-dokumen/SiapMeeting";
 
 const queryClient = new QueryClient();
 
@@ -141,6 +142,7 @@ const App = () => (
             <Route path="/e-dokumen/tanda-terima" element={<ProtectedRoute><TandaTerima /></ProtectedRoute>} />
             <Route path="/e-dokumen/transport-lokal" element={<ProtectedRoute><TransportLokal /></ProtectedRoute>} />
             <Route path="/e-dokumen/uang-harian-transport" element={<ProtectedRoute><UangHarianTransport /></ProtectedRoute>} />
+            <Route path="/e-dokumen/siap-meeting" element={<ProtectedRoute><Layout><SiapMeeting /></Layout></ProtectedRoute>} />
             <Route path="/spk-bast/entri-target" element={<ProtectedRoute><Layout><EntriTarget /></Layout></ProtectedRoute>} />
             <Route path="/spk-bast/rekap-spk" element={<ProtectedRoute><Layout><RekapSPK /></Layout></ProtectedRoute>} />            
             <Route path="/spk-bast/entri-sbml" element={<ProtectedRoute><Layout><EntriSBML /></Layout></ProtectedRoute>} />

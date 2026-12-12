@@ -2,6 +2,7 @@ import {
   Banknote,
   Bike,
   Briefcase,
+  CalendarCheck,
   Car,
   ChevronRight,
   Clock,
@@ -19,6 +20,7 @@ export default function BuatEDokumen() {
   const navigate = useNavigate();
 
   const eDokumenMenuItems = [
+    { title: "Siap Meeting", url: "/e-dokumen/siap-meeting", icon: CalendarCheck, description: "Rekam meeting dan buat Daftar Hadir, KENDIS, D-RIIL, serta Lampiran LHP secara otomatis" },
     { title: "Daftar Hadir (Tabel Rekap)", url: "/e-dokumen/daftar-hadir", icon: Users, description: "Buat daftar hadir kegiatan dalam format tabel rekap" },
     { title: "Dokumen Pengadaan", url: "/e-dokumen/dokumen-pengadaan", icon: Briefcase, description: "Buat dokumen pengadaan barang dan jasa" },
     { title: "BAPP, BAST, dan BAP Pengadaan", url: "/e-dokumen/bapp-bast-bap", icon: FileCheck, description: "Buat berita acara pemeriksaan, serah terima, dan pembayaran secara otomatis" },
@@ -33,7 +35,7 @@ export default function BuatEDokumen() {
     { title: "Tanda Terima (Tabel Rekap)", url: "/e-dokumen/tanda-terima", icon: Receipt, description: "Buat tanda terima dalam format tabel rekap" },
     { title: "Transport Lokal (Tabel Rekap)", url: "/e-dokumen/transport-lokal", icon: Bike, description: "Buat transport lokal dalam format tabel rekap", bosNotice: true },
     { title: "Uang Harian dan Transport Lokal (Tabel Rekap)", url: "/e-dokumen/uang-harian-transport", icon: Banknote, description: "Buat uang harian dan transport lokal dalam format tabel rekap", bosNotice: true },
-  ];
+  ].sort((a, b) => a.title.localeCompare(b.title, "id", { sensitivity: "base" }));
 
   return (
     <main className="min-h-screen w-full bg-background pb-16 pt-6">
