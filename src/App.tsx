@@ -79,6 +79,9 @@ import SuratDisposisi from "./pages/SuratDisposisi";
 import Sitatan from "./pages/Sitatan";
 import PortalMitra from "./pages/PortalMitra";
 import SiapMeeting from "./pages/e-dokumen/SiapMeeting";
+import TugasSaya from "./pages/TugasSaya";
+import Dokumenku from "./pages/Dokumenku";
+import TamuSaya from "./pages/TamuSaya";
 
 const queryClient = new QueryClient();
 
@@ -112,6 +115,9 @@ const App = () => (
             <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/portal-mitra" element={<PortalMitra />} />
+            <Route path="/tugas-saya" element={<ProtectedRoute><TugasSaya /></ProtectedRoute>} />
+            <Route path="/dokumenku" element={<ProtectedRoute><Dokumenku /></ProtectedRoute>} />
+            <Route path="/tamu-saya" element={<ProtectedRoute><TamuSaya /></ProtectedRoute>} />
             <Route path="/" element={<ProtectedRoute><Layout><Home /></Layout></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><Layout><Dashboard /></Layout></ProtectedRoute>} />
             <Route path="/kalender-kerja" element={<ProtectedRoute><Layout><KalenderKerja /></Layout></ProtectedRoute>} />

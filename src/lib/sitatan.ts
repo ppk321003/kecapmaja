@@ -70,6 +70,10 @@ export const SITATAN_TYPES = [
 
 export type SitatanType = (typeof SITATAN_TYPES)[number];
 
+export const SITATAN_TEMPLATE_TYPES = new Set<SitatanType>(
+  SITATAN_TYPES.filter((type) => type !== 'Formulir Permintaan'),
+);
+
 export interface SitatanBastPersediaanItem {
   namaBarang: string;
   kodeBarang: string;

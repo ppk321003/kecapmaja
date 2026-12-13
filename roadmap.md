@@ -22,6 +22,6 @@
 
 # Download Dokumen Edit Flow
 
-- [ ] Read Daftar Hadir, KAK, Kuitansi Perjalanan Dinas, and Kuitansi Transport Lokal directly from their input sheets; keep Dokumen Pengadaan unchanged.
+- [ ] Read Daftar Hadir, KAK, Kuitansi Perjalanan Dinas, and Kuitansi Transport Lokal directly from their input sheets; Dokumen Pengadaan now records creator metadata on its input sheet.
 - [ ] Add edit actions that reopen each matching form with existing data and update the same sheet row rather than appending a duplicate.
 - [ ] Verify the four sheet mappings, edit hydration, row updates, and application build.

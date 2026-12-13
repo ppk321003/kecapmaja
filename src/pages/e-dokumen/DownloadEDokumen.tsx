@@ -413,7 +413,7 @@ const DownloadDokumen = () => {
     title: "Kuitansi Perjalanan Dinas",
     sheetId: sheetIds.kuiperjadin_sheet_id,
     sheetName: "KuitansiPerjalananDinas",
-    searchFields: ["Pelaksana Perjalanan Dinas", "Tujuan Pelaksanaan Perjalanan Dinas", "Jenis Perjalanan Dinas"],
+    searchFields: ["Pelaksana Perjalanan Dinas", "Tujuan Pelaksanaan Perjalanan Dinas", "Jenis Perjalanan Dinas", "Pembuat Daftar", "Username Pembuat"],
     columns: [{
       key: "Id",
       header: "ID"
@@ -429,6 +429,9 @@ const DownloadDokumen = () => {
     }, {
       key: "Pelaksana Perjalanan Dinas",
       header: "Pelaksana Perjalanan Dinas"
+    }, {
+      key: "Pembuat Daftar",
+      header: "Pembuat Daftar"
     }, {
       key: "Link",
       header: "Link",

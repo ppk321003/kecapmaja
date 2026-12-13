@@ -16,6 +16,8 @@ import { CalendarIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { useAuth } from "@/contexts/AuthContext";
+import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
 
 const metodePengadaanOptions = ["E Purchasing", "Pengadaan Langsung", "Penunjukan Langsung", "Tender Cepat", "Tender", "Seleksi", "Dikecualikan"];
@@ -97,6 +99,21 @@ const defaultValues = {
 // Constants
 const DEFAULT_TARGET_SPREADSHEET_ID = "1Paf4pvIXyJnCGcl21XunXIGdSafhN-0Apz9aE3bOXhg"; // Fallback for satker 3210
 const SHEET_NAME = "DokumenPengadaan";
+const BASE_HEADERS = [
+  "No", "Id", "Kode Kegiatan", "Nama Paket Pengadaan", "Jenis Pengadaan",
+  "Tanggal Mulai Pelaksanaan", "Tanggal Selesai Pelaksanaan", "Spesifikasi Teknis",
+  "Volume", "Satuan", "Nilai Pagu Anggaran", "Harga Perkiraan Sendiri",
+  "Harga Penawaran", "Total Harga Penawaran", "Harga Satuan Setelah Nego",
+  "Total Harga Satuan Setelah Nego", "Selisih", "Metode Pengadaan",
+  "Bentuk/Bukti Kontrak", "Jenis Kontrak", "Cara Pembayaran", "Uang Muka",
+  "PPh", "PPN", "Nomor Formulir Permintaan", "Tanggal Formulir Permintaan",
+  "Tanggal Kerangka Acuan Kerja (KAK)", "Nomor Kertas Kerja Penyusunan HPS",
+  "Penyedia Barang/Jasa", "Nama Perwakilan Penyedia", "Jabatan", "Alamat Penyedia",
+  "Bank Penyedia", "No Rek Penyedia", "Atas Nama Rekening", "NPWP Penyedia",
+  "Nomor Surat Penawaran", "Nomor Surat Permohonan Pembayaran", "Nomor Invoice Pembayaran"
+] as const;
+const CREATOR_HEADERS = ["Pembuat Daftar", "Username Pembuat"] as const;
+const ALL_HEADERS = [...BASE_HEADERS, ...CREATOR_HEADERS];
 
 const getTargetSheetId = (dynamicId: string | null) => dynamicId || DEFAULT_TARGET_SPREADSHEET_ID;
 
@@ -113,7 +130,7 @@ const useSubmitPengadaanToSheets = (targetSheetId: string) => {
         body: {
           spreadsheetId: targetSheetId,
           operation: "append",
-          range: `${SHEET_NAME}!A:AM`,
+          range: `${SHEET_NAME}!A:AO`,
           values: [data]
         }
       });
@@ -138,53 +155,50 @@ const useSubmitPengadaanToSheets = (targetSheetId: string) => {
 
 // Fungsi untuk memastikan headers ada di sheet
 const ensureSheetHeaders = async (targetSheetId: string): Promise<void> => {
-  try {
-    const headers = [
-      "No", "Id", "Kode Kegiatan", "Nama Paket Pengadaan", "Jenis Pengadaan",
-      "Tanggal Mulai Pelaksanaan", "Tanggal Selesai Pelaksanaan", "Spesifikasi Teknis",
-      "Volume", "Satuan", "Nilai Pagu Anggaran", "Harga Perkiraan Sendiri",
-      "Harga Penawaran", "Total Harga Penawaran", "Harga Satuan Setelah Nego",
-      "Total Harga Satuan Setelah Nego", "Selisih", "Metode Pengadaan",
-      "Bentuk/Bukti Kontrak", "Jenis Kontrak", "Cara Pembayaran", "Uang Muka",
-      "PPh", "PPN", "Nomor Formulir Permintaan", "Tanggal Formulir Permintaan",
-      "Tanggal Kerangka Acuan Kerja (KAK)", "Nomor Kertas Kerja Penyusunan HPS",
-      "Penyedia Barang/Jasa", "Nama Perwakilan Penyedia", "Jabatan", "Alamat Penyedia",
-      "Bank Penyedia", "No Rek Penyedia", "Atas Nama Rekening", "NPWP Penyedia",
-      "Nomor Surat Penawaran", "Nomor Surat Permohonan Pembayaran", "Nomor Invoice Pembayaran"
-    ];
+  const { data, error } = await supabase.functions.invoke<{ values?: string[][] }>("google-sheets", {
+    body: {
+      spreadsheetId: targetSheetId,
+      operation: "read",
+      range: `${SHEET_NAME}!A1:AO1`,
+    },
+  });
+  if (error) throw error;
 
-    const { data, error } = await supabase.functions.invoke("google-sheets", {
+  const existingHeaders = [...(data?.values?.[0] ?? [])];
+  while (existingHeaders.length > 0 && !String(existingHeaders[existingHeaders.length - 1] ?? "").trim()) {
+    existingHeaders.pop();
+  }
+
+  if (existingHeaders.length === 0) {
+    const { error: writeError } = await supabase.functions.invoke("google-sheets", {
       body: {
         spreadsheetId: targetSheetId,
-        operation: "read",
-        range: `${SHEET_NAME}!A1:AM1`
-      }
+        operation: "update",
+        range: `${SHEET_NAME}!A1:AO1`,
+        valueInputOption: "RAW",
+        values: [ALL_HEADERS],
+      },
     });
-
-    if (error) {
-      console.error("Error checking headers:", error);
-      return;
-    }
-
-    const existingHeaders = data?.values?.[0] || [];
-    
-    // Jika header belum ada atau tidak lengkap, buat header baru
-    if (existingHeaders.length === 0) {
-      console.log('📝 Creating new sheet headers...');
-      await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "update",
-          range: `${SHEET_NAME}!A1:AM1`,
-          values: [headers]
-        }
-      });
-      console.log('✅ Headers created successfully');
-    }
-  } catch (error) {
-    console.error("Error ensuring headers:", error);
-    // Tidak throw error, hanya log (jangan block submission jika header setup gagal)
+    if (writeError) throw writeError;
+    return;
   }
+
+  const currentCreatorHeaders = existingHeaders.slice(BASE_HEADERS.length, ALL_HEADERS.length);
+  if (CREATOR_HEADERS.every((header, index) => currentCreatorHeaders[index] === header)) return;
+  if (currentCreatorHeaders.some((header) => String(header ?? "").trim())) {
+    throw new Error("Kolom metadata pembuat DokumenPengadaan sudah digunakan dengan header lain.");
+  }
+
+  const { error: writeError } = await supabase.functions.invoke("google-sheets", {
+    body: {
+      spreadsheetId: targetSheetId,
+      operation: "update",
+      range: `${SHEET_NAME}!AN1:AO1`,
+      valueInputOption: "RAW",
+      values: [CREATOR_HEADERS],
+    },
+  });
+  if (writeError) throw writeError;
 };
 
 // Nomor urut berikutnya (terpusat, selalu melanjutkan data yang sudah ada)
@@ -214,6 +228,8 @@ const formatTanggalIndonesia = (date: Date | null): string => {
 
 const DokumenPengadaan = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { data: masterProfile } = useMasterOrganikProfile();
   const satkerContext = useSatkerConfigContext();
   const targetSheetId = getTargetSheetId(satkerContext?.getUserSatkerSheetId('dokpengadaan'));
   const [formValues, setFormValues] = useState(defaultValues);
@@ -335,7 +351,9 @@ const DokumenPengadaan = () => {
         formValues.npwpPenyedia, // Kolom 35: NPWP Penyedia
         formValues.nomorSuratPenawaranHarga, // Kolom 36: Nomor Surat Penawaran
         formValues.nomorSuratPermintaanPembayaran, // Kolom 37: Nomor Surat Permohonan Pembayaran
-        formValues.nomorInvoice // Kolom 38: Nomor Invoice Pembayaran
+        formValues.nomorInvoice, // Kolom 39: Nomor Invoice Pembayaran
+        masterProfile?.name || "", // Kolom AN: Pembuat Daftar
+        user?.username || "" // Kolom AO: Username Pembuat
       ];
 
       console.log('📋 Final pengadaan data array:', rowData);

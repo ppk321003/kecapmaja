@@ -24,7 +24,9 @@ import { KROSelect } from "@/components/KROSelect";
 import { ROSelect } from "@/components/ROSelect";
 import { AkunSelect } from "@/components/AkunSelect";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
 import { findOptionIdByName, getDocumentEditState, includeStoredOptions, parseSheetDate, resolveDatabaseCodeByName, sheetRowRange } from "@/lib/e-dokumen-edit";
 
@@ -93,8 +95,37 @@ const kecamatanOptions = ["Lemahsugih", "Bantarujeg", "Malausma", "Cikijing", "C
 // Constants
 const DEFAULT_TARGET_SPREADSHEET_ID = "1o1lRjKm8-9KtAyx7eHTNUUZxGMtVi_jJ97rcFfrJOjk"; // Fallback for satker 3210
 const DEFAULT_ORGANIK_SHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM";
+const CREATOR_HEADERS = ["Pembuat Daftar", "Username Pembuat"] as const;
 
 const getTargetSheetId = (dynamicId: string | null) => dynamicId || DEFAULT_TARGET_SPREADSHEET_ID;
+
+const ensureCreatorHeaders = async (targetSheetId: string): Promise<void> => {
+  const { data, error } = await supabase.functions.invoke<{ values?: string[][] }>("google-sheets", {
+    body: {
+      spreadsheetId: targetSheetId,
+      operation: "read",
+      range: "KuitansiPerjalananDinas!BB1:BC1",
+    },
+  });
+  if (error) throw error;
+
+  const currentHeaders = data?.values?.[0] ?? [];
+  if (CREATOR_HEADERS.every((header, index) => currentHeaders[index] === header)) return;
+  if (currentHeaders.some((header) => String(header ?? "").trim())) {
+    throw new Error("Kolom metadata pembuat Kuitansi Perjalanan Dinas sudah digunakan dengan header lain.");
+  }
+
+  const { error: writeError } = await supabase.functions.invoke("google-sheets", {
+    body: {
+      spreadsheetId: targetSheetId,
+      operation: "update",
+      range: "KuitansiPerjalananDinas!BB1:BC1",
+      valueInputOption: "RAW",
+      values: [CREATOR_HEADERS],
+    },
+  });
+  if (writeError) throw writeError;
+};
 
 // Custom hook untuk submit data
 const useSubmitKuitansiToSheets = (targetSheetId: string) => {
@@ -111,7 +142,7 @@ const useSubmitKuitansiToSheets = (targetSheetId: string) => {
           operation: rowNumber ? "update" : "append",
           range: rowNumber
             ? sheetRowRange("KuitansiPerjalananDinas", rowNumber, data.length)
-            : "KuitansiPerjalananDinas!A:BA",
+            : "KuitansiPerjalananDinas!A:BC",
           values: [data]
         }
       });
@@ -166,6 +197,8 @@ const generateKuitansiId = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_
 
 const KuitansiPerjalananDinas = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { data: masterProfile } = useMasterOrganikProfile();
   const location = useLocation();
   const editState = useMemo(() => getDocumentEditState(location.state), [location.state]);
   const editApplied = useRef(false);
@@ -461,7 +494,9 @@ const akunMap = Object.fromEntries((akunList || []).map(item => {
         // Kolom 23-52: 30 fields untuk kecamatan (10 kecamatan × 3 field)
         ...generateKecamatanArray(kecamatanDetails),
         "", // Kolom 53: Status
-        "" // Kolom 54: Link
+        "", // Kolom 54: Link
+        editState ? String(editState.values[53] ?? "") : masterProfile?.name || "",
+        editState ? String(editState.values[54] ?? "") : user?.username || "",
       ];
 
       console.log('📋 Final kuitansi data array:', rowData);
@@ -469,6 +504,7 @@ const akunMap = Object.fromEntries((akunList || []).map(item => {
       console.log('🆔 Kuitansi ID:', kuitansiId);
 
       // SUBMIT DATA
+      await ensureCreatorHeaders(targetSheetId);
       await submitData(rowData, editState?.rowNumber);
 
       toast({
