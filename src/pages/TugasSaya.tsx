@@ -17,7 +17,7 @@ export default function TugasSaya() {
 
   return (
     <Layout>
-      <div className="mx-auto w-full max-w-5xl space-y-6">
+      <div className="w-full space-y-6">
         <div className="flex items-center gap-3">
           <div className="relative rounded-xl bg-primary/10 p-3 text-primary">
             <Bell className="h-6 w-6" />
