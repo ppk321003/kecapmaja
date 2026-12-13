@@ -49,7 +49,8 @@ export function Layout({ children }: LayoutProps) {
     isLoading: isProfileLoading,
     isError: isProfileError,
     spreadsheetAvailable,
-  } = useMasterOrganikProfile(profileOpen);
+  } = useMasterOrganikProfile();
+  const accountDisplayName = masterProfile?.name || user?.username || "";
   useNotifications(); // Initialize notifications polling
   const isAuthenticated = !!user;
 
@@ -73,18 +74,31 @@ export function Layout({ children }: LayoutProps) {
                     <DropdownMenuTrigger asChild>
                       <Button
                         variant="outline"
-                        className="h-10 gap-2 rounded-full border-primary-foreground/30 bg-background/90 px-2 text-foreground hover:bg-background"
-                        aria-label={`Menu akun ${user?.username}`}
+                        className="h-auto min-h-10 gap-2 rounded-full border-primary-foreground/30 bg-background/90 px-2 py-1 text-foreground hover:bg-background"
+                        aria-label={`Menu akun ${accountDisplayName}`}
                       >
-                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                          <UserRound className="h-4 w-4" />
+                        <Avatar className="h-7 w-7 bg-primary">
+                          {masterProfile?.foto && (
+                            <AvatarImage
+                              src={masterProfile.foto}
+                              alt=""
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                          <AvatarFallback className="bg-primary text-primary-foreground">
+                            <UserRound className="h-4 w-4" />
+                          </AvatarFallback>
+                        </Avatar>
+                        <span className="max-w-[min(20rem,45vw)] whitespace-normal break-words text-left text-sm font-medium leading-tight">
+                          {accountDisplayName}
                         </span>
-                        <span className="max-w-32 truncate text-sm font-medium">{user?.username}</span>
                         <ChevronDown className="h-4 w-4 text-muted-foreground" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" sideOffset={8} className="w-56">
-                      <DropdownMenuLabel className="truncate">{user?.username}</DropdownMenuLabel>
+                      <DropdownMenuLabel className="max-w-64 whitespace-normal break-words">
+                        {accountDisplayName}
+                      </DropdownMenuLabel>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={() => setProfileOpen(true)}>
                         <UserRound className="mr-2 h-4 w-4" />
@@ -142,9 +156,13 @@ export function Layout({ children }: LayoutProps) {
                         <DialogDescription>Informasi akun dan data kepegawaian dari Master Organik.</DialogDescription>
                       </DialogHeader>
                       <div className="flex items-center gap-4 rounded-lg border p-4">
-                        <Avatar className="h-16 w-16">
-                          {masterProfile?.foto && <AvatarImage src={masterProfile.foto} alt="" />}
-                          <AvatarFallback><UserRound className="h-7 w-7" /></AvatarFallback>
+                        <Avatar className="h-24 w-[72px] shrink-0 rounded-md">
+                          {masterProfile?.foto && (
+                            <AvatarImage src={masterProfile.foto} alt="" className="object-cover" />
+                          )}
+                          <AvatarFallback className="rounded-md">
+                            <UserRound className="h-7 w-7" />
+                          </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
                           <p className="truncate text-lg font-semibold">
