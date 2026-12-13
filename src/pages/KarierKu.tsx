@@ -20,7 +20,7 @@ import LayananKarir from "@/components/LayananKarir";
 import LayananKarirABK from "@/components/LayananKarirABK";
 
 // ==================== TYPES ====================
-interface Karyawan {
+export interface Karyawan {
   nip: string;
   nama: string;
   pangkat: string;
@@ -168,8 +168,34 @@ class DateParser {
   }
 }
 
+function getAkTambahanPeriod(dateValue: string, today = new Date()) {
+  const lastCalculation = DateParser.parseTanggalIndonesia(dateValue);
+  if (lastCalculation > today) return null;
+
+  const startMonth = new Date(lastCalculation.getFullYear(), lastCalculation.getMonth(), 1);
+  if (![1, 2].includes(lastCalculation.getDate())) {
+    startMonth.setMonth(startMonth.getMonth() + 1);
+  }
+
+  const endMonthExclusive = new Date(today.getFullYear(), today.getMonth(), 1);
+  const lastDayOfCurrentMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  if (today.getDate() === lastDayOfCurrentMonth) {
+    endMonthExclusive.setMonth(endMonthExclusive.getMonth() + 1);
+  }
+
+  const monthCount = (endMonthExclusive.getFullYear() - startMonth.getFullYear()) * 12
+    + endMonthExclusive.getMonth() - startMonth.getMonth();
+  if (monthCount <= 0) return null;
+
+  return {
+    startMonth,
+    endMonth: new Date(endMonthExclusive.getFullYear(), endMonthExclusive.getMonth() - 1, 1),
+    monthCount,
+  };
+}
+
 // ==================== UTILITIES - SESUAI PERATURAN BKN ====================
-class AngkaKreditCalculator {
+export class AngkaKreditCalculator {
   static tentukanKategori(jabatan: string): 'Keahlian' | 'Keterampilan' | 'Reguler' {
     const jabatanLower = jabatan.toLowerCase();
     if (jabatanLower.includes('ahli')) {
@@ -206,28 +232,12 @@ class AngkaKreditCalculator {
     // Untuk kategori Reguler, tidak ada AK tambahan untuk jabatan
     if (karyawan.kategori === 'Reguler') return 0;
 
-    const tglPenghitunganTerakhir = DateParser.parseTanggalIndonesia(karyawan.tglPenghitunganAkTerakhir);
-    const hariIni = new Date();
-
-    if (tglPenghitunganTerakhir > hariIni) return 0;
-
-    const startMonth = new Date(tglPenghitunganTerakhir.getFullYear(), tglPenghitunganTerakhir.getMonth(), 1);
-    if (![1, 2].includes(tglPenghitunganTerakhir.getDate())) {
-      startMonth.setMonth(startMonth.getMonth() + 1);
-    }
-
-    const endMonth = new Date(hariIni.getFullYear(), hariIni.getMonth(), 1);
-    const lastDayOfCurrentMonth = new Date(hariIni.getFullYear(), hariIni.getMonth() + 1, 0).getDate();
-    if (hariIni.getDate() === lastDayOfCurrentMonth) {
-      endMonth.setMonth(endMonth.getMonth() + 1);
-    }
-
-    const selisihBulan = this.hitungSelisihBulan(startMonth, endMonth);
-    if (selisihBulan <= 0) return 0;
+    const period = getAkTambahanPeriod(karyawan.tglPenghitunganAkTerakhir);
+    if (!period) return 0;
 
     const koefisien = this.getKoefisien(karyawan.jabatan);
     const akPerBulan = predikatAsumsi * koefisien / 12;
-    const akTambahan = selisihBulan * akPerBulan;
+    const akTambahan = period.monthCount * akPerBulan;
 
     return Number(akTambahan.toFixed(3));
   }
@@ -724,6 +734,67 @@ class AngkaKreditCalculator {
     };
   }
   }
+
+export function mapMasterOrganikRowToKaryawan(row: string[]): Karyawan {
+  const nip = row[2]?.toString() || '';
+  const normalizedNIP = nip.replace(/\s+/g, '');
+  const tanggalLahir = normalizedNIP.length >= 15
+    ? `${normalizedNIP.substring(0, 4)}-${normalizedNIP.substring(4, 6)}-${normalizedNIP.substring(6, 8)}`
+    : '';
+  const tahunMasuk = normalizedNIP.length >= 15
+    ? `${normalizedNIP.substring(8, 12)}-${normalizedNIP.substring(12, 14)}-01`
+    : '';
+  const jenisKelamin = normalizedNIP.length >= 15
+    ? normalizedNIP.substring(14, 15) === '1' ? 'L' : 'P'
+    : 'L';
+  const jabatan = row[4]?.toString() || '';
+  const kategori = row[11]?.toString() || AngkaKreditCalculator.tentukanKategori(jabatan);
+  const akKumulatifValue = parseFloat((row[13]?.toString() || '0').replace(',', '.')) || 0;
+  const fotoRaw = row[21]?.toString() || '';
+  const driveFileId = fotoRaw.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)?.[1];
+  const foto = driveFileId
+    ? `https://lh3.googleusercontent.com/d/${driveFileId}`
+    : fotoRaw.startsWith('http') ? fotoRaw : '';
+  const tmtPns = tahunMasuk
+    ? `1 ${new Date(tahunMasuk).toLocaleString('id-ID', { month: 'long' })} ${new Date(tahunMasuk).getFullYear()}`
+    : '';
+  let masaKerja = '';
+  if (tahunMasuk) {
+    const tmtDate = new Date(tahunMasuk);
+    const now = new Date();
+    const totalMonths = (now.getFullYear() - tmtDate.getFullYear()) * 12
+      + now.getMonth() - tmtDate.getMonth();
+    masaKerja = `${Math.floor(totalMonths / 12)} tahun ${totalMonths % 12} bulan`;
+  }
+
+  return {
+    nip,
+    nama: row[3]?.toString() || '',
+    pangkat: row[7]?.toString() || '',
+    golongan: row[6]?.toString() || '',
+    jabatan,
+    kategori: kategori as 'Keahlian' | 'Keterampilan' | 'Reguler',
+    tglPenghitunganAkTerakhir: row[12]?.toString() || '',
+    akKumulatif: akKumulatifValue,
+    status: 'Aktif',
+    unitKerja: row[5]?.toString() || '',
+    tmtJabatan: row[16]?.toString() || '',
+    tmtPangkat: row[17]?.toString() || '',
+    pendidikan: row[18]?.toString() || '',
+    linkSkJabatan: row[19]?.toString() || '',
+    linkSkPangkat: row[20]?.toString() || '',
+    tanggalLahir,
+    jenisKelamin,
+    tempatLahir: row[14]?.toString() || '',
+    agama: '',
+    email: '',
+    telepon: row[8]?.toString() || '',
+    alamat: '',
+    foto,
+    tmtPns,
+    masaKerja,
+  };
+}
 
 // ==================== DASHBOARD COMPONENT ====================
 const DashboardKarierKu: React.FC<{
@@ -1551,6 +1622,7 @@ const EstimasiKenaikanCard: React.FC<{
 }) => {
   const [predikatAsumsi, setPredikatAsumsi] = useState(1.00);
   const estimasi = AngkaKreditCalculator.hitungEstimasiKenaikan(karyawan, predikatAsumsi);
+  const periodeAkTambahan = getAkTambahanPeriod(karyawan.tglPenghitunganAkTerakhir);
   const isReguler = karyawan.kategori === 'Reguler';
   const formatEstimasiWaktu = (bulanDibutuhkan: number) => {
     if (bulanDibutuhkan <= 0) return {
@@ -1582,10 +1654,18 @@ const EstimasiKenaikanCard: React.FC<{
             <div className="text-center">
               <div className="text-sm text-blue-700 font-medium">Angka Kredit Awal</div>
               <div className="text-2xl font-bold text-blue-800">{karyawan.akKumulatif.toFixed(3)}</div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                Penghitungan AK Terakhir: {DateParser.formatTanggalIndonesia(karyawan.tmtJabatan)}
+              </div>
             </div>
             <div className="text-center">
               <div className="text-sm text-green-700 font-medium">Angka Kredit Tambahan</div>
               <div className="text-2xl font-bold text-green-800">+{estimasi.akTambahan.toFixed(3)}</div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                Periode AK tambahan: {periodeAkTambahan
+                  ? `${periodeAkTambahan.startMonth.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}–${periodeAkTambahan.endMonth.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}`
+                  : 'Belum ada periode tambahan'}
+              </div>
             </div>
             <div className="text-center">
               <div className="text-sm text-red-700 font-medium">Angka Kredit Akhir Saat Ini</div>
@@ -1724,7 +1804,7 @@ const EstimasiKenaikanCard: React.FC<{
       </CardContent>
     </Card>;
 };
-const DokumenSKCard: React.FC<{
+export const DokumenSKCard: React.FC<{
   karyawan: Karyawan;
 }> = ({
   karyawan
@@ -1970,7 +2050,7 @@ const OpsiKarirCard: React.FC<{
 };
 
 // ==================== KOMPONEN EXISTING - TETAP SAMA ====================
-const EmployeeDashboard: React.FC<{
+export const EmployeeDashboard: React.FC<{
   karyawan: Karyawan;
 }> = ({ karyawan }) => {
   const estimasi = AngkaKreditCalculator.hitungEstimasiKenaikan(karyawan);
@@ -2124,109 +2204,10 @@ const KarierKu: React.FC = () => {
         sampleRow: rows[1]
       });
       
-      const karyawanData: Karyawan[] = rows.slice(1).filter((row: any[]) => row.length > 0 && row[2]).map((row: any[]) => {
-        // Mapping kolom sesuai struktur MASTER.ORGANIK:
-        // A(0)=NO, B(1)=NIP BPS, C(2)=NIP, D(3)=Nama, E(4)=Jabatan, F(5)=Kecamatan, G(6)=Gol.Akhir, H(7)=Pangkat,
-        // I(8)=No.HP, J(9)=Rekening, K(10)=Bank, L(11)=kategori, M(12)=TglPenghitunganAkTerakhir, N(13)=akKumulatif,
-        // O(14)=tempatLahir, P(15)=Karpeg, Q(16)=tmtJabatan, R(17)=tmtPangkat, S(18)=pendidikan, T(19)=Link SK Jabatan, U(20)=Link SK Pangkat, V(21)=Foto
-        
-        let akKumulatifValue = 0;
-        if (row[13]) {
-          const akValue = row[13].toString().replace(',', '.');
-          akKumulatifValue = parseFloat(akValue) || 0;
-        }
-        const jabatan = row[4]?.toString() || '';
-        const kategori = row[11]?.toString() || AngkaKreditCalculator.tentukanKategori(jabatan);
-        
-        const parseNIP = (nip: string) => {
-          if (!nip || nip.length < 15) return {
-            tanggalLahir: '',
-            tahunMasuk: '',
-            jenisKelamin: 'L'
-          };
-          // Handle NIP with or without spaces
-          const normalizedNIP = nip.replace(/\s+/g, "");
-          const tglLahirStr = normalizedNIP.substring(0, 8);
-          const tahunMasukStr = normalizedNIP.substring(8, 14);
-          const jenisKelaminStr = normalizedNIP.substring(14, 15);
-          let tanggalLahir = '';
-          if (tglLahirStr.length === 8) {
-            const tahun = tglLahirStr.substring(0, 4);
-            const bulan = tglLahirStr.substring(4, 6);
-            const tanggal = tglLahirStr.substring(6, 8);
-            tanggalLahir = `${tahun}-${bulan}-${tanggal}`;
-          }
-          let tahunMasuk = '';
-          if (tahunMasukStr.length === 6) {
-            const tahun = tahunMasukStr.substring(0, 4);
-            const bulan = tahunMasukStr.substring(4, 6);
-            tahunMasuk = `${tahun}-${bulan}-01`;
-          }
-          const jenisKelamin = jenisKelaminStr === '1' ? 'L' : 'P';
-          return {
-            tanggalLahir,
-            tahunMasuk,
-            jenisKelamin
-          };
-        };
-        
-        const nipData = parseNIP(row[2]?.toString() || '');
-        let fotoUrl = '';
-        const fotoRaw = row[21]?.toString() || ''; // Column V (Foto)
-        
-        if (fotoRaw) {
-          if (fotoRaw.includes('drive.google.com/file/d/')) {
-            const fileIdMatch = fotoRaw.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-            fotoUrl = fileIdMatch 
-              ? `https://lh3.googleusercontent.com/d/${fileIdMatch[1]}`
-              : fotoRaw;
-          } else if (fotoRaw.includes('http')) {
-            fotoUrl = fotoRaw;
-          }
-        }
-        
-        const calculateMasaKerja = (tmtPns: string): string => {
-          const tmtDate = new Date(tmtPns);
-          const now = new Date();
-          const years = now.getFullYear() - tmtDate.getFullYear();
-          const months = now.getMonth() - tmtDate.getMonth();
-          const totalMonths = years * 12 + months;
-          const masaKerjaYears = Math.floor(totalMonths / 12);
-          const masaKerjaMonths = totalMonths % 12;
-          return `${masaKerjaYears} tahun ${masaKerjaMonths} bulan`;
-        };
-
-        const tmtPns = nipData.tahunMasuk ? `1 ${new Date(nipData.tahunMasuk).toLocaleString('id-ID', { month: 'long' })} ${new Date(nipData.tahunMasuk).getFullYear()}` : '';
-        const masaKerja = nipData.tahunMasuk ? calculateMasaKerja(nipData.tahunMasuk) : '';
-
-        return {
-          nip: row[2]?.toString() || '',
-          nama: row[3]?.toString() || '',
-          pangkat: row[7]?.toString() || '',
-          golongan: row[6]?.toString() || '',
-          jabatan: jabatan,
-          kategori: kategori as 'Keahlian' | 'Keterampilan' | 'Reguler',
-          tglPenghitunganAkTerakhir: row[12]?.toString() || '',
-          akKumulatif: akKumulatifValue,
-          status: 'Aktif' as 'Aktif' | 'Pensiun' | 'Mutasi',
-          unitKerja: row[5]?.toString() || '',
-          tmtJabatan: row[16]?.toString() || '',
-          tmtPangkat: row[17]?.toString() || '',
-          pendidikan: row[18]?.toString() || '',
-          linkSkJabatan: row[19]?.toString() || '',
-          linkSkPangkat: row[20]?.toString() || '',
-          tanggalLahir: nipData.tanggalLahir,
-          jenisKelamin: nipData.jenisKelamin,
-          tempatLahir: row[14]?.toString() || '',
-          agama: '',
-          email: '',
-          telepon: row[8]?.toString() || '',
-          alamat: '',
-          foto: fotoUrl,
-          tmtPns,
-          masaKerja,
-        };
-      });
+      const karyawanData = rows
+        .slice(1)
+        .filter((row: string[]) => row.length > 0 && row[2])
+        .map(mapMasterOrganikRowToKaryawan);
       
       console.log('[KarierKu] Data mapping complete:', {
         totalRows: rows.length,

@@ -11,6 +11,7 @@ import {
   Home,
   LogOut,
   Settings,
+  TrendingUp,
   UserRound,
   Users,
 } from "lucide-react";
@@ -125,6 +126,12 @@ export function Layout({ children }: LayoutProps) {
                         <Link to="/tamu-saya">
                           <Users className="mr-2 h-4 w-4" />
                           Tamu Saya
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link to="/karier-saya">
+                          <TrendingUp className="mr-2 h-4 w-4" />
+                          Karier Saya
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
