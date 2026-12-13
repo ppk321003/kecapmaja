@@ -4,7 +4,7 @@ import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { readSheetValues } from "@/lib/sheets-read";
 import { findMasterOrganikProfile } from "@/lib/master-organik";
 
-const DEFAULT_MASTER_ORGANIK_SHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM";
+export const DEFAULT_MASTER_ORGANIK_SHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM";
 
 export function useMasterOrganikProfile(enabled = true) {
   const { user } = useAuth();

@@ -11,7 +11,10 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { DEFAULT_MASTER_ORGANIK_SHEET_ID } from "@/hooks/use-master-organik-profile";
 import { readSheetValues } from "@/lib/sheets-read";
+import { normalizeIdentity, usernameFromEmail } from "@/lib/master-organik";
+import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -148,6 +151,35 @@ const fetchKbliSheet = async (): Promise<KbliSheetData> => {
   return { headers, records };
 };
 
+const fetchMasterOrganikNames = async (spreadsheetId: string): Promise<Map<string, string>> => {
+  const [namesResult, emailsResult] = await Promise.all([
+    readSheetValues({ spreadsheetId, range: "MASTER.ORGANIK!D:D" }),
+    readSheetValues({ spreadsheetId, range: "MASTER.ORGANIK!W:W" }),
+  ]);
+  if (normalizeIdentity(namesResult.values[0]?.[0]) !== "nama") {
+    throw new Error("Header Nama tidak ditemukan pada kolom D Master Organik.");
+  }
+  if (normalizeIdentity(emailsResult.values[0]?.[0]) !== "email") {
+    throw new Error("Header Email tidak ditemukan pada kolom W Master Organik.");
+  }
+
+  const candidates = new Map<string, Map<string, string>>();
+  emailsResult.values.slice(1).forEach((row, index) => {
+    const username = usernameFromEmail(row[0]);
+    const name = String(namesResult.values[index + 1]?.[0] ?? "").trim();
+    if (!username || !name) return;
+    const names = candidates.get(username) ?? new Map<string, string>();
+    names.set(normalizeIdentity(name), name);
+    candidates.set(username, names);
+  });
+
+  return new Map(
+    [...candidates.entries()].flatMap(([username, names]) =>
+      names.size === 1 ? [[username, [...names.values()][0]] as const] : [],
+    ),
+  );
+};
+
 const getFinalSelection = (
   record: KbliRecord,
   choice: string,
@@ -169,6 +201,7 @@ const getFinalSelection = (
 export default function KalkulatorKBLI() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const satkerContext = useSatkerConfigContext();
   const [activeTab, setActiveTab] = useState("calculator");
   const [selectedRowNumber, setSelectedRowNumber] = useState<number | null>(null);
   const [choice, setChoice] = useState("keep");
@@ -187,6 +220,16 @@ export default function KalkulatorKBLI() {
   });
   const sheetData = sheetQuery.data;
   const records = useMemo(() => sheetData?.records ?? [], [sheetData?.records]);
+  const masterOrganikSheetId = satkerContext?.getUserSatkerSheetId("masterorganik")
+    || (user?.satker === "3210" ? DEFAULT_MASTER_ORGANIK_SHEET_ID : "");
+  const masterOrganikNamesQuery = useQuery({
+    queryKey: ["kbli-verifier-master-organik", masterOrganikSheetId],
+    enabled: Boolean(masterOrganikSheetId),
+    queryFn: () => fetchMasterOrganikNames(masterOrganikSheetId),
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+  const masterOrganikNames = masterOrganikNamesQuery.data;
   const headersAreCurrent = EXPECTED_FINAL_HEADERS.every(
     (header, index) => sheetData?.headers[25 + index]?.trim() === header,
   );
@@ -396,6 +439,7 @@ export default function KalkulatorKBLI() {
   const verifierRows = useMemo(() => {
     const byVerifier = new Map<string, {
       username: string;
+      displayName: string;
       count: number;
       categoryCounts: Map<string, number>;
     }>();
@@ -404,9 +448,14 @@ export default function KalkulatorKBLI() {
       const verifier = record.verificationStatus
         .slice(VERIFIED_PREFIX.length)
         .trim() || "Nama tidak tercatat";
+      const username = normalizeIdentity(verifier);
+      const displayName = masterOrganikNames?.get(username)
+        || masterOrganikNames?.get(usernameFromEmail(username))
+        || verifier;
       const category = record.originalCategory.trim().toUpperCase() || "Tidak diketahui";
       const current = byVerifier.get(verifier) ?? {
         username: verifier,
+        displayName,
         count: 0,
         categoryCounts: new Map<string, number>(),
       };
@@ -416,7 +465,7 @@ export default function KalkulatorKBLI() {
     }
     return [...byVerifier.values()]
       .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username, "id"));
-  }, [records]);
+  }, [masterOrganikNames, records]);
 
   const rekapRows = useMemo(() => {
     const byKbli = new Map<string, { code: string; title: string; count: number }>();
@@ -487,6 +536,18 @@ export default function KalkulatorKBLI() {
             <Button type="button" variant="outline" size="sm" onClick={() => void sheetQuery.refetch()}>
               Coba lagi
             </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {activeTab === "monitoring" && masterOrganikNamesQuery.error && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Nama Master Organik tidak dapat dimuat</AlertTitle>
+          <AlertDescription>
+            Username tetap ditampilkan. {masterOrganikNamesQuery.error instanceof Error
+              ? masterOrganikNamesQuery.error.message
+              : "Periksa akses spreadsheet Master Organik."}
           </AlertDescription>
         </Alert>
       )}
@@ -730,7 +791,7 @@ export default function KalkulatorKBLI() {
                       {verifierRows.map((row) => (
                         <TableRow key={row.username} className="odd:bg-white even:bg-slate-50 hover:bg-sky-50">
                           <TableCell className="border border-slate-200 font-semibold text-slate-800">
-                            {row.username}
+                            {row.displayName || row.username}
                           </TableCell>
                           <TableCell className="w-20 min-w-20 max-w-20 border border-slate-200 bg-emerald-50/50 text-right font-semibold text-emerald-700">
                             {row.count.toLocaleString("id-ID")}
