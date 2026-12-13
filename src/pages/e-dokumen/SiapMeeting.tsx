@@ -225,6 +225,13 @@ export default function SiapMeeting() {
   }, [databaseSheetId, invoke, satkerContext, user?.satker]);
 
   const updateMeeting = (patch: Partial<Meeting>) => setMeeting((current) => ({ ...current, ...patch }));
+  const updateMeetingName = (name: string) => {
+    const activityName = name.trim();
+    updateMeeting({
+      name,
+      invitationAttachment: activityName ? `Surat Undangan ${activityName}` : "Surat Undangan Rapat",
+    });
+  };
   const updateParticipant = (index: number, patch: Partial<Participant>) =>
     setMeeting((current) => ({
       ...current,
@@ -325,7 +332,7 @@ export default function SiapMeeting() {
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2 sm:col-span-2">
                 <Label>Nama kegiatan *</Label>
-                <Input value={meeting.name} onChange={(event) => updateMeeting({ name: event.target.value })} placeholder="Nama kegiatan atau rapat" />
+                <Input value={meeting.name} onChange={(event) => updateMeetingName(event.target.value)} placeholder="Nama kegiatan atau rapat" />
               </div>
               <div className="space-y-2">
                 <Label>Nomor surat tugas</Label>
