@@ -93,7 +93,7 @@ const DEFAULT_VALUES: Partial<FormValues> = {
 const kecamatanOptions = ["Lemahsugih", "Bantarujeg", "Malausma", "Cikijing", "Cingambul", "Talaga", "Banjaran", "Argapura", "Maja", "Majalengka", "Cigasong", "Sukahaji", "Sindang", "Rajagaluh", "Sindangwangi", "Leuwimunding", "Palasah", "Jatiwangi", "Dawuan", "Kasokandel", "Panyingkiran", "Kadipaten", "Kertajati", "Jatitujuh", "Ligung", "Sumberjaya"];
 
 // Constants
-const DEFAULT_TARGET_SPREADSHEET_ID = "1o1lRjKm8-9KtAyx7eHTNUUZxGMtVi_jJ97rcFfrJOjk"; // Fallback for satker 3210
+const DEFAULT_TARGET_SPREADSHEET_ID = "10Rc_YT8xv_gOnuuRWAQyVEkxfgTOWiTH5lQt3guNAa0"; // Fallback for satker 3210
 const DEFAULT_ORGANIK_SHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM";
 const CREATOR_HEADERS = ["Pembuat Daftar", "Username Pembuat"] as const;
 
