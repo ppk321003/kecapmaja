@@ -30,6 +30,8 @@ const KEPENTINGAN_OPTIONS = [
   { id: "perpustakaan", label: "Layanan Perpustakaan" },
   { id: "konsultasi", label: "Konsultasi Statistik" },
   { id: "rekomendasi", label: "Rekomendasi Statistik (Khusus OPD/Pemda)" },
+  { id: "pelatihan", label: "Pelatihan/Briefing" },
+  { id: "undangan", label: "Menghadiri Undangan" },
   { id: "lainnya", label: "Lainnya" },
 ];
 

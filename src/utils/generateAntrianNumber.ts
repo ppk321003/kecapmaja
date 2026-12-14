@@ -6,6 +6,8 @@
  * - LP = Layanan Perpustakaan
  * - KS = Konsultasi Statistik
  * - RS = Rekomendasi Statistik (Khusus OPD/Pemda)
+ * - PB = Pelatihan/Briefing
+ * - MU = Menghadiri Undangan
  * - L  = Lainnya
  */
 
@@ -17,6 +19,8 @@ export const ANTRIAN_KODE: AntrianMapping = {
   perpustakaan: "LP",
   konsultasi: "KS",
   rekomendasi: "RS",
+  pelatihan: "PB",
+  undangan: "MU",
   lainnya: "L",
 };
 
@@ -86,6 +90,6 @@ export const generateAntrianNumber = (
  * @returns true jika format valid
  */
 export const isValidAntrianFormat = (nomorAntrian: string): boolean => {
-  const pattern = /^(LP|KS|RS|L)-\d{4}-\d{3}$/;
+  const pattern = /^(?:(?:LP|KS|RS|PB|MU|L)-)+\d{4}-\d{3}$/;
   return pattern.test(nomorAntrian);
 };

@@ -236,6 +236,15 @@ const parseTimestamp = (ts: string): Date | null => {
   );
 };
 
+const normalizeVisitorOrigin = (origin: string): string => {
+  const normalized = origin.trim().replace(/\s+/g, " ");
+  const key = normalized.toLocaleLowerCase("id");
+  if (key === "mitra" || key === "mitra statistik" || key === "mitra bps") {
+    return "Mitra Statistik";
+  }
+  return normalized;
+};
+
 const DashboardPelayanan = ({ filterTahun }: DashboardPelayananProps) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -294,7 +303,9 @@ const DashboardPelayanan = ({ filterTahun }: DashboardPelayananProps) => {
   const stats = useMemo(() => {
     const total = filtered.length;
     const uniquePengunjung = new Set(filtered.map((r) => r.nama.toLowerCase())).size;
-    const uniqueInstansi = new Set(filtered.map((r) => r.asal.toLowerCase()).filter(Boolean)).size;
+    const uniqueInstansi = new Set(
+      filtered.map((r) => normalizeVisitorOrigin(r.asal).toLocaleLowerCase("id")).filter(Boolean),
+    ).size;
 
     // Bulan teramai
     const perBulan: Record<number, number> = {};
@@ -448,7 +459,8 @@ const DashboardPelayanan = ({ filterTahun }: DashboardPelayananProps) => {
   const topInstansi = useMemo(() => {
     const map: Record<string, number> = {};
     filtered.forEach((r) => {
-      if (r.asal) map[r.asal] = (map[r.asal] || 0) + 1;
+      const origin = normalizeVisitorOrigin(r.asal);
+      if (origin) map[origin] = (map[origin] || 0) + 1;
     });
     return Object.entries(map)
       .map(([name, value]) => ({ name, value }))
