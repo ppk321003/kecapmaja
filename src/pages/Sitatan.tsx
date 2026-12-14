@@ -44,6 +44,7 @@ import { useSatkerConfigContext } from '@/contexts/SatkerConfigContext';
 import { useMitraStatistik, useOrganikBPS } from '@/hooks/use-database';
 import { useToast } from '@/hooks/use-toast';
 import { readSheetValues } from '@/lib/sheets-read';
+import { normalizeIdentity, usernameFromEmail } from '@/lib/master-organik';
 import { supabase } from '@/integrations/supabase/client';
 import { generateNextDocumentId, getNextSequenceNumberFromSheet, monthlyPrefix } from '@/utils/document-id';
 import {
@@ -767,6 +768,19 @@ export default function Sitatan() {
     years.add('2027');
     return [...years].sort((a, b) => b.localeCompare(a));
   }, [records]);
+
+  const creatorNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const person of organikData) {
+      const name = person.name.trim();
+      const email = normalizeIdentity(person.email);
+      if (!name || !email) continue;
+      names.set(email, name);
+      const username = usernameFromEmail(email);
+      if (username) names.set(username, name);
+    }
+    return names;
+  }, [organikData]);
 
   const archiveGroups = useMemo(() => {
     const groups = new Map<string, string>();
@@ -1760,7 +1774,7 @@ export default function Sitatan() {
                           <td className="whitespace-nowrap p-3">
                             <div>{displayDate(record.date)}</div>
                             <div className="text-xs font-semibold text-violet-700 dark:text-violet-400">
-                              ({record.creator || '—'})
+                              ({creatorNames.get(normalizeIdentity(record.creator)) || record.creator || '—'})
                             </div>
                           </td>
                           <td className="max-w-[260px] whitespace-pre-wrap p-3">{record.recipient || '—'}</td>

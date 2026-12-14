@@ -8,6 +8,7 @@ const DEFAULT_MASTER_SPREADSHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCv
 interface OrganikBPS {
   id: string;
   name: string;
+  email: string;
   nip: string;
   jabatan: string;
   kecamatan: string;
@@ -73,6 +74,7 @@ export const useOrganikBPS = () => {
   const data: OrganikBPS[] = rawData.map((row: any, index: number) => ({
     id: row.nip || `organik-${index}`,
     name: row.nama || '',
+    email: row.email || '',
     nip: row.nip || '',
     jabatan: row.jabatan || '',
     kecamatan: row.kecamatan || '',
