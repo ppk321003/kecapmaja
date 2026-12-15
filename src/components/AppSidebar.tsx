@@ -91,7 +91,7 @@ const umumItems = [
   { title: "Surat & Disposisi", url: "/surat-disposisi", icon: Mail },
   { title: "Sitatan", url: "/sitatan", icon: FileText },
   { title: "Bank Dokumen", url: "/bank-dokumen", icon: FolderOpen },
-];
+].sort((left, right) => left.title.localeCompare(right.title, "id", { sensitivity: "base" }));
 
 // MENU GROUP: SENSUS EKONOMI 2026 ITEMS (MAIN MENU GROUP NOW)
 const sensusEkonomiItems = [

@@ -444,7 +444,9 @@ export default function BankDokumen() {
       <div className="space-y-6 p-4 md:p-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Bank Dokumen</h1>
-          <p className="text-muted-foreground">Unggah dan kelola dokumen bersama.</p>
+          <p className="text-muted-foreground">
+            Sarana unggah dan penyimpanan berkas organisasi secara terstruktur serta mudah diakses.
+          </p>
         </div>
         <Card>
           <CardContent className="py-6">
@@ -462,6 +464,9 @@ export default function BankDokumen() {
     <div className="space-y-6 p-4 md:p-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Bank Dokumen</h1>
+        <p className="text-muted-foreground">
+          Sarana unggah dan penyimpanan berkas organisasi secara terstruktur serta mudah diakses.
+        </p>
       </div>
 
       <Card>
