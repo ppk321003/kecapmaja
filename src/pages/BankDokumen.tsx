@@ -46,6 +46,7 @@ import {
   BankDokumenType,
   downloadBankDokumen,
   editBankDokumenMetadata,
+  getBankDokumenPreviewUrl,
   listBankDokumen,
   setBankDokumenDeleted,
   uploadBankDokumen,
@@ -325,18 +326,8 @@ export default function BankDokumen() {
     previewWindow.opener = null;
     setBusyDocumentId(record.documentId);
     try {
-      const { blob } = await downloadBankDokumen(sessionToken, record.documentId);
-      const previewBlob = blob.type && blob.type !== 'application/octet-stream'
-        ? blob
-        : new Blob([blob], { type: record.mimeType || blob.type });
-      const url = URL.createObjectURL(previewBlob);
-      previewWindow.location.replace(url);
-      const cleanupInterval = window.setInterval(() => {
-        if (previewWindow.closed) {
-          URL.revokeObjectURL(url);
-          window.clearInterval(cleanupInterval);
-        }
-      }, 5000);
+      const previewUrl = await getBankDokumenPreviewUrl(sessionToken, record.documentId);
+      previewWindow.location.replace(previewUrl);
     } catch (error) {
       previewWindow.close();
       toast({ title: 'Tidak dapat membuka dokumen', description: getErrorMessage(error), variant: 'destructive' });

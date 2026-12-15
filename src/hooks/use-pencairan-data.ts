@@ -284,7 +284,10 @@ export function usePencairanData() {
 
       return sortedSubmissions;
     },
-    refetchInterval: 30000,
+    staleTime: 60_000,
+    refetchInterval: 300_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 }
 

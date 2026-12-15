@@ -125,6 +125,10 @@ function dispatchBankDokumenRequest_(request) {
       const user = requireBankDokumenSession_(request.sessionToken);
       return authorizeBankDokumenDownload_(request.documentId, user);
     }
+    case 'authorizePreview': {
+      const user = requireBankDokumenSession_(request.sessionToken);
+      return authorizeBankDokumenPreview_(request.documentId, user);
+    }
     default:
       throw bankDokumenError_('INVALID_ACTION', 'Operasi dokumen tidak dikenali.');
   }
@@ -893,6 +897,25 @@ function authorizeBankDokumenDownload_(documentId, user) {
     fileName: file.name,
     mimeType: file.mimeType || found.record.mimeType || 'application/octet-stream',
     accessToken: ScriptApp.getOAuthToken(),
+  };
+}
+
+function authorizeBankDokumenPreview_(documentId, user) {
+  const id = String(documentId || '');
+  if (!id) throw bankDokumenError_('INVALID_INPUT', 'ID dokumen tidak tersedia.');
+  const { sheet, headerMap } = getBankDokumenSheet_(user);
+  const found = findBankDokumenRecord_(sheet, headerMap, id);
+  if (!found) throw bankDokumenError_('NOT_FOUND', 'Dokumen tidak ditemukan.');
+  if (found.record.status !== 'Aktif') {
+    throw bankDokumenError_('NOT_FOUND', 'Dokumen tidak tersedia.');
+  }
+
+  const file = getDriveFileMetadata_(found.record.driveFileId);
+  if (file.trashed || !(file.parents || []).includes(found.record.driveFolderId)) {
+    throw bankDokumenError_('NOT_FOUND', 'File tidak tersedia di Google Drive.');
+  }
+  return {
+    previewUrl: `https://drive.google.com/file/d/${encodeURIComponent(found.record.driveFileId)}/preview`,
   };
 }
 

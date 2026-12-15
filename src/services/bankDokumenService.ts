@@ -164,6 +164,18 @@ export async function downloadBankDokumen(
   return { blob: data, fileName };
 }
 
+export async function getBankDokumenPreviewUrl(
+  sessionToken: string,
+  documentId: string,
+): Promise<string> {
+  const result = await invokeBankDokumen<{ previewUrl: string }>(
+    'authorizePreview',
+    sessionToken,
+    { documentId },
+  );
+  return result.previewUrl;
+}
+
 interface UploadSession {
   uploadSessionId: string;
 }

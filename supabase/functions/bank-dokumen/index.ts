@@ -34,6 +34,7 @@ const PUBLIC_ACTIONS = new Set([
   "editMetadata",
   "softDelete",
   "restore",
+  "authorizePreview",
 ]);
 
 class BankDokumenError extends Error {
@@ -173,6 +174,14 @@ Deno.serve(async (request: Request): Promise<Response> => {
       throw new BankDokumenError("Permintaan metadata terlalu besar.", 413);
     }
     if (body.action === "download") return await handleDownload(body);
+    if (body.action === "authorizePreview") {
+      const result = await callAppsScript(body);
+      const previewUrl = typeof result.previewUrl === "string" ? result.previewUrl : "";
+      if (!previewUrl) {
+        throw new BankDokumenError("URL pratinjau Google Drive tidak tersedia.", 502);
+      }
+      return jsonResponse({ ok: true, previewUrl });
+    }
     if (!PUBLIC_ACTIONS.has(body.action)) {
       throw new BankDokumenError("Operasi dokumen tidak diizinkan.", 400);
     }
