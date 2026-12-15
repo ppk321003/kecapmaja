@@ -8,6 +8,8 @@ interface User {
   satker: string;
   sitatanToken?: string;
   karierkuToken?: string;
+  bankDokumenSessionToken?: string;
+  bankDokumenSessionError?: string;
 }
 
 interface AuthContextType {
@@ -35,10 +37,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Logout function
   const logout = useCallback(() => {
+    const bankDokumenSessionToken = user?.bankDokumenSessionToken;
+    if (bankDokumenSessionToken) {
+      void supabase.functions.invoke('bank-dokumen', {
+        body: { action: 'logout', sessionToken: bankDokumenSessionToken },
+      }).then(({ error }) => {
+        if (error) console.warn('[AuthContext.logout] Sesi Bank Dokumen tidak dapat dicabut:', error);
+      }).catch((error: unknown) => {
+        console.error('[AuthContext.logout] Gagal mencabut sesi Bank Dokumen:', error);
+      });
+    }
     setUser(null);
     localStorage.removeItem('simaja_user');
     localStorage.removeItem('simaja_last_activity');
-  }, []);
+  }, [user]);
 
   // Reset idle timer on user activity
   const resetIdleTimer = useCallback(() => {
@@ -68,7 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
     }
-  }, []);
+  }, [logout, user]);
 
   // Set up activity listeners
   useEffect(() => {
@@ -160,6 +172,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (foundUser) {
         let sitatanToken: string | undefined;
         let karierkuToken: string | undefined;
+        let bankDokumenSessionToken: string | undefined;
+        let bankDokumenSessionError: string | undefined;
         if (foundUser.satker) {
           try {
             const { data, error } = await supabase.functions.invoke('google-sheets', {
@@ -192,6 +206,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        try {
+          const { data, error } = await supabase.functions.invoke('bank-dokumen', {
+            body: {
+              action: 'login',
+              username: foundUser.username,
+              password,
+            },
+          });
+          if (error) throw error;
+          if (typeof data?.sessionToken !== 'string') {
+            throw new Error('Layanan tidak mengembalikan sesi.');
+          }
+          bankDokumenSessionToken = data.sessionToken;
+        } catch (sessionError) {
+          console.error('[AuthContext.login] Tidak dapat membuat sesi Bank Dokumen:', sessionError);
+          bankDokumenSessionError = 'Sesi Bank Dokumen belum tersedia. Coba masuk kembali setelah layanan dikonfigurasi.';
+        }
+
         console.log('[AuthContext.login] User found:', {
           username: foundUser.username,
           role: foundUser.role,
@@ -204,6 +236,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           satker: foundUser.satker,
           sitatanToken,
           karierkuToken,
+          bankDokumenSessionToken,
+          bankDokumenSessionError,
         });
 
         const loginTimestamp = new Date().toISOString();

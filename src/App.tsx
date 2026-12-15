@@ -83,6 +83,7 @@ import TugasSaya from "./pages/TugasSaya";
 import Dokumenku from "./pages/Dokumenku";
 import TamuSaya from "./pages/TamuSaya";
 import KarierSaya from "./pages/KarierSaya";
+import BankDokumen from "./pages/BankDokumen";
 
 const queryClient = new QueryClient();
 
@@ -126,6 +127,7 @@ const App = () => (
             <Route path="/book-aula" element={<ProtectedRoute><Layout><BookAula /></Layout></ProtectedRoute>} />
             <Route path="/surat-disposisi" element={<ProtectedRoute><Layout><SuratDisposisi /></Layout></ProtectedRoute>} />
             <Route path="/sitatan" element={<ProtectedRoute><Layout><Sitatan /></Layout></ProtectedRoute>} />
+            <Route path="/bank-dokumen" element={<ProtectedRoute><Layout><BankDokumen /></Layout></ProtectedRoute>} />
             <Route path="/plotting-mitra" element={<ProtectedRoute><Layout><PlottingMitra /></Layout></ProtectedRoute>} />
             <Route path="/usulan-pencairan" element={<ProtectedRoute><Layout><UsulanPencairan /></Layout></ProtectedRoute>} />
             <Route path="/aki-to-bendahara" element={<ProtectedRoute><Layout><AkiToBendahara /></Layout></ProtectedRoute>} />

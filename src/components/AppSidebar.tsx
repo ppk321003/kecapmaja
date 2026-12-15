@@ -90,6 +90,7 @@ const umumItems = [
   { title: "Book Aula", url: "/book-aula", icon: Building2 },
   { title: "Surat & Disposisi", url: "/surat-disposisi", icon: Mail },
   { title: "Sitatan", url: "/sitatan", icon: FileText },
+  { title: "Bank Dokumen", url: "/bank-dokumen", icon: FolderOpen },
 ];
 
 // MENU GROUP: SENSUS EKONOMI 2026 ITEMS (MAIN MENU GROUP NOW)
@@ -236,6 +237,7 @@ export function AppSidebar() {
         "/sensus-ekonomi-2026/nilai-tambah-bruto",
         "/book-aula",
         "/surat-disposisi",
+        "/bank-dokumen",
       ].includes(item.url);
     }
     if (!item.conditional) return true;

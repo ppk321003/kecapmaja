@@ -15,6 +15,7 @@ import { DEFAULT_MASTER_ORGANIK_SHEET_ID } from "@/hooks/use-master-organik-prof
 import { readSheetValues } from "@/lib/sheets-read";
 import { normalizeIdentity, usernameFromEmail } from "@/lib/master-organik";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { fetchMasterOrganikNames } from "@/services/masterOrganikService";
 import { supabase } from "@/integrations/supabase/client";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -149,35 +150,6 @@ const fetchKbliSheet = async (): Promise<KbliSheetData> => {
   );
 
   return { headers, records };
-};
-
-const fetchMasterOrganikNames = async (spreadsheetId: string): Promise<Map<string, string>> => {
-  const [namesResult, emailsResult] = await Promise.all([
-    readSheetValues({ spreadsheetId, range: "MASTER.ORGANIK!D:D" }),
-    readSheetValues({ spreadsheetId, range: "MASTER.ORGANIK!W:W" }),
-  ]);
-  if (normalizeIdentity(namesResult.values[0]?.[0]) !== "nama") {
-    throw new Error("Header Nama tidak ditemukan pada kolom D Master Organik.");
-  }
-  if (normalizeIdentity(emailsResult.values[0]?.[0]) !== "email") {
-    throw new Error("Header Email tidak ditemukan pada kolom W Master Organik.");
-  }
-
-  const candidates = new Map<string, Map<string, string>>();
-  emailsResult.values.slice(1).forEach((row, index) => {
-    const username = usernameFromEmail(row[0]);
-    const name = String(namesResult.values[index + 1]?.[0] ?? "").trim();
-    if (!username || !name) return;
-    const names = candidates.get(username) ?? new Map<string, string>();
-    names.set(normalizeIdentity(name), name);
-    candidates.set(username, names);
-  });
-
-  return new Map(
-    [...candidates.entries()].flatMap(([username, names]) =>
-      names.size === 1 ? [[username, [...names.values()][0]] as const] : [],
-    ),
-  );
 };
 
 const getFinalSelection = (
