@@ -41,6 +41,8 @@ export interface SatkerConfig {
   suratdisposisi_sheet_id?: string;
   sitatan_sheet_id?: string;
   siapmeeting_sheet_id?: string;
+  bank_dokumen_sheet_id?: string;
+  output_bank_dokumen_folder_id?: string;
 }
 
 /**
@@ -57,7 +59,7 @@ export function useSatkerConfig(enabled = true) {
         // Dibaca langsung dari Google Sheets (tanpa Supabase)
         const data = await readSheetValues({
           spreadsheetId: MASTER_CONFIG_SPREADSHEET_ID,
-          range: `${CONFIG_SHEET_NAME}!A:AH`,
+          range: `${CONFIG_SHEET_NAME}!A:AJ`,
         });
         rows = Array.isArray(data?.values) ? data.values : [];
       } catch (readError) {
@@ -125,6 +127,8 @@ export function useSatkerConfig(enabled = true) {
           sitatan_sheet_id: extractSheetId(row[32]),
           siapmeeting_sheet_id: extractSheetId(row[33]),
           plotting_sheet_id: extractSheetId(row[29]),
+          bank_dokumen_sheet_id: extractSheetId(row[34]),
+          output_bank_dokumen_folder_id: extractDriveFolderId(row[35]),
         }));
 
       console.log('[useSatkerConfig] Loaded satker configs:', configs.map(c => ({
@@ -147,7 +151,7 @@ export function useSatkerConfig(enabled = true) {
 export function getSheetIdBySatkerAndModule(
   configs: SatkerConfig[] | undefined,
   satker_id: string,
-  module: 'pencairan' | 'pengadaan' | 'entrikegiatan' | 'tagging' | 'masterorganik' | 'perjalanan' | 'daftarhadir' | 'dokpengadaan' | 'kak' | 'kuiperjadin' | 'kuitranport' | 'lembur' | 'spjhonor' | 'sk' | 'super' | 'tandaterima' | 'spjtranslok' | 'uh' | 'linkers' | 'kecaptobendahara' | 'kuitansi' | 'bahanrevisi' | 'spkoutput' | 'pulsa' | 'aula' | 'suratdisposisi' | 'sitatan' | 'siapmeeting'
+  module: 'pencairan' | 'pengadaan' | 'entrikegiatan' | 'tagging' | 'masterorganik' | 'perjalanan' | 'daftarhadir' | 'dokpengadaan' | 'kak' | 'kuiperjadin' | 'kuitranport' | 'lembur' | 'spjhonor' | 'sk' | 'super' | 'tandaterima' | 'spjtranslok' | 'uh' | 'linkers' | 'kecaptobendahara' | 'kuitansi' | 'bahanrevisi' | 'spkoutput' | 'pulsa' | 'aula' | 'suratdisposisi' | 'sitatan' | 'siapmeeting' | 'bank_dokumen' | 'output_bank_dokumen'
 ): string | null {
   if (!configs) {
     console.warn(`[getSheetIdBySatkerAndModule] Configs is undefined, cannot find satker ${satker_id}`);
@@ -189,6 +193,8 @@ export function getSheetIdBySatkerAndModule(
     suratdisposisi: 'suratdisposisi_sheet_id',
     sitatan: 'sitatan_sheet_id',
     siapmeeting: 'siapmeeting_sheet_id',
+    bank_dokumen: 'bank_dokumen_sheet_id',
+    output_bank_dokumen: 'output_bank_dokumen_folder_id',
   };
 
   const sheetId = config[moduleKeyMap[module]];
@@ -204,6 +210,16 @@ export function getSheetIdBySatkerAndModule(
 export function extractSheetId(v?: string): string {
   const t = (v ?? '').trim();
   if (!t) return '';
-  const m = t.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  const m = t.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/)
+    || t.match(/^([a-zA-Z0-9_-]+)(?:[?#].*)?$/);
   return m ? m[1] : t;
+}
+
+/** Ambil ID folder Drive dari ID mentah atau link folder */
+export function extractDriveFolderId(v?: string): string {
+  const t = (v ?? '').trim();
+  if (!t) return '';
+  const m = t.match(/\/folders\/([a-zA-Z0-9_-]+)/)
+    || t.match(/^([a-zA-Z0-9_-]+)(?:[?#].*)?$/);
+  return m ? m[1] : '';
 }

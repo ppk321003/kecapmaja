@@ -108,6 +108,10 @@ function getUploaderDisplayName(record: BankDokumenRecord, names?: Map<string, s
   return names?.get(username) || record.uploader;
 }
 
+function getRecordCategory(record: BankDokumenRecord): string {
+  return record.documentType === 'SPM' ? record.spmCategory : record.documentType;
+}
+
 function recordMatchesSearch(record: BankDokumenRecord, search: string, uploaderName: string): boolean {
   const query = search.trim().toLowerCase();
   if (!query) return true;
@@ -144,6 +148,7 @@ export default function BankDokumen() {
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [documentType, setDocumentType] = useState<BankDokumenType>('Surat Keputusan');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
@@ -183,11 +188,17 @@ export default function BankDokumen() {
 
   const visibleRecords = useMemo(() => records
     .filter((record) => showDeleted || record.status !== 'Dihapus')
+    .filter((record) => categoryFilter === 'all' || getRecordCategory(record) === categoryFilter)
     .filter((record) => recordMatchesSearch(
       record,
       search,
       getUploaderDisplayName(record, masterOrganikNames),
-    )), [records, search, showDeleted, masterOrganikNames]);
+    )), [records, categoryFilter, search, showDeleted, masterOrganikNames]);
+  const categoryOptions = useMemo(
+    () => [...new Set(records.map(getRecordCategory).filter(Boolean))]
+      .sort((left, right) => left.localeCompare(right, 'id', { sensitivity: 'base' })),
+    [records],
+  );
   const sortedRecords = useMemo(() => {
     const direction = sortDirection === 'asc' ? 1 : -1;
     return [...visibleRecords].sort((first, second) => {
@@ -199,8 +210,8 @@ export default function BankDokumen() {
           secondValue = second.title;
           break;
         case 'category':
-          firstValue = first.documentType === 'SPM' ? first.spmCategory : first.documentType;
-          secondValue = second.documentType === 'SPM' ? second.spmCategory : second.documentType;
+          firstValue = getRecordCategory(first);
+          secondValue = getRecordCategory(second);
           break;
         case 'tanggalSP2D':
           firstValue = first.tanggalSP2D;
@@ -237,7 +248,7 @@ export default function BankDokumen() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, showDeleted, sortField, sortDirection, pageSize]);
+  }, [search, categoryFilter, showDeleted, sortField, sortDirection, pageSize]);
 
   useEffect(() => {
     setCurrentPage((page) => Math.min(page, pageCount));
@@ -607,6 +618,17 @@ export default function BankDokumen() {
                 className="pl-9"
               />
             </div>
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger className="w-full sm:w-[190px]" aria-label="Filter kategori">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Semua kategori</SelectItem>
+                {categoryOptions.map((category) => (
+                  <SelectItem key={category} value={category}>{category}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
               <input type="checkbox" checked={showDeleted} onChange={(event) => setShowDeleted(event.target.checked)} />
               Tampilkan dokumen yang saya hapus

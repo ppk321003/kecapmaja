@@ -221,7 +221,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           bankDokumenSessionToken = data.sessionToken;
         } catch (sessionError) {
           console.error('[AuthContext.login] Tidak dapat membuat sesi Bank Dokumen:', sessionError);
-          bankDokumenSessionError = 'Sesi Bank Dokumen belum tersedia. Coba masuk kembali setelah layanan dikonfigurasi.';
+          const response = sessionError instanceof Error
+            ? (sessionError as Error & { context?: unknown }).context
+            : null;
+          const responseError = response instanceof Response
+            ? await response.clone().json().catch(() => null) as { error?: string } | null
+            : null;
+          bankDokumenSessionError = responseError?.error
+            || (sessionError instanceof Error ? sessionError.message : '')
+            || 'Sesi Bank Dokumen belum tersedia. Coba masuk kembali setelah layanan dikonfigurasi.';
         }
 
         console.log('[AuthContext.login] User found:', {

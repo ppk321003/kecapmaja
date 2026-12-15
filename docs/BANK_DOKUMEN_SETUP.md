@@ -20,7 +20,7 @@ does not replace or rename the Drive file.
 ## 1. Prepare Apps Script
 
 Create a standalone Apps Script project under the Google account that owns (or
-has Editor access to) both the spreadsheet and the `Bank Dokumen` Drive folder.
+has Editor access to) the satker spreadsheets and output Drive folders.
 Add `scripts/apps-script-bank-dokumen/Code.gs` and copy the matching
 `appsscript.json` manifest. The Drive API must be enabled for the Apps Script
 project's Google Cloud project.
@@ -29,10 +29,21 @@ In **Project Settings → Script properties**, add:
 
 | Property | Value |
 | --- | --- |
-| `BANK_DOKUMEN_SPREADSHEET_ID` | `1R_jZwynE1a_6vlkmCReDw8Rg-XeEN6wR1L2I44rTWAc` |
-| `BANK_DOKUMEN_ROOT_FOLDER_ID` | `1c9IeK24IW8-L4-Nw5qYipaCK_QV_fNEm` |
 | `BANK_DOKUMEN_USERS_SPREADSHEET_ID` | `1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938` |
 | `BANK_DOKUMEN_BRIDGE_SECRET` | A randomly generated secret with at least 32 characters |
+
+The signed-in user's satker is read from column F of the `user` sheet. The
+Apps Script looks up that satker in the master `satker_config` sheet and uses:
+
+| Column | Header | Value |
+| --- | --- | --- |
+| AI | `bank_dokumen` | Spreadsheet ID for the satker's document records |
+| AJ | `output_bank_dokumen` | Drive folder ID or folder URL for the satker's uploaded files |
+
+Neither cell may be blank. The folder URL may include query parameters; the
+Apps Script extracts the folder ID. Each records spreadsheet must have a
+`Sheet1` tab with the headers listed below. The Apps Script account must have
+Editor access to every configured spreadsheet and output folder.
 
 Use the **exact same** bridge secret in Supabase. Never put it in React code,
 commit it, or send it in chat.
@@ -64,7 +75,9 @@ token.
 
 ## 3. Verify
 
-1. Confirm row 1 in `Sheet1` has these exact headers:
+1. For the user's satker, confirm columns AI and AJ of `satker_config` contain
+   the records spreadsheet ID and output folder ID or URL. Confirm row 1 in that
+   spreadsheet's `Sheet1` has these exact headers:
 
    `ID Dokumen`, `Jenis Dokumen`, `Kategori SPM`, `Nama/Judul Dokumen`,
    `Nama File Asli`, `Nomor SPM`, `Tanggal SPM`, `Nilai SPM`, `Nomor SP2D`,

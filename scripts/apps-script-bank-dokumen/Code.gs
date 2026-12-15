@@ -48,6 +48,8 @@ const BANK_DOKUMEN_MAX_FILE_SIZE = 150 * 1024 * 1024;
 const BANK_DOKUMEN_UPLOAD_CHUNK_SIZE = 3 * 1024 * 1024;
 const BANK_DOKUMEN_SESSION_TTL_SECONDS = 21600;
 const BANK_DOKUMEN_TIME_ZONE = 'Asia/Jakarta';
+const BANK_DOKUMEN_MASTER_CONFIG_SPREADSHEET_ID = '1CBpS-rhb5pSSHFoleUoRa8D8CGeMh61tCoF82S0W0cQ';
+const BANK_DOKUMEN_SATKER_CONFIG_SHEET_NAME = 'satker_config';
 const BANK_DOKUMEN_MONTHS = [
   'Januari',
   'Februari',
@@ -89,7 +91,7 @@ function dispatchBankDokumenRequest_(request) {
       return logoutBankDokumen_(request.sessionToken);
     case 'list': {
       const user = requireBankDokumenSession_(request.sessionToken);
-      return { records: listBankDokumen_(user.username) };
+      return { records: listBankDokumen_(user) };
     }
     case 'initUpload': {
       const user = requireBankDokumenSession_(request.sessionToken);
@@ -131,8 +133,6 @@ function dispatchBankDokumenRequest_(request) {
 function getBankDokumenConfig_() {
   const properties = PropertiesService.getScriptProperties();
   const config = {
-    spreadsheetId: properties.getProperty('BANK_DOKUMEN_SPREADSHEET_ID'),
-    rootFolderId: properties.getProperty('BANK_DOKUMEN_ROOT_FOLDER_ID'),
     usersSpreadsheetId: properties.getProperty('BANK_DOKUMEN_USERS_SPREADSHEET_ID'),
     bridgeSecret: properties.getProperty('BANK_DOKUMEN_BRIDGE_SECRET'),
   };
@@ -141,6 +141,77 @@ function getBankDokumenConfig_() {
     throw bankDokumenError_('SERVER_NOT_CONFIGURED', `Properti Apps Script belum lengkap: ${missing.join(', ')}.`);
   }
   return config;
+}
+
+function getBankDokumenSatkerConfig_(satkerId) {
+  const normalizedSatkerId = String(satkerId || '').trim();
+  if (!normalizedSatkerId) {
+    throw bankDokumenError_('SERVER_NOT_CONFIGURED', 'Satker pengguna tidak ditemukan.');
+  }
+
+  const sheet = SpreadsheetApp.openById(BANK_DOKUMEN_MASTER_CONFIG_SPREADSHEET_ID)
+    .getSheetByName(BANK_DOKUMEN_SATKER_CONFIG_SHEET_NAME);
+  if (!sheet) {
+    throw bankDokumenError_('SERVER_NOT_CONFIGURED', 'Sheet satker_config tidak ditemukan.');
+  }
+
+  const headers = sheet.getRange(1, 1, 1, 36).getDisplayValues()[0]
+    .map((value) => String(value || '').trim());
+  if (headers[34] !== 'bank_dokumen' || headers[35] !== 'output_bank_dokumen') {
+    throw bankDokumenError_(
+      'SERVER_NOT_CONFIGURED',
+      'Header kolom AI/AJ pada satker_config harus bernama bank_dokumen dan output_bank_dokumen.'
+    );
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    throw bankDokumenError_('SERVER_NOT_CONFIGURED', `Konfigurasi Bank Dokumen untuk Satker ${normalizedSatkerId} belum tersedia.`);
+  }
+  const satkerIds = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+  const matchingRows = [];
+  satkerIds.forEach((row, index) => {
+    if (String(row[0] || '').trim() === normalizedSatkerId) matchingRows.push(index + 2);
+  });
+  if (matchingRows.length !== 1) {
+    throw bankDokumenError_('SERVER_NOT_CONFIGURED', `Konfigurasi Bank Dokumen untuk Satker ${normalizedSatkerId} tidak ditemukan atau duplikat.`);
+  }
+
+  const values = sheet.getRange(matchingRows[0], 35, 1, 2).getDisplayValues()[0]
+    .map((value) => String(value || '').trim());
+  if (!values[0] || !values[1]) {
+    throw bankDokumenError_(
+      'SERVER_NOT_CONFIGURED',
+      `Isi kolom AI (bank_dokumen) dan AJ (output_bank_dokumen) pada satker_config untuk Satker ${normalizedSatkerId}.`
+    );
+  }
+  return {
+    spreadsheetId: normalizeBankDokumenSpreadsheetId_(values[0]),
+    rootFolderId: normalizeBankDokumenFolderId_(values[1]),
+  };
+}
+
+function normalizeBankDokumenSpreadsheetId_(value) {
+  const text = String(value || '').trim();
+  const match = text.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/)
+    || text.match(/^([A-Za-z0-9_-]+)(?:[?#].*)?$/);
+  if (!match) {
+    throw bankDokumenError_('SERVER_NOT_CONFIGURED', 'ID spreadsheet pada kolom AI tidak valid.');
+  }
+  return match[1];
+}
+
+function normalizeBankDokumenFolderId_(value) {
+  const text = String(value || '').trim();
+  const match = text.match(/\/folders\/([A-Za-z0-9_-]+)/)
+    || text.match(/^([A-Za-z0-9_-]+)(?:[?#].*)?$/);
+  if (!match) {
+    throw bankDokumenError_(
+      'SERVER_NOT_CONFIGURED',
+      'ID folder pada kolom AJ tidak valid. Isi ID folder atau URL folder Google Drive.'
+    );
+  }
+  return match[1];
 }
 
 function requireBridgeSecret_(receivedSecret) {
@@ -183,12 +254,18 @@ function loginBankDokumen_(username, password) {
     throw bankDokumenError_('INVALID_CREDENTIALS', 'Username atau password tidak valid.');
   }
 
+  const satkerId = String(matchingUser[5] || '').trim();
+  if (!satkerId) {
+    throw bankDokumenError_('SERVER_NOT_CONFIGURED', 'Satker pengguna belum diatur pada kolom F sheet user.');
+  }
+  getBankDokumenSatkerConfig_(satkerId);
+
   cache.remove(rateLimitKey);
   const canonicalUsername = String(matchingUser[0] || '').trim();
   const sessionToken = `${Utilities.getUuid()}-${Utilities.getUuid()}`;
   cache.put(
     getSessionCacheKey_(sessionToken),
-    JSON.stringify({ username: canonicalUsername }),
+    JSON.stringify({ username: canonicalUsername, satkerId }),
     BANK_DOKUMEN_SESSION_TTL_SECONDS
   );
   return { sessionToken, username: canonicalUsername };
@@ -221,7 +298,7 @@ function requireBankDokumenSession_(sessionToken) {
     throw bankDokumenError_('SESSION_EXPIRED', 'Sesi Bank Dokumen tidak valid. Silakan masuk kembali.');
   }
 
-  if (!user.username) {
+  if (!user.username || !user.satkerId) {
     cache.remove(cacheKey);
     throw bankDokumenError_('SESSION_EXPIRED', 'Sesi Bank Dokumen tidak valid. Silakan masuk kembali.');
   }
@@ -243,8 +320,8 @@ function getLoginRateLimitKey_(username) {
   return `bank_dokumen_login_${Utilities.base64EncodeWebSafe(digest).slice(0, 40)}`;
 }
 
-function getBankDokumenSheet_() {
-  const config = getBankDokumenConfig_();
+function getBankDokumenSheet_(user) {
+  const config = getBankDokumenSatkerConfig_(user.satkerId);
   const sheet = SpreadsheetApp.openById(config.spreadsheetId).getSheetByName('Sheet1');
   if (!sheet) {
     throw bankDokumenError_('SHEET_NOT_FOUND', 'Tab Sheet1 tidak ditemukan pada spreadsheet pencatatan.');
@@ -268,8 +345,8 @@ function validateBankDokumenHeaders_(sheet) {
   return headerMap;
 }
 
-function listBankDokumen_(username) {
-  const { sheet, headerMap } = getBankDokumenSheet_();
+function listBankDokumen_(user) {
+  const { sheet, headerMap } = getBankDokumenSheet_(user);
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
 
@@ -277,7 +354,7 @@ function listBankDokumen_(username) {
   return rows
     .map((row, index) => bankDokumenRecordFromRow_(row, headerMap, index + 2))
     .filter((record) => record.documentId)
-    .filter((record) => record.status !== 'Dihapus' || sameBankDokumenUser_(record.uploader, username))
+    .filter((record) => record.status !== 'Dihapus' || sameBankDokumenUser_(record.uploader, user.username))
     .sort((left, right) => String(right.uploadedAt).localeCompare(String(left.uploadedAt)))
     .map(publicBankDokumenRecord_);
 }
@@ -333,7 +410,8 @@ function beginBankDokumenUpload_(request, user) {
   const year = Utilities.formatDate(timestamp, BANK_DOKUMEN_TIME_ZONE, 'yyyy');
   const monthNumber = Number(Utilities.formatDate(timestamp, BANK_DOKUMEN_TIME_ZONE, 'M'));
   const monthFolderName = `${String(monthNumber).padStart(2, '0')} - ${BANK_DOKUMEN_MONTHS[monthNumber - 1]}`;
-  const rootFolder = DriveApp.getFolderById(getBankDokumenConfig_().rootFolderId);
+  const satkerConfig = getBankDokumenSatkerConfig_(user.satkerId);
+  const rootFolder = DriveApp.getFolderById(satkerConfig.rootFolderId);
   const typeFolder = findOrCreateBankDokumenFolder_(rootFolder, upload.documentType);
   const yearFolder = findOrCreateBankDokumenFolder_(typeFolder, year);
   const monthFolder = findOrCreateBankDokumenFolder_(yearFolder, monthFolderName);
@@ -348,6 +426,7 @@ function beginBankDokumenUpload_(request, user) {
   );
   const session = {
     username: user.username,
+    satkerId: user.satkerId,
     documentId,
     uploadUrl,
     parentFolderId: monthFolder.getId(),
@@ -516,7 +595,7 @@ function finalizeBankDokumenUpload_(request, user) {
 
   const session = getBankDokumenUploadSession_(uploadSessionId, user);
 
-  const { sheet, headerMap } = getBankDokumenSheet_();
+  const { sheet, headerMap } = getBankDokumenSheet_(user);
   const existing = findBankDokumenRecord_(sheet, headerMap, session.documentId);
   if (existing) return { record: publicBankDokumenRecord_(existing.record) };
 
@@ -576,7 +655,7 @@ function getBankDokumenUploadSession_(uploadSessionId, user) {
     throw bankDokumenError_('UPLOAD_SESSION_EXPIRED', 'Sesi upload telah berakhir. Silakan unggah ulang.');
   }
   const session = JSON.parse(serializedSession);
-  if (!sameBankDokumenUser_(session.username, user.username)) {
+  if (!sameBankDokumenUser_(session.username, user.username) || session.satkerId !== user.satkerId) {
     throw bankDokumenError_('FORBIDDEN', 'Sesi upload ini bukan milik Anda.');
   }
   return session;
@@ -720,7 +799,7 @@ function editBankDokumenMetadata_(request, user) {
   const documentId = String(request.documentId || '');
   if (!documentId) throw bankDokumenError_('INVALID_INPUT', 'ID dokumen tidak tersedia.');
 
-  const { sheet, headerMap } = getBankDokumenSheet_();
+  const { sheet, headerMap } = getBankDokumenSheet_(user);
   const found = findBankDokumenRecord_(sheet, headerMap, documentId);
   if (!found) throw bankDokumenError_('NOT_FOUND', 'Dokumen tidak ditemukan.');
   if (!sameBankDokumenUser_(found.record.uploader, user.username)) {
@@ -778,7 +857,7 @@ function editBankDokumenMetadata_(request, user) {
 function setBankDokumenStatus_(documentId, user, status) {
   const id = String(documentId || '');
   if (!id) throw bankDokumenError_('INVALID_INPUT', 'ID dokumen tidak tersedia.');
-  const { sheet, headerMap } = getBankDokumenSheet_();
+  const { sheet, headerMap } = getBankDokumenSheet_(user);
   const found = findBankDokumenRecord_(sheet, headerMap, id);
   if (!found) throw bankDokumenError_('NOT_FOUND', 'Dokumen tidak ditemukan.');
   if (!sameBankDokumenUser_(found.record.uploader, user.username)) {
@@ -798,7 +877,7 @@ function setBankDokumenStatus_(documentId, user, status) {
 function authorizeBankDokumenDownload_(documentId, user) {
   const id = String(documentId || '');
   if (!id) throw bankDokumenError_('INVALID_INPUT', 'ID dokumen tidak tersedia.');
-  const { sheet, headerMap } = getBankDokumenSheet_();
+  const { sheet, headerMap } = getBankDokumenSheet_(user);
   const found = findBankDokumenRecord_(sheet, headerMap, id);
   if (!found) throw bankDokumenError_('NOT_FOUND', 'Dokumen tidak ditemukan.');
   if (found.record.status !== 'Aktif') {
