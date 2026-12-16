@@ -28,6 +28,17 @@ export function isSpkDeleted(status: unknown): boolean {
   return String(status ?? '').toLowerCase().includes('dihapus');
 }
 
-export function resolveSpkFunction(originalFunction: string | null | undefined, actorRole: string | null | undefined): string {
-  return originalFunction ?? actorRole?.trim() ?? 'User';
+export function resolveSpkFunction(
+  originalFunction: string | null | undefined,
+  actorRole: string | null | undefined,
+  assignedFunction?: string | null,
+): string {
+  const existingFunction = originalFunction?.trim();
+  if (existingFunction) return existingFunction;
+
+  const userFunction = assignedFunction?.trim();
+  if (userFunction) return userFunction;
+
+  if (originalFunction !== null && originalFunction !== undefined) return originalFunction;
+  return actorRole?.trim() || 'User';
 }

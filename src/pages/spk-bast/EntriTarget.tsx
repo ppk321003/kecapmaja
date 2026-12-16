@@ -888,6 +888,10 @@ export default function EntriTarget() {
         return;
       }
       const rows = data.values.slice(1);
+      const userRoles = [
+        ...processMultipleValues(user.role),
+        ...processMultipleValues(user.spkFunction || ''),
+      ];
       const options: ActivityOption[] = rows.map((row: any[], index: number) => ({
         no: cleanNumberValue(row[0]) || index + 1,
         role: row[1] || '',
@@ -898,7 +902,7 @@ export default function EntriTarget() {
       })).filter((option: ActivityOption) => {
         if (!option.namaKegiatan.trim()) return false;
         const roles = processMultipleValues(option.role);
-        return roles.includes(user.role);
+        return roles.some(role => userRoles.includes(role));
       });
       setActivityOptions(options);
     } catch (error) {
@@ -975,7 +979,7 @@ export default function EntriTarget() {
       }
     };
     loadInitialData();
-  }, [user?.role, userDataSheetId, masterOrganikSheetId]);
+  }, [user?.role, user?.spkFunction, userDataSheetId, masterOrganikSheetId]);
 
   // =============================================
   // PERBAIKAN 3: LOAD DATA DENGAN PROCESSING KONSISTEN
@@ -1144,7 +1148,8 @@ export default function EntriTarget() {
           koordinator: data.koordinator,
           workers: [],
           jobType: selectedJobType || "",
-          bebanAnggaran: bebanAnggaran
+          bebanAnggaran: bebanAnggaran,
+          fungsiPembuat: user?.spkFunction || ""
         };
         const rowIndex = await saveActivityToSpreadsheet(newActivity, selectedPeriod!, selectedYear);
         if (rowIndex) {
@@ -1519,8 +1524,8 @@ export default function EntriTarget() {
       
       const rowData = [[nextNo.toString(),
       // A: No
-      resolveSpkFunction(activity.fungsiPembuat, user?.role),
-      // B: Role User
+      resolveSpkFunction(activity.fungsiPembuat, user?.role, user?.spkFunction),
+      // B: Fungsi Pemilik Kegiatan
       `${targetPeriod} ${targetYear}`,
       // C: Periode
       selectedJobType || "",
@@ -1612,7 +1617,7 @@ export default function EntriTarget() {
       const statusTTDList = Array(activity.workers.length).fill("Belum ditandatangani").join(" | ");
       const statusNotifList = Array(activity.workers.length).fill("belum").join(" | ");
       
-      const rowData = [[(activity.spreadsheetRowIndex - 1).toString(), resolveSpkFunction(activity.fungsiPembuat, user?.role), `${selectedPeriod} ${selectedYear}`, selectedJobType || "", activity.namaKegiatan, activity.nomorSK, format(activity.tanggalSK, "dd/MM/yyyy"), format(activity.tanggalMulai, "dd/MM/yyyy"), format(activity.tanggalAkhir, "dd/MM/yyyy"), Math.round(cleanNumberValue(activity.hargaSatuan)), activity.satuan, activity.koordinator, komponenPOKLabel, namaPetugas, targetList, realisasiList, nilaiRealisasiList, totalRealisasiNumeric, activity.bebanAnggaran || "", activity.dikirimKePPK || "", "", "", nikList, statusTTDList, statusNotifList, buildSpkAuditStatus('diedit', user?.role)]];
+      const rowData = [[(activity.spreadsheetRowIndex - 1).toString(), resolveSpkFunction(activity.fungsiPembuat, user?.role, user?.spkFunction), `${selectedPeriod} ${selectedYear}`, selectedJobType || "", activity.namaKegiatan, activity.nomorSK, format(activity.tanggalSK, "dd/MM/yyyy"), format(activity.tanggalMulai, "dd/MM/yyyy"), format(activity.tanggalAkhir, "dd/MM/yyyy"), Math.round(cleanNumberValue(activity.hargaSatuan)), activity.satuan, activity.koordinator, komponenPOKLabel, namaPetugas, targetList, realisasiList, nilaiRealisasiList, totalRealisasiNumeric, activity.bebanAnggaran || "", activity.dikirimKePPK || "", "", "", nikList, statusTTDList, statusNotifList, buildSpkAuditStatus('diedit', user?.role)]];
       const {
         error
       } = await supabase.functions.invoke('google-sheets', {

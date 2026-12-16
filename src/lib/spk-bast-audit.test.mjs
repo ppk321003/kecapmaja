@@ -26,3 +26,13 @@ test('editing as PPK preserves the original function in column B', () => {
   expect(resolveSpkFunction('', 'Pejabat Pembuat Komitmen')).toBe('');
   expect(resolveSpkFunction(undefined, 'Fungsi Sosial')).toBe('Fungsi Sosial');
 });
+
+test('new SPK rows use the assigned function without changing the user role', () => {
+  expect(resolveSpkFunction(undefined, 'PJ Kecamatan Lemahsugih dan Bantarujeg', 'Fungsi IPDS'))
+    .toBe('Fungsi IPDS');
+});
+
+test('editing a legacy row with no function uses the assigned function', () => {
+  expect(resolveSpkFunction('', 'PJ Kecamatan Lemahsugih dan Bantarujeg', 'Fungsi IPDS'))
+    .toBe('Fungsi IPDS');
+});

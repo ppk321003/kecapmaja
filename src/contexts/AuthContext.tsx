@@ -6,6 +6,7 @@ interface User {
   username: string;
   role: string;
   satker: string;
+  spkFunction?: string;
   sitatanToken?: string;
   karierkuToken?: string;
   bankDokumenSessionToken?: string;
@@ -141,7 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const { values } = await readSheetValues({
           spreadsheetId: USERS_SPREADSHEET_ID,
-          range: 'user!A:F',
+          range: 'user!A:G',
         });
         userRows = values || [];
       } catch (readError) {
@@ -160,7 +161,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         username: row[0]?.trim() || "",
         password: row[1]?.trim() || "",
         role: row[2]?.trim() || "",
-        satker: row[5]?.trim() || ""
+        satker: row[5]?.trim() || "",
+        spkFunction: row[6]?.trim() || ""
       }));
 
       const foundUser = users.find(
@@ -242,6 +244,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           username: foundUser.username,
           role: foundUser.role,
           satker: foundUser.satker,
+          spkFunction: foundUser.spkFunction,
           sitatanToken,
           karierkuToken,
           bankDokumenSessionToken,
