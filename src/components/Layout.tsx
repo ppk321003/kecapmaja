@@ -36,6 +36,7 @@ import {
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
+import { HoloChatWidget } from "@/components/HoloChatWidget";
 
 interface LayoutProps {
   children: ReactNode;
@@ -224,6 +225,7 @@ export function Layout({ children }: LayoutProps) {
           <main className="flex-1 p-6 bg-background">{children}</main>
         </div>
       </div>
+      {isAuthenticated && <HoloChatWidget />}
     </SidebarProvider>
   );
 }

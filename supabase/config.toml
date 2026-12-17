@@ -3,6 +3,9 @@ project_id = "yudlciokearepqzvgzxx"
 [functions.google-sheets]
 verify_jwt = false
 
+[functions.ai-chat]
+verify_jwt = false
+
 [functions.pencairan-save]
 verify_jwt = false
 
