@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { readSheetValues } from '@/lib/sheets-read';
+import { createMitra2027AppsScriptBridge } from '@/lib/mitra-2027-apps-script';
 
 interface User {
   username: string;
@@ -11,6 +12,7 @@ interface User {
   karierkuToken?: string;
   bankDokumenSessionToken?: string;
   bankDokumenSessionError?: string;
+  mitra2027SessionToken?: string;
 }
 
 interface AuthContextType {
@@ -176,6 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         let karierkuToken: string | undefined;
         let bankDokumenSessionToken: string | undefined;
         let bankDokumenSessionError: string | undefined;
+        let mitra2027SessionToken: string | undefined;
         if (foundUser.satker) {
           try {
             const { data, error } = await supabase.functions.invoke('google-sheets', {
@@ -234,6 +237,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             || 'Sesi Bank Dokumen belum tersedia. Coba masuk kembali setelah layanan dikonfigurasi.';
         }
 
+        const appsScriptUrl = String(import.meta.env.VITE_MITRA_2027_APPS_SCRIPT_URL || '').trim();
+        if (foundUser.satker === '3210' && appsScriptUrl) {
+          let bridge: ReturnType<typeof createMitra2027AppsScriptBridge> | null = null;
+          try {
+            bridge = createMitra2027AppsScriptBridge(appsScriptUrl);
+            await bridge.ready;
+            const result = await bridge.invoke<unknown>('authenticate', {
+              username: foundUser.username,
+              password,
+            });
+            if (
+              typeof result !== 'object'
+              || result === null
+              || !('sessionToken' in result)
+              || typeof result.sessionToken !== 'string'
+              || !result.sessionToken
+            ) {
+              throw new Error('Apps Script tidak memberikan sesi Mitra yang valid.');
+            }
+            mitra2027SessionToken = result.sessionToken;
+          } catch (sessionError) {
+            console.warn('[AuthContext.login] Tidak dapat membuat sesi Mitra 2027:', sessionError);
+          } finally {
+            bridge?.dispose();
+          }
+        }
+
         console.log('[AuthContext.login] User found:', {
           username: foundUser.username,
           role: foundUser.role,
@@ -249,6 +279,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           karierkuToken,
           bankDokumenSessionToken,
           bankDokumenSessionError,
+          mitra2027SessionToken,
         });
 
         const loginTimestamp = new Date().toISOString();

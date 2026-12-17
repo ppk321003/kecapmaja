@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+  </head>
+  <body>
+    <script>
+      const PARENT_SOURCE = 'kecapmaja-mitra2027';
+      const BRIDGE_SOURCE = 'mitra2027-apps-script';
+      const ALLOWED_PARENT_ORIGINS = [
+        'https://kecapmaja.vercel.app',
+        'http://localhost:8080',
+      ];
+
+      function respond(requestId, origin, ok, result, error) {
+        window.top.postMessage({
+          source: BRIDGE_SOURCE,
+          type: 'response',
+          requestId,
+          ok,
+          result,
+          error,
+        }, origin);
+      }
+
+      window.addEventListener('message', (event) => {
+        if (event.source !== window.top || !ALLOWED_PARENT_ORIGINS.includes(event.origin)) return;
+        const request = event.data;
+        if (!request || request.source !== PARENT_SOURCE) return;
+
+        if (request.type === 'init') {
+          window.top.postMessage({ source: BRIDGE_SOURCE, type: 'ready' }, event.origin);
+          return;
+        }
+
+        if (request.type !== 'request' || typeof request.requestId !== 'string') return;
+        const payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
+        const runner = google.script.run
+          .withSuccessHandler((result) => respond(request.requestId, event.origin, true, result, ''))
+          .withFailureHandler((error) => respond(
+            request.requestId,
+            event.origin,
+            false,
+            null,
+            error && error.message ? error.message : 'Apps Script gagal memproses permintaan.',
+          ));
+
+        if (request.action === 'authenticate') {
+          runner.mitra2027Authenticate(payload);
+        } else if (request.action === 'read') {
+          runner.mitra2027Read(payload);
+        } else if (request.action === 'update') {
+          runner.mitra2027Update(payload);
+        } else {
+          respond(request.requestId, event.origin, false, null, 'Operasi Mitra 2027 tidak dikenal.');
+        }
+      });
+    </script>
+  </body>
+</html>

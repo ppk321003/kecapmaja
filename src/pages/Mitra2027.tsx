@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
+import { createMitra2027AppsScriptBridge } from "@/lib/mitra-2027-apps-script";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
@@ -27,9 +27,7 @@ const WhatsAppIcon = ({ className = "h-4 w-4" }: { className?: string }) => (
 type Row = string[];
 type RowWithMeta = Row & { __sheetRowNum: number };
 
-const SPREADSHEET_ID = "15txzji3eK-gxqqP9RPwvaQuEcF9ve4xtkMukfaAAlig";
-const SHEET_NAME = "GABUNG-2026";
-const RANGE = `${SHEET_NAME}!A1:AY`;
+const APPS_SCRIPT_URL = String(import.meta.env.VITE_MITRA_2027_APPS_SCRIPT_URL || "").trim();
 
 const colIdx = (letter: string): number => {
   let n = 0;
@@ -140,26 +138,6 @@ const canUserEditKecamatan = (userRole: string | undefined, kecamatanRaw: string
   return allowed.includes(kecKey);
 };
 
-const formatWaktuAksi = (role: string): string => {
-  const now = new Date();
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Jakarta",
-    hour: "2-digit",
-    minute: "2-digit",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour12: false,
-  }).formatToParts(now);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value || "";
-  const hh = get("hour");
-  const mm = get("minute");
-  const dd = get("day");
-  const mo = get("month");
-  const yyyy = get("year");
-  return `${role} - ${hh}:${mm}; ${dd}/${mo}/${yyyy} WIB`;
-};
-
 const statusLabel = (value: string): "Ditawarkan" | "Tidak Ditawarkan" | "Belum" => {
   const v = (value || "").trim();
   if (v === "Ditawarkan") return "Ditawarkan";
@@ -170,6 +148,39 @@ const statusLabel = (value: string): "Ditawarkan" | "Tidak Ditawarkan" | "Belum"
 type SortKey = "nama" | "alamat" | "umur" | "pendidikan";
 type SortDir = "asc" | "desc";
 type MonSortKey = "label" | "total" | "ditawarkan" | "tidakDitawarkan" | "belum" | "ideal" | "batas" | "progres";
+
+interface Mitra2027ReadResult {
+  headers: string[];
+  rows: Array<{ rowNumber: number; values: string[] }>;
+}
+
+interface Mitra2027UpdateResult {
+  rowNumber: number;
+  status: string;
+  waktuAksi: string;
+  position: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isMitra2027ReadResult = (value: unknown): value is Mitra2027ReadResult => {
+  if (!isRecord(value) || !Array.isArray(value.headers) || !Array.isArray(value.rows)) return false;
+  return value.headers.every((header) => typeof header === "string")
+    && value.rows.every((row) => isRecord(row)
+      && typeof row.rowNumber === "number"
+      && Number.isInteger(row.rowNumber)
+      && Array.isArray(row.values)
+      && row.values.every((cell) => typeof cell === "string"));
+};
+
+const isMitra2027UpdateResult = (value: unknown): value is Mitra2027UpdateResult =>
+  isRecord(value)
+  && typeof value.rowNumber === "number"
+  && Number.isInteger(value.rowNumber)
+  && typeof value.status === "string"
+  && typeof value.waktuAksi === "string"
+  && typeof value.position === "string";
 
 const formatAlamat = (kecamatan: string, desa: string) => {
   const kec = normalizeKecamatanName(kecamatan || "") || (kecamatan || "").trim();
@@ -192,6 +203,7 @@ const toWaHref = (raw: string) => {
 
 export default function Mitra2027() {
   const { user } = useAuth();
+  const bridgeRef = useRef<ReturnType<typeof createMitra2027AppsScriptBridge> | null>(null);
   const [rows, setRows] = useState<RowWithMeta[]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -226,50 +238,71 @@ export default function Mitra2027() {
     setLoading(true);
     setError("");
     try {
-      const { data, error: err } = await supabase.functions.invoke("google-sheets", {
-        body: { spreadsheetId: SPREADSHEET_ID, operation: "read", range: RANGE },
+      const bridge = bridgeRef.current;
+      if (!bridge) throw new Error("Koneksi Apps Script Mitra 2027 belum siap.");
+      const data = await bridge.invoke<Mitra2027ReadResult>("read", {
+        sessionToken: user?.mitra2027SessionToken || "",
       });
-      if (err) {
-        let detail = err.message || "Edge Function error";
-        try {
-          const ctx: any = (err as any).context;
-          if (ctx && typeof ctx.json === "function") {
-            const body = await ctx.json();
-            if (body?.error) detail = typeof body.error === "string" ? body.error : JSON.stringify(body.error);
-            else if (body?.message) detail = body.message;
-            else detail = `${detail} ${JSON.stringify(body)}`;
-          }
-        } catch {
-          // ignore detail parse errors
-        }
-        throw new Error(detail);
+      if (!isMitra2027ReadResult(data)) {
+        throw new Error("Apps Script mengembalikan format data Mitra 2027 yang tidak valid.");
       }
-      const values: string[][] = (data?.values as string[][]) || [];
-      if (values.length === 0) {
+      if (data.headers.length === 0) {
         setHeaders([]);
         setRows([]);
         return;
       }
-      const hdr = (values[0] || []).map((h) => (h ?? "").toString());
-      const dataRows = values.slice(1).map((r, idx) => {
-        const arr = (r || []).map((c) => (c ?? "").toString()) as RowWithMeta;
-        (arr as RowWithMeta).__sheetRowNum = idx + 2; // header at row 1
+      const hdr = data.headers.map((h) => String(h ?? ""));
+      const dataRows = data.rows.map(({ rowNumber, values }) => {
+        const arr = values.map((c) => String(c ?? "")) as RowWithMeta;
+        arr.__sheetRowNum = rowNumber;
         return arr as RowWithMeta;
       });
       setHeaders(hdr);
       setRows(dataRows);
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error("Gagal memuat data Mitra 2027:", e);
-      setError(e?.message || "Gagal memuat data dari Google Sheets.");
+      setError(e instanceof Error ? e.message : "Gagal memuat data dari Google Sheets.");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    let cancelled = false;
+    if (!APPS_SCRIPT_URL) {
+      setError("VITE_MITRA_2027_APPS_SCRIPT_URL belum dikonfigurasi.");
+      setLoading(false);
+      return;
+    }
+
+    let bridge: ReturnType<typeof createMitra2027AppsScriptBridge>;
+    try {
+      bridge = createMitra2027AppsScriptBridge(APPS_SCRIPT_URL);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "URL Apps Script Mitra 2027 tidak valid.");
+      setLoading(false);
+      return;
+    }
+
+    bridgeRef.current = bridge;
+    void bridge.ready
+      .then(() => {
+        if (!cancelled) void fetchData();
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setError(error instanceof Error ? error.message : "Tidak dapat terhubung ke Apps Script.");
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (bridgeRef.current === bridge) bridgeRef.current = null;
+      bridge.dispose();
+    };
+    // fetchData is intentionally invoked after the bridge handshake.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user?.username, user?.mitra2027SessionToken]);
 
   const kecamatanOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -537,7 +570,6 @@ export default function Mitra2027() {
     if (!sheetRow) return;
 
     const aksiValue = newValue === "belum" ? "" : newValue;
-    const waktuValue = newValue === "belum" ? "" : formatWaktuAksi(userRole || user?.username || "Pengguna");
     const posisiBaruValue = newValue === "Ditawarkan" ? (posisiBaruArg ?? row[COL.posisiBaru] ?? "").trim() : "";
     if (newValue === "Ditawarkan" && !posisiBaruValue) {
       window.alert("Pilih Posisi Baru terlebih dahulu.");
@@ -550,21 +582,18 @@ export default function Mitra2027() {
 
     setSavingRow(sheetRow);
     try {
-      const { data, error: err } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: SPREADSHEET_ID,
-          operation: "batch-update",
-          updates: [
-            { range: `${SHEET_NAME}!AW${sheetRow}`, values: [[aksiValue]] },
-            { range: `${SHEET_NAME}!AX${sheetRow}`, values: [[waktuValue]] },
-            { range: `${SHEET_NAME}!AY${sheetRow}`, values: [[posisiBaruValue]] },
-          ],
-        },
+      const bridge = bridgeRef.current;
+      if (!bridge) throw new Error("Koneksi Apps Script Mitra 2027 belum siap.");
+      const result = await bridge.invoke<Mitra2027UpdateResult>("update", {
+        sessionToken: user?.mitra2027SessionToken || "",
+        rowNumber: sheetRow,
+        status: aksiValue,
+        position: posisiBaruValue,
       });
-      if (err) throw err;
-      if (data && (data as any).ok === false) {
-        throw new Error((data as any).error || "Gagal menyimpan perubahan.");
+      if (!isMitra2027UpdateResult(result)) {
+        throw new Error("Apps Script mengembalikan konfirmasi perubahan yang tidak valid.");
       }
+      const waktuValue = result.waktuAksi;
       setRows((prev) =>
         prev.map((r) => {
           if (r.__sheetRowNum !== sheetRow) return r;
@@ -579,7 +608,7 @@ export default function Mitra2027() {
       setPosisiDialogRow(null);
       setSelectedPosisiBaru("");
       setRevertConfirm(null);
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error("Gagal menyimpan Aksi PJ:", e);
       // rollback
       setRows((prev) =>
@@ -593,16 +622,7 @@ export default function Mitra2027() {
           return copy;
         })
       );
-      let detail = e?.message || "Gagal menyimpan perubahan ke Google Sheets.";
-      try {
-        const ctx: any = e?.context;
-        if (ctx && typeof ctx.json === "function") {
-          const body = await ctx.json();
-          if (body?.error) detail = typeof body.error === "string" ? body.error : JSON.stringify(body.error);
-        }
-      } catch {
-        // ignore
-      }
+      const detail = e instanceof Error ? e.message : "Gagal menyimpan perubahan ke Google Sheets.";
       window.alert(detail);
     } finally {
       setSavingRow(null);
