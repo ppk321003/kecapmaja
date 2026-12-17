@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+  </head>
+  <body>
+    <script>
+      const PARENT_SOURCE = 'kecapmaja-sitatan';
+      const BRIDGE_SOURCE = 'sitatan-apps-script';
+      const ALLOWED_PARENT_ORIGINS = [
+        'https://kecapmaja.vercel.app',
+        'http://localhost:8080',
+        'http://127.0.0.1:8080',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+      ];
+
+      function respond(requestId, origin, ok, result, error) {
+        window.top.postMessage({
+          source: BRIDGE_SOURCE,
+          type: 'response',
+          requestId,
+          ok,
+          result,
+          error,
+        }, origin);
+      }
+
+      window.addEventListener('message', (event) => {
+        if (event.source !== window.top || !ALLOWED_PARENT_ORIGINS.includes(event.origin)) return;
+        const request = event.data;
+        if (!request || request.source !== PARENT_SOURCE) return;
+
+        if (request.type === 'init') {
+          window.top.postMessage({ source: BRIDGE_SOURCE, type: 'ready' }, event.origin);
+          return;
+        }
+
+        if (request.type !== 'request' || typeof request.requestId !== 'string') return;
+        const payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
+        const runner = google.script.run
+          .withSuccessHandler((result) => respond(request.requestId, event.origin, true, result, ''))
+          .withFailureHandler((error) => respond(
+            request.requestId,
+            event.origin,
+            false,
+            null,
+            error && error.message ? error.message : 'Apps Script gagal memproses permintaan.',
+          ));
+
+        if (request.action === 'invoke') {
+          runner.sitatanInvoke(payload);
+        } else {
+          respond(request.requestId, event.origin, false, null, 'Operasi Sitatan tidak dikenal.');
+        }
+      });
+    </script>
+  </body>
+</html>

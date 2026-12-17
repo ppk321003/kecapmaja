@@ -3,7 +3,8 @@ export type AppsScriptBridgeAction =
   | "read"
   | "update"
   | "updateHeaders"
-  | "readMasterOrganik";
+  | "readMasterOrganik"
+  | "invoke";
 
 export type Mitra2027BridgeAction = Extract<
   AppsScriptBridgeAction,
@@ -228,5 +229,13 @@ export function createSensusKbliAppsScriptBridge(url: string) {
     parentSource: "kecapmaja-sensus-kbli",
     bridgeSource: "sensus-kbli-apps-script",
     serviceName: "Sensus KBLI",
+  });
+}
+
+export function createSitatanAppsScriptBridge(url: string) {
+  return createAppsScriptBridge(url, {
+    parentSource: "kecapmaja-sitatan",
+    bridgeSource: "sitatan-apps-script",
+    serviceName: "Sitatan",
   });
 }

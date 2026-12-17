@@ -6,6 +6,10 @@ import {
   createSensusKbliAppsScriptBridge,
 } from '@/lib/apps-script-bridge';
 import { SENSUS_KBLI_APPS_SCRIPT_URL } from '@/lib/sensus-kbli-apps-script';
+import {
+  invokeSitatanAppsScript,
+  isSitatanAppsScriptSessionToken,
+} from '@/lib/sitatan-apps-script';
 
 interface User {
   username: string;
@@ -13,6 +17,7 @@ interface User {
   satker: string;
   spkFunction?: string;
   sitatanToken?: string;
+  sitatanSessionError?: string;
   karierkuToken?: string;
   bankDokumenSessionToken?: string;
   bankDokumenSessionError?: string;
@@ -37,7 +42,13 @@ const IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(() => {
     const stored = localStorage.getItem('simaja_user');
-    return stored ? JSON.parse(stored) : null;
+    if (!stored) return null;
+    const restoredUser = JSON.parse(stored) as User;
+    if (restoredUser.sitatanToken && !isSitatanAppsScriptSessionToken(restoredUser.sitatanToken)) {
+      restoredUser.sitatanToken = undefined;
+      restoredUser.sitatanSessionError = 'Sesi Sitatan lama tidak dapat digunakan. Keluar lalu masuk kembali.';
+    }
+    return restoredUser;
   });
   const [isLoading, setIsLoading] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -180,6 +191,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (foundUser) {
         let sitatanToken: string | undefined;
+        let sitatanSessionError: string | undefined;
         let karierkuToken: string | undefined;
         let bankDokumenSessionToken: string | undefined;
         let bankDokumenSessionError: string | undefined;
@@ -187,18 +199,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         let sensusKbliSessionToken: string | undefined;
         if (foundUser.satker) {
           try {
-            const { data, error } = await supabase.functions.invoke('google-sheets', {
-              body: {
-                operation: 'sitatan-authenticate',
-                username: foundUser.username,
-                password,
-                satker: foundUser.satker,
-              },
+            const data = await invokeSitatanAppsScript<{ sessionToken?: string }>({
+              operation: 'sitatan-authenticate',
+              username: foundUser.username,
+              password,
+              satker: foundUser.satker,
             });
-            if (error) throw error;
-            if (typeof data?.sessionToken === 'string') sitatanToken = data.sessionToken;
+            if (typeof data.sessionToken !== 'string' || !isSitatanAppsScriptSessionToken(data.sessionToken)) {
+              throw new Error('Apps Script tidak memberikan sesi Sitatan yang valid.');
+            }
+            sitatanToken = data.sessionToken;
           } catch (sessionError) {
             console.warn('[AuthContext.login] Tidak dapat membuat sesi Sitatan:', sessionError);
+            sitatanSessionError = sessionError instanceof Error
+              ? sessionError.message
+              : 'Sesi Sitatan belum tersedia. Coba masuk kembali setelah integrasi dikonfigurasi.';
           }
 
           try {
@@ -308,6 +323,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           satker: foundUser.satker,
           spkFunction: foundUser.spkFunction,
           sitatanToken,
+          sitatanSessionError,
           karierkuToken,
           bankDokumenSessionToken,
           bankDokumenSessionError,

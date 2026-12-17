@@ -18,7 +18,8 @@ const COLUMN_LETTER = /^[A-Z]+$/;
 async function readColumn(
   spreadsheetId: string,
   sheetName: string,
-  column: string
+  column: string,
+  sessionToken?: string,
 ): Promise<string[]> {
   const col = COLUMN_LETTER.test(column.toUpperCase()) ? column.toUpperCase() : 'A';
   const range = `${sheetName}!${col}:${col}`;
@@ -28,6 +29,7 @@ async function readColumn(
     spreadsheetId,
     range,
     unformatted: true,
+    ...(sessionToken ? { sessionToken } : {}),
   });
 
   const values: any[][] = read || [];
@@ -48,10 +50,11 @@ export async function generateNextDocumentId(options: {
   prefix: string;
   column?: string;
   padLength?: number;
+  sessionToken?: string;
 }): Promise<string> {
-  const { spreadsheetId, sheetName, prefix, column = 'A', padLength = 3 } = options;
+  const { spreadsheetId, sheetName, prefix, column = 'A', padLength = 3, sessionToken } = options;
 
-  const cells = await readColumn(spreadsheetId, sheetName, column);
+  const cells = await readColumn(spreadsheetId, sheetName, column, sessionToken);
   const pattern = new RegExp(`^${escapeRegExp(prefix.toLowerCase())}0*(\\d+)$`);
 
   let max = 0;
@@ -93,9 +96,10 @@ export async function getNextSequenceNumberFromSheet(options: {
   spreadsheetId: string;
   sheetName: string;
   column?: string;
+  sessionToken?: string;
 }): Promise<number> {
-  const { spreadsheetId, sheetName, column = 'A' } = options;
-  const cells = await readColumn(spreadsheetId, sheetName, column);
+  const { spreadsheetId, sheetName, column = 'A', sessionToken } = options;
+  const cells = await readColumn(spreadsheetId, sheetName, column, sessionToken);
 
   let max = 0;
   for (const cell of cells) {

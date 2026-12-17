@@ -472,7 +472,6 @@ export default function Dokumenku() {
       const { values } = await readSheetValues({
         spreadsheetId: sitatanSpreadsheetId,
         range: "DARI_WEB!A:AN",
-        preferSupabase: true,
         sessionToken: user.sitatanToken,
         module: "sitatan",
       });
@@ -502,7 +501,6 @@ export default function Dokumenku() {
       const { values } = await readSheetValues({
         spreadsheetId: sitatanSKSpreadsheetId,
         range: `${SK_SHEET_NAME}!A:R`,
-        preferSupabase: true,
         sessionToken: user.sitatanToken,
       });
       return parseSKGeneratorRows(values);
@@ -568,15 +566,19 @@ export default function Dokumenku() {
       return data.meetings
         .filter((meeting) => Boolean(meeting.generatedFileUrl))
         .filter((meeting) => matchesCreator(meeting.organizer ?? "", user?.username ?? "", masterProfile?.name ?? ""))
-        .map((meeting, index) => ({
-          id: meeting.id || `siap-meeting-${index}`,
-          title: meeting.name || meeting.number || "Siap Meeting",
-          source: "Siap Meeting",
-          status: "Generated",
-          ...formatDocumentDate(meeting.generatedAt || ""),
-          href: "/e-dokumen/download",
-          ...(meeting.generatedFileUrl ? { externalUrl: meeting.generatedFileUrl } : {}),
-        }));
+        .map((meeting, index) => {
+          const { label: date, timestamp: dateTimestamp } = formatDocumentDate(meeting.generatedAt || "");
+          return {
+            id: meeting.id || `siap-meeting-${index}`,
+            title: meeting.name || meeting.number || "Siap Meeting",
+            source: "Siap Meeting",
+            status: "Generated",
+            date,
+            dateTimestamp,
+            href: "/e-dokumen/download",
+            ...(meeting.generatedFileUrl ? { externalUrl: meeting.generatedFileUrl } : {}),
+          };
+        });
     },
     staleTime: 60_000,
     refetchOnWindowFocus: false,
@@ -776,7 +778,7 @@ export default function Dokumenku() {
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <FileText className="mt-1 h-5 w-5 shrink-0 text-primary" />
                     <div className="min-w-0 space-y-1">
-                      <p className="max-w-4xl break-words whitespace-normal font-medium [overflow-wrap:anywhere]">
+                      <p className="max-w-4xl whitespace-normal font-medium [overflow-wrap:anywhere]">
                         {document.title}
                       </p>
                       <p className="text-sm text-muted-foreground">

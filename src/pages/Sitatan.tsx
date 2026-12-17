@@ -45,7 +45,7 @@ import { useMitraStatistik, useOrganikBPS } from '@/hooks/use-database';
 import { useToast } from '@/hooks/use-toast';
 import { readSheetValues } from '@/lib/sheets-read';
 import { normalizeIdentity, usernameFromEmail } from '@/lib/master-organik';
-import { supabase } from '@/integrations/supabase/client';
+import { invokeSitatanAppsScript } from '@/lib/sitatan-apps-script';
 import { generateNextDocumentId, getNextSequenceNumberFromSheet, monthlyPrefix } from '@/utils/document-id';
 import {
   ArchiveClassification,
@@ -361,8 +361,8 @@ async function writeSKNumberAsText(
     spreadsheetId,
     operation: 'update',
     range: `${SK_SHEET_NAME}!C${rowIndex}`,
-    values: [[`'${formattedNoSK}`]],
-    valueInputOption: 'USER_ENTERED',
+    values: [[formattedNoSK]],
+    valueInputOption: 'RAW',
   }, sessionToken);
 }
 
@@ -407,40 +407,7 @@ function draftFromRecord(record: SitatanRecord, skRecord?: SKGeneratorRecord): S
 }
 
 async function writeSheet(body: Record<string, unknown>, sessionToken: string): Promise<unknown> {
-  const { data, error } = await supabase.functions.invoke('google-sheets', {
-    body: { ...body, sessionToken },
-  });
-  if (error) await throwFunctionError(error);
-  if (data?.error) throw new Error(String(data.error));
-  return data;
-}
-
-async function throwFunctionError(error: unknown): Promise<never> {
-  if (error instanceof Error) {
-    const context = (error as Error & { context?: unknown }).context;
-    if (context instanceof Response) {
-      const responseBody = await context.clone().text();
-      if (responseBody) {
-        let payload: unknown;
-        try {
-          payload = JSON.parse(responseBody);
-        } catch {
-          throw new Error(responseBody);
-        }
-        if (
-          typeof payload === 'object'
-          && payload !== null
-          && 'error' in payload
-          && typeof payload.error === 'string'
-        ) {
-          throw new Error(payload.error);
-        }
-        throw new Error(responseBody);
-      }
-    }
-    throw error;
-  }
-  throw new Error('Terjadi kesalahan saat menghubungi Edge Function.');
+  return invokeSitatanAppsScript({ ...body, sessionToken });
 }
 
 async function ensureSitatanBastHeaders(spreadsheetId: string, sessionToken: string): Promise<void> {
@@ -450,18 +417,12 @@ async function ensureSitatanBastHeaders(spreadsheetId: string, sessionToken: str
     module: 'sitatan',
   }, sessionToken);
 
-  let values: string[][];
-  try {
-    ({ values } = await readSheetValues({
-      spreadsheetId,
-      range: 'DARI_WEB!AM:AN',
-      preferSupabase: true,
-      sessionToken,
-      module: 'sitatan',
-    }));
-  } catch (error) {
-    await throwFunctionError(error);
-  }
+  const { values } = await readSheetValues({
+    spreadsheetId,
+    range: 'DARI_WEB!AM:AN',
+    sessionToken,
+    module: 'sitatan',
+  });
   const headers = values[0] ?? [];
   if (SITATAN_BAST_HEADERS.every((header, index) => headers[index]?.trim().toLowerCase() === header)) {
     return;
@@ -487,7 +448,6 @@ async function ensureSitatanSKHeaders(spreadsheetId: string, sessionToken: strin
   const { values } = await readSheetValues({
     spreadsheetId,
     range: 'DARI_WEB!AF:AL',
-    preferSupabase: true,
     sessionToken,
     module: 'sitatan',
   });
@@ -537,7 +497,6 @@ async function saveSKGeneratorRow(
   const { values } = await readSheetValues({
     spreadsheetId,
     range: `${SK_SHEET_NAME}!A:R`,
-    preferSupabase: true,
     sessionToken,
   });
   if (!values[0]) throw new Error('Tab SuratKeputusan belum memiliki baris header.');
@@ -574,12 +533,18 @@ async function saveSKGeneratorRow(
   }
 
   const [sequence, generatorId] = await Promise.all([
-    getNextSequenceNumberFromSheet({ spreadsheetId, sheetName: SK_SHEET_NAME, column: 'A' }),
+    getNextSequenceNumberFromSheet({
+      spreadsheetId,
+      sheetName: SK_SHEET_NAME,
+      column: 'A',
+      sessionToken,
+    }),
     generateNextDocumentId({
       spreadsheetId,
       sheetName: SK_SHEET_NAME,
       prefix: monthlyPrefix('sk'),
       column: 'B',
+      sessionToken,
     }),
   ]);
   const rowData = createSKGeneratorRow(draft, record, sequence, generatorId);
@@ -679,7 +644,8 @@ export default function Sitatan() {
       return false;
     }
     if (!user.sitatanToken) {
-      const message = 'Sesi Sitatan tidak tersedia. Keluar dari KECAP MAJA lalu masuk kembali, dan pastikan akun Sitatan terdaftar untuk Satker ini.';
+      const message = user.sitatanSessionError
+        || 'Sesi Sitatan tidak tersedia. Keluar dari KECAP MAJA lalu masuk kembali, dan pastikan akun Sitatan terdaftar untuk Satker ini.';
       setLoadError(message);
       setIsLoading(false);
       return false;
@@ -689,14 +655,12 @@ export default function Sitatan() {
         readSheetValues({
           spreadsheetId: sitatanSpreadsheetId,
           range: 'DARI_WEB!A:AN',
-          preferSupabase: true,
           sessionToken: user.sitatanToken,
           module: 'sitatan',
         }),
         readSheetValues({
           spreadsheetId: sitatanSpreadsheetId,
           range: 'master_arsip!A:F',
-          preferSupabase: true,
           sessionToken: user.sitatanToken,
           module: 'sitatan',
         }),
@@ -711,7 +675,6 @@ export default function Sitatan() {
           const skResult = await readSheetValues({
             spreadsheetId: skSpreadsheetId,
             range: `${SK_SHEET_NAME}!A:R`,
-            preferSupabase: true,
             sessionToken: user.sitatanToken,
           });
           setSkGeneratorRows(parseSKGeneratorRows(skResult.values));
@@ -733,7 +696,7 @@ export default function Sitatan() {
     } finally {
       setIsLoading(false);
     }
-  }, [satkerConfig?.isLoading, sitatanSpreadsheetId, skSpreadsheetId, toast, user?.satker, user?.sitatanToken]);
+  }, [satkerConfig?.isLoading, sitatanSpreadsheetId, skSpreadsheetId, toast, user?.satker, user?.sitatanSessionError, user?.sitatanToken]);
 
   useEffect(() => {
     let active = true;
@@ -742,8 +705,8 @@ export default function Sitatan() {
     void readSheetValues({
       spreadsheetId: SK_MASTER_SPREADSHEET_ID,
       range: 'Sheet1!A:F',
-      preferSupabase: true,
       sessionToken: user?.sitatanToken,
+      module: 'sitatan',
     }).then(({ values }) => {
       if (active) setSkMasterActivities(parseSKMasterActivities(values));
     }).catch((error) => {
@@ -1363,19 +1326,16 @@ export default function Sitatan() {
           ? getSitatanUnitCode(user.satker)
           : '';
         const year = currentYear();
-        const { data: reservation, error: reservationError } = await supabase.functions.invoke('google-sheets', {
-          body: {
-            operation: 'sitatan-reserve-number',
-            spreadsheetId: sitatanSpreadsheetId,
-            sessionToken: user.sitatanToken,
-            module: 'sitatan',
-            year: Number(year),
-            letterType: registryDraft.type,
-            archiveCode: requiresArchiveCode(registryDraft.type) ? registryDraft.archiveCode : '',
-            archiveSubcode: requiresArchiveCode(registryDraft.type) ? registryDraft.archiveSubcode : '',
-          },
+        const reservation = await invokeSitatanAppsScript<{ serial?: number }>({
+          operation: 'sitatan-reserve-number',
+          spreadsheetId: sitatanSpreadsheetId,
+          sessionToken: user.sitatanToken,
+          module: 'sitatan',
+          year: Number(year),
+          letterType: registryDraft.type,
+          archiveCode: requiresArchiveCode(registryDraft.type) ? registryDraft.archiveCode : '',
+          archiveSubcode: requiresArchiveCode(registryDraft.type) ? registryDraft.archiveSubcode : '',
         });
-        if (reservationError) await throwFunctionError(reservationError);
         if (typeof reservation?.serial !== 'number' || !Number.isSafeInteger(reservation.serial) || reservation.serial < 1) {
           throw new Error('Backend tidak mengembalikan nomor Sitatan yang valid.');
         }
@@ -1474,7 +1434,6 @@ export default function Sitatan() {
               const { values } = await readSheetValues({
                 spreadsheetId: sitatanSpreadsheetId,
                 range: 'DARI_WEB!A:AN',
-                preferSupabase: true,
                 sessionToken: user.sitatanToken,
                 module: 'sitatan',
               });
@@ -1649,7 +1608,7 @@ export default function Sitatan() {
       {!loadError && !user?.sitatanToken && (
         <Alert>
           <AlertDescription>
-            Sesi login ini belum memiliki token Sitatan. Keluar dari KECAP MAJA lalu masuk kembali, dan pastikan akun Sitatan terdaftar untuk Satker ini.
+            {user?.sitatanSessionError || 'Sesi Sitatan belum tersedia. Keluar dari KECAP MAJA lalu masuk kembali, dan pastikan akun Sitatan terdaftar untuk Satker ini.'}
           </AlertDescription>
         </Alert>
       )}
@@ -2049,7 +2008,7 @@ export default function Sitatan() {
             </DialogTitle>
             <DialogDescription>
               {!user?.sitatanToken
-                ? 'Sesi Sitatan belum tersedia. Keluar dari KECAP MAJA lalu masuk kembali untuk mengaktifkan penyimpanan.'
+                ? user?.sitatanSessionError || 'Sesi Sitatan belum tersedia. Keluar dari KECAP MAJA lalu masuk kembali untuk mengaktifkan penyimpanan.'
                 : 'Tanggal biasanya diisi otomatis; Surat Sisip dapat memakai tanggal manual. Nomor resmi baru ditetapkan saat disimpan.'}
             </DialogDescription>
           </DialogHeader>

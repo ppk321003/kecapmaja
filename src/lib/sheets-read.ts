@@ -1,16 +1,16 @@
 /**
- * Pembacaan data Google Sheets LANGSUNG dari browser (tanpa Supabase).
+ * Pembacaan data Google Sheets langsung dari browser atau melalui Apps Script.
  *
- * Memakai endpoint publik gviz (`/gviz/tq`) yang tersedia untuk spreadsheet
- * yang dapat dibaca melalui tautan. Bentuk hasilnya dibuat sama dengan
- * edge function `google-sheets` (`{ values: string[][] }`) agar bisa
- * dipakai langsung sebagai pengganti.
+ * Endpoint publik gviz (`/gviz/tq`) dipakai untuk spreadsheet yang dapat dibaca
+ * melalui tautan. Permintaan Sitatan bertoken memakai Apps Script agar akses
+ * sheet tetap berada di akun pemilik.
  *
- * Penulisan data tetap melalui edge function, karena kredensial Google
- * tidak boleh berada di browser.
+ * Supabase tetap menjadi fallback untuk operasi lain; kredensial Google tidak
+ * pernah dikirim ke browser.
  */
 
 import { supabase } from '@/integrations/supabase/client';
+import { invokeSitatanAppsScript } from '@/lib/sitatan-apps-script';
 
 export interface ReadSheetOptions {
   spreadsheetId: string;
@@ -22,9 +22,9 @@ export interface ReadSheetOptions {
   noFallback?: boolean;
   /** Dahulukan Sheets API melalui Supabase untuk metadata/header yang tidak tersedia di gviz */
   preferSupabase?: boolean;
-  /** Sesi bertanda tangan untuk spreadsheet Sitatan yang dibatasi aksesnya */
+  /** Sesi bertanda tangan Apps Script untuk spreadsheet Sitatan yang dibatasi aksesnya */
   sessionToken?: string;
-  /** Tandai pembacaan registry Sitatan agar Edge Function memvalidasi Satker */
+  /** Tandai pembacaan registry Sitatan agar Apps Script memvalidasi Satker */
   module?: 'sitatan';
 }
 
@@ -145,10 +145,29 @@ async function readViaGviz(options: ReadSheetOptions): Promise<string[][]> {
 
 /**
  * Baca nilai sheet. Mengembalikan `{ values }` seperti edge function.
- * Otomatis fallback ke edge function `google-sheets` bila pembacaan
- * langsung gagal (misal sheet tidak publik).
+ * Otomatis fallback ke edge function `google-sheets` untuk operasi umum bila
+ * pembacaan langsung gagal (misalnya sheet tidak publik).
  */
 export async function readSheetValues(options: ReadSheetOptions): Promise<{ values: string[][] }> {
+  if (options.module === 'sitatan' && !options.sessionToken) {
+    throw new Error('Sesi Sitatan tidak tersedia. Keluar lalu masuk kembali.');
+  }
+
+  if (options.sessionToken) {
+    const data = await invokeSitatanAppsScript<{ values?: string[][] }>({
+      spreadsheetId: options.spreadsheetId,
+      operation: 'read',
+      range: options.range,
+      ...(options.module ? { module: options.module } : {}),
+      sessionToken: options.sessionToken,
+      ...(options.unformatted ? { valueRenderOption: 'UNFORMATTED_VALUE' } : {}),
+    });
+    if (!data || !Array.isArray(data.values)) {
+      throw new Error('Apps Script Sitatan tidak mengembalikan data spreadsheet yang valid.');
+    }
+    return { values: data.values };
+  }
+
   if (options.preferSupabase) {
     const { data, error } = await supabase.functions.invoke('google-sheets', {
       body: {

@@ -1,8 +1,8 @@
 import { format, parseISO } from 'date-fns';
 import { id } from 'date-fns/locale';
-import { supabase } from '@/integrations/supabase/client';
 import { SITATAN_BAST_TYPE } from '@/lib/sitatan';
 import type { SitatanRecord } from '@/lib/sitatan';
+import { invokeSitatanAppsScript } from '@/lib/sitatan-apps-script';
 import { getSitatanBastDatePlaceholders, renderSitatanDocxTemplate } from '@/lib/sitatan-template';
 
 function displayDate(value: string): string {
@@ -19,19 +19,25 @@ export async function downloadSitatanTemplate(
   if (!sessionToken) throw new Error('Sesi Sitatan tidak tersedia.');
   if (!record.number || !record.date) throw new Error('Nomor dan tanggal surat harus tersedia untuk mengisi template.');
 
-  const { data, error } = await supabase.functions.invoke<Blob>('google-sheets', {
-    body: {
-      operation: 'sitatan-download-template',
-      spreadsheetId,
-      sessionToken,
-      module: 'sitatan',
-      rowIndex: record.rowIndex,
-      letterId: record.id,
-      letterType: record.type,
-    },
+  const template = await invokeSitatanAppsScript<{ mimeType?: string; base64?: string }>({
+    operation: 'sitatan-download-template',
+    spreadsheetId,
+    sessionToken,
+    module: 'sitatan',
+    rowIndex: record.rowIndex,
+    letterId: record.id,
+    letterType: record.type,
   });
-  if (error) throw error;
-  if (!(data instanceof Blob) || data.size === 0) {
+  if (
+    template.mimeType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    || typeof template.base64 !== 'string'
+    || !/^[A-Za-z0-9+/]+={0,2}$/.test(template.base64)
+  ) {
+    throw new Error('Template Word yang diterima kosong atau formatnya tidak sesuai.');
+  }
+  const bytes = Uint8Array.from(atob(template.base64), (character) => character.charCodeAt(0));
+  const data = new Blob([bytes], { type: template.mimeType });
+  if (data.size === 0) {
     throw new Error('Template Word yang diterima kosong atau formatnya tidak sesuai.');
   }
 
