@@ -239,3 +239,11 @@ export function createSitatanAppsScriptBridge(url: string) {
     serviceName: "Sitatan",
   });
 }
+
+export function createKarierkuAppsScriptBridge(url: string) {
+  return createAppsScriptBridge(url, {
+    parentSource: "kecapmaja-sitatan",
+    bridgeSource: "sitatan-apps-script",
+    serviceName: "KarierKu PAK",
+  });
+}

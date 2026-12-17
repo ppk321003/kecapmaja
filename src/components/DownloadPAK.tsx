@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Eye, Search, RefreshCw, FileText, AlertCircle } from 'lucide-react';
 import {
   Card,
@@ -19,7 +19,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { supabase } from '@/integrations/supabase/client';
+import { invokeKarierkuAppsScript } from '@/lib/karierku-apps-script';
+import { useAuth } from '@/contexts/AuthContext';
 
 interface PAKData {
   ID: string;
@@ -43,6 +44,7 @@ const DownloadPAK: React.FC<DownloadPAKProps> = ({ karyawan }) => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const { toast } = useToast();
+  const { user } = useAuth();
 
   const SPREADSHEET_ID = "16bW5Jj-WWQ9hOhhHX96B1a9SSawGJvfgn3SCosWMD80";
   const SHEET_NAME = "olah";
@@ -80,18 +82,18 @@ const DownloadPAK: React.FC<DownloadPAKProps> = ({ karyawan }) => {
     }
   };
 
-  const fetchPAKData = async () => {
+  const fetchPAKData = useCallback(async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: SPREADSHEET_ID,
-          operation: "read",
-          range: `${SHEET_NAME}!A:ZZ`,
-        },
+      if (!user?.karierkuToken) {
+        throw new Error('Sesi PAK belum tersedia. Silakan keluar lalu masuk kembali.');
+      }
+      const data = await invokeKarierkuAppsScript<{ values?: string[][] }>({
+        operation: 'karierku-pak-legacy-read',
+        spreadsheetId: SPREADSHEET_ID,
+        range: `${SHEET_NAME}!A:ZZ`,
+        sessionToken: user.karierkuToken,
       });
-
-      if (error) throw error;
       if (!data?.values || data.values.length <= 1) {
         setPakData([]);
         setFilteredData([]);
@@ -102,8 +104,8 @@ const DownloadPAK: React.FC<DownloadPAKProps> = ({ karyawan }) => {
       const rows = data.values.slice(1);
 
       const mapped: PAKData[] = rows
-        .filter((row: any[]) => row.length > 0 && row[0])
-        .map((row: any[]) => {
+        .filter((row: string[]) => row.length > 0 && row[0])
+        .map((row: string[]) => {
           const get = (name: string) => {
             const i = headers.indexOf(name);
             return i >= 0 && row[i] ? row[i].toString().trim() : '';
@@ -153,20 +155,21 @@ const DownloadPAK: React.FC<DownloadPAKProps> = ({ karyawan }) => {
 
       setPakData(sorted);
       setFilteredData(sorted);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Terjadi kesalahan";
       toast({
         title: "Gagal memuat data",
-        description: err.message || "Terjadi kesalahan",
+        description: message,
         variant: "destructive",
       });
     } finally {
       setLoading(false);
     }
-  };
+  }, [karyawan.nama, karyawan.nip, toast, user?.karierkuToken]);
 
   useEffect(() => {
     fetchPAKData();
-  }, [karyawan.nip, karyawan.nama]);
+  }, [fetchPAKData]);
 
   useEffect(() => {
     if (!searchTerm.trim()) {

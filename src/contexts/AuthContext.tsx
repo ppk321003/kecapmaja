@@ -10,6 +10,7 @@ import {
   invokeSitatanAppsScript,
   isSitatanAppsScriptSessionToken,
 } from '@/lib/sitatan-apps-script';
+import { invokeKarierkuAppsScript, isKarierkuAppsScriptSessionToken } from '@/lib/karierku-apps-script';
 
 interface User {
   username: string;
@@ -47,6 +48,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (restoredUser.sitatanToken && !isSitatanAppsScriptSessionToken(restoredUser.sitatanToken)) {
       restoredUser.sitatanToken = undefined;
       restoredUser.sitatanSessionError = 'Sesi Sitatan lama tidak dapat digunakan. Keluar lalu masuk kembali.';
+    }
+    if (restoredUser.karierkuToken && !isKarierkuAppsScriptSessionToken(restoredUser.karierkuToken)) {
+      restoredUser.karierkuToken = undefined;
     }
     return restoredUser;
   });
@@ -217,16 +221,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
 
           try {
-            const { data, error } = await supabase.functions.invoke('google-sheets', {
-              body: {
-                operation: 'karierku-authenticate',
-                username: foundUser.username,
-                password,
-                satker: foundUser.satker,
-              },
+            const data = await invokeKarierkuAppsScript<{ sessionToken?: string }>({
+              operation: 'karierku-authenticate',
+              username: foundUser.username,
+              password,
+              satker: foundUser.satker,
             });
-            if (error) throw error;
-            if (typeof data?.sessionToken === 'string') karierkuToken = data.sessionToken;
+            if (typeof data.sessionToken !== 'string' || !isKarierkuAppsScriptSessionToken(data.sessionToken)) {
+              throw new Error('Apps Script tidak memberikan sesi KarierKu yang valid.');
+            }
+            karierkuToken = data.sessionToken;
           } catch (sessionError) {
             console.warn('[AuthContext.login] Tidak dapat membuat sesi KarierKu:', sessionError);
           }

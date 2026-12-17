@@ -6,8 +6,11 @@
   </head>
   <body>
     <script>
-      const PARENT_SOURCE = 'kecapmaja-sitatan';
-      const BRIDGE_SOURCE = 'sitatan-apps-script';
+      const PARENT_SOURCES = ['kecapmaja-sitatan', 'kecapmaja-karierku'];
+      const BRIDGE_SOURCES = {
+        'kecapmaja-sitatan': 'sitatan-apps-script',
+        'kecapmaja-karierku': 'karierku-apps-script',
+      };
       const ALLOWED_PARENT_ORIGINS = [
         'https://kecapmaja.vercel.app',
         'http://localhost:8080',
@@ -16,9 +19,9 @@
         'http://127.0.0.1:5173',
       ];
 
-      function respond(requestId, origin, ok, result, error) {
+      function respond(requestId, origin, bridgeSource, ok, result, error) {
         window.top.postMessage({
-          source: BRIDGE_SOURCE,
+          source: bridgeSource,
           type: 'response',
           requestId,
           ok,
@@ -30,29 +33,35 @@
       window.addEventListener('message', (event) => {
         if (event.source !== window.top || !ALLOWED_PARENT_ORIGINS.includes(event.origin)) return;
         const request = event.data;
-        if (!request || request.source !== PARENT_SOURCE) return;
+        if (!request || !PARENT_SOURCES.includes(request.source)) return;
+        const bridgeSource = BRIDGE_SOURCES[request.source];
 
         if (request.type === 'init') {
-          window.top.postMessage({ source: BRIDGE_SOURCE, type: 'ready' }, event.origin);
+          window.top.postMessage({ source: bridgeSource, type: 'ready' }, event.origin);
           return;
         }
 
         if (request.type !== 'request' || typeof request.requestId !== 'string') return;
         const payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
         const runner = google.script.run
-          .withSuccessHandler((result) => respond(request.requestId, event.origin, true, result, ''))
+          .withSuccessHandler((result) => respond(request.requestId, event.origin, bridgeSource, true, result, ''))
           .withFailureHandler((error) => respond(
             request.requestId,
             event.origin,
+            bridgeSource,
             false,
             null,
             error && error.message ? error.message : 'Apps Script gagal memproses permintaan.',
           ));
 
         if (request.action === 'invoke') {
-          runner.sitatanInvoke(payload);
+          if (request.source === 'kecapmaja-sitatan') {
+            runner.sitatanInvoke(payload);
+          } else if (request.source === 'kecapmaja-karierku') {
+            runner.karierkuInvoke(payload);
+          }
         } else {
-          respond(request.requestId, event.origin, false, null, 'Operasi Sitatan tidak dikenal.');
+          respond(request.requestId, event.origin, bridgeSource, false, null, 'Operasi Apps Script tidak dikenal.');
         }
       });
     </script>

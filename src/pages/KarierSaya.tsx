@@ -21,7 +21,7 @@ async function fetchKaryawanSaya(spreadsheetId: string, username: string): Promi
   const { values: emailRows } = await readSheetValues({
     spreadsheetId,
     range: "MASTER.ORGANIK!W:W",
-    preferSupabase: true,
+    noFallback: false,
   });
   if (normalizeIdentity(emailRows[0]?.[0]) !== "email") {
     throw new Error("Header Email tidak ditemukan di kolom W Master Organik.");
@@ -39,7 +39,6 @@ async function fetchKaryawanSaya(spreadsheetId: string, username: string): Promi
   const { values } = await readSheetValues({
     spreadsheetId,
     range: `'MASTER.ORGANIK'!A${matchingRows[0].sheetRow}:V${matchingRows[0].sheetRow}`,
-    preferSupabase: true,
   });
   const row = values[0] ?? [];
   if (!row[2] || !row[3]) {

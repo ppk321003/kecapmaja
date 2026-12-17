@@ -65,6 +65,29 @@ const SITATAN_MIGRATED_HIGH_WATER = {
   '3210:2026:Surat Perintah/Surat Tugas': 5,
 };
 
+function testKarierkuPakGeneratorConnection() {
+  const properties = PropertiesService.getScriptProperties();
+  const generatorUrl = String(properties.getProperty('KARIERKU_PAK_GENERATOR_URL') || '').trim();
+  const generatorToken = String(properties.getProperty('KARIERKU_PAK_GENERATOR_TOKEN') || '').trim();
+  if (!generatorUrl || !generatorToken) {
+    throw new Error('Properti generator PAK belum dikonfigurasi.');
+  }
+  const response = UrlFetchApp.fetch(generatorUrl, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({
+      token: generatorToken,
+      action: 'generate-monthly-pak',
+      record: { Key: '__CONNECTION_TEST__' },
+    }),
+    muteHttpExceptions: true,
+  });
+  return {
+    status: response.getResponseCode(),
+    body: response.getContentText(),
+  };
+}
+
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Bridge')
     .setTitle('Sitatan')
@@ -77,6 +100,13 @@ function sitatanInvoke(request) {
   }
 
   const operation = String(request.operation || '');
+  if (
+    operation === 'karierku-authenticate'
+    || operation === 'karierku-pak-monthly'
+    || operation === 'karierku-pak-legacy-read'
+  ) {
+    return karierkuInvoke(request);
+  }
   if (operation === 'sitatan-authenticate') return authenticateSitatan_(request);
 
   const user = requireSitatanUser_(String(request.sessionToken || ''));
@@ -721,4 +751,636 @@ function columnNumberToLetters_(columnNumber) {
 
 function formatSitatanSheetName_(sheetName) {
   return /^[A-Za-z0-9_]+$/.test(sheetName) ? sheetName : `'${sheetName.replace(/'/g, "''")}'`;
+}
+
+const KARIERKU_PAK_SPREADSHEET_ID = '16bW5Jj-WWQ9hOhhHX96B1a9SSawGJvfgn3SCosWMD80';
+
+const KARIERKU_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const KARIERKU_SESSION_SECRET_PROPERTY = 'KARIERKU_SESSION_SECRET';
+const KARIERKU_SESSION_PREFIX = 'karierku1';
+const KARIERKU_PAK_HISTORY_SHEET = 'pak_bulanan';
+const KARIERKU_PAK_HISTORY_HEADERS = [
+  'Key', 'Tahun', 'Bulan', 'NIP', 'Nama', 'Source_Row', 'Source_Jenis_Periode', 'Source_Tahun',
+  'Source_Semester', 'Nomor_Karpeg', 'Tempat_Lahir', 'Tanggal_Lahir', 'Jenis_Kelamin', 'Pangkat',
+  'Golongan', 'TMT_Pangkat', 'Jabatan', 'TMT_Jabatan', 'Predikat_Kinerja', 'Nilai_SKP',
+  'AK_Konversi', 'Tanggal_Penetapan', 'Kebutuhan_Pangkat_AK', 'Kebutuhan_Jabatan_AK',
+  'AK_Sebelumnya', 'AK_Periode_Ini', 'Total_Kumulatif', 'Selisih_Pangkat', 'Selisih_Jabatan',
+  'Kurleb_Pangkat', 'Kurleb_Jabatan', 'Status_Kenaikan', 'Jenis_Kenaikan', 'Estimasi_Bulan',
+  'Rekomendasi', 'Pertimbangan_Khusus', 'Status', 'Catatan', 'Link_Dokumen', 'Google_Doc_ID',
+  'Last_Update', 'Updated_By', 'Error_Message', 'Source_Type', 'Master_Snapshot_Date',
+];
+
+function karierkuInvoke(request) {
+  if (!request || typeof request !== 'object') throw new Error('Permintaan KarierKu tidak valid.');
+  const operation = String(request.operation || '');
+  if (operation === 'karierku-authenticate') return authenticateKarierku_(request);
+  const user = requireKarierkuUser_(String(request.sessionToken || ''));
+  if (operation === 'karierku-pak-monthly') return handleKarierkuPakMonthly_(request, user);
+  if (operation === 'karierku-pak-legacy-read') return readKarierkuLegacyPak_(request, user);
+  throw new Error('Operasi KarierKu tidak dikenal.');
+}
+
+function authenticateKarierku_(request) {
+  const username = String(request.username || '').trim().toLowerCase();
+  const password = String(request.password || '');
+  const satker = String(request.satker || '').trim();
+  if (!username || !password || !satker) throw new Error('Username, password, dan Satker wajib diisi.');
+  const matchingUsers = findSitatanUsers_(username);
+  const userRow = matchingUsers.find((row) =>
+    String(row[1] || '').trim() === password
+    && String(row[5] || '').trim() === satker,
+  );
+  if (!userRow) throw new Error('Akun tidak berwenang menggunakan KarierKu untuk Satker ini.');
+  const user = { username: String(userRow[0] || '').trim(), role: String(userRow[2] || '').trim(), satker };
+  return { sessionToken: createKarierkuSessionToken_(user) };
+}
+
+function createKarierkuSessionToken_(user) {
+  const payload = Utilities.base64EncodeWebSafe(JSON.stringify({
+    purpose: 'karierku',
+    username: user.username,
+    role: user.role,
+    satker: user.satker,
+    expiresAt: Date.now() + KARIERKU_SESSION_TTL_MS,
+  })).replace(/=+$/, '');
+  const signature = Utilities.base64EncodeWebSafe(
+    Utilities.computeHmacSha256Signature(payload, getKarierkuSessionSecret_()),
+  ).replace(/=+$/, '');
+  return `${KARIERKU_SESSION_PREFIX}.${payload}.${signature}`;
+}
+
+function getKarierkuSessionSecret_() {
+  const properties = PropertiesService.getScriptProperties();
+  let secret = properties.getProperty(KARIERKU_SESSION_SECRET_PROPERTY);
+  if (!secret) {
+    secret = Utilities.base64EncodeWebSafe(Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_256,
+      `${Date.now()}-${Math.random()}-karierku`,
+    ));
+    properties.setProperty(KARIERKU_SESSION_SECRET_PROPERTY, secret);
+  }
+  return secret;
+}
+
+function verifyKarierkuSessionToken_(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || parts[0] !== KARIERKU_SESSION_PREFIX) {
+    throw new Error('Sesi KarierKu tidak valid. Keluar lalu masuk kembali.');
+  }
+  const signature = Utilities.base64EncodeWebSafe(
+    Utilities.computeHmacSha256Signature(parts[1], getKarierkuSessionSecret_()),
+  ).replace(/=+$/, '');
+  if (parts[2] !== signature) throw new Error('Sesi KarierKu tidak valid. Keluar lalu masuk kembali.');
+  let payload;
+  try {
+    payload = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[1])).getDataAsString('UTF-8'));
+  } catch (error) {
+    throw new Error('Sesi KarierKu tidak valid. Keluar lalu masuk kembali.');
+  }
+  if (payload.purpose !== 'karierku' || !payload.username || !payload.satker || Date.now() > payload.expiresAt) {
+    throw new Error('Sesi KarierKu kedaluwarsa. Keluar lalu masuk kembali.');
+  }
+  return payload;
+}
+
+function requireKarierkuUser_(token) {
+  const session = verifyKarierkuSessionToken_(token);
+  const matchingUsers = findSitatanUsers_(session.username);
+  const userRow = matchingUsers.find((row) => String(row[5] || '').trim() === session.satker);
+  if (!userRow) throw new Error('Pengguna sesi tidak lagi terdaftar untuk Satker ini.');
+  return {
+    username: String(userRow[0] || '').trim(),
+    role: String(userRow[2] || '').trim(),
+    satker: session.satker,
+  };
+}
+
+function getMasterOrganikIdForSatker_(satker) {
+  const sheet = SpreadsheetApp.openById(SITATAN_MASTER_CONFIG_SPREADSHEET_ID).getSheetByName('satker_config');
+  if (!sheet) throw new Error('Sheet konfigurasi Satker tidak ditemukan.');
+  const rows = sheet.getRange(1, 1, sheet.getLastRow(), 33).getDisplayValues();
+  const row = rows.slice(1).find((item) => String(item[0] || '').trim() === satker);
+  if (!row) throw new Error('Konfigurasi Master Organik Satker tidak ditemukan.');
+  return extractSpreadsheetId_(String(row[6] || '').trim());
+}
+
+function parseKarierkuNumber_(value) {
+  const text = String(value ?? '').trim().replace(/\s/g, '').replace(',', '.');
+  const number = Number(text);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function parseKarierkuNumberStrict_(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const text = String(value ?? '').trim().replace(/\s/g, '').replace(',', '.');
+  if (!text) return null;
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
+}
+
+function parseKarierkuDate_(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const date = new Date(Date.UTC(1899, 11, 30 + Math.floor(value)));
+    return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), iso:
+      `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}` };
+  }
+  const text = String(value ?? '').trim();
+  const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  const numeric = text.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+  let year; let month; let day;
+  if (iso) {
+    year = Number(iso[1]); month = Number(iso[2]); day = Number(iso[3]);
+  } else if (numeric) {
+    day = Number(numeric[1]); month = Number(numeric[2]); year = Number(numeric[3]);
+  } else {
+    const named = text.toLowerCase().match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/);
+    const months = { januari: 1, februari: 2, maret: 3, april: 4, mei: 5, juni: 6, juli: 7, agustus: 8, september: 9, oktober: 10, november: 11, desember: 12 };
+    if (!named || !months[named[2]]) return null;
+    day = Number(named[1]); month = months[named[2]]; year = Number(named[3]);
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return null;
+  return { year, month, day, iso: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` };
+}
+
+function firstPakMonthAfterMasterDate_(date) {
+  let year = date.year;
+  let month = date.day <= 2 ? date.month : date.month + 1;
+  if (month > 12) { month = 1; year += 1; }
+  return { year, month };
+}
+
+function roundPakNumber_(value) {
+  return Math.round((value + Number.EPSILON) * 1000) / 1000;
+}
+
+function ensurePakHistorySheet_() {
+  const spreadsheet = SpreadsheetApp.openById(KARIERKU_PAK_SPREADSHEET_ID);
+  let sheet = spreadsheet.getSheetByName(KARIERKU_PAK_HISTORY_SHEET);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(KARIERKU_PAK_HISTORY_SHEET);
+  }
+  const currentHeaders = sheet.getRange(1, 1, 1, Math.max(sheet.getMaxColumns(), KARIERKU_PAK_HISTORY_HEADERS.length))
+    .getDisplayValues()[0]
+    .slice(0, KARIERKU_PAK_HISTORY_HEADERS.length);
+  if (currentHeaders.every((value) => !value)) {
+    sheet.getRange(1, 1, 1, KARIERKU_PAK_HISTORY_HEADERS.length).setValues([KARIERKU_PAK_HISTORY_HEADERS]);
+    return;
+  }
+  if (KARIERKU_PAK_HISTORY_HEADERS.some((header, index) => String(currentHeaders[index] || '').trim() !== header)) {
+    throw new Error(`Header tab ${KARIERKU_PAK_HISTORY_SHEET} tidak sesuai dengan skema KarierKu PAK Bulanan.`);
+  }
+}
+
+function readPakHistoryRecords_() {
+  ensurePakHistorySheet_();
+  const sheet = SpreadsheetApp.openById(KARIERKU_PAK_SPREADSHEET_ID).getSheetByName(KARIERKU_PAK_HISTORY_SHEET);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, KARIERKU_PAK_HISTORY_HEADERS.length).getDisplayValues();
+  return values.map((row, index) => {
+    const record = { rowIndex: index + 2 };
+    KARIERKU_PAK_HISTORY_HEADERS.forEach((header, columnIndex) => { record[header] = row[columnIndex] ?? ''; });
+    return record;
+  });
+}
+
+function writePakHistoryRecord_(record, rowIndex) {
+  ensurePakHistorySheet_();
+  const sheet = SpreadsheetApp.openById(KARIERKU_PAK_SPREADSHEET_ID).getSheetByName(KARIERKU_PAK_HISTORY_SHEET);
+  const row = KARIERKU_PAK_HISTORY_HEADERS.map((header) => record[header] ?? '');
+  if (rowIndex) {
+    sheet.getRange(rowIndex, 1, 1, KARIERKU_PAK_HISTORY_HEADERS.length).setValues([row]);
+    return rowIndex;
+  }
+  sheet.appendRow(row);
+  return sheet.getLastRow();
+}
+
+function getKarierkuCoefficient_(job, category, grade) {
+  if (category === 'Reguler') return 0;
+  const normalizedJob = String(job || '').toLowerCase();
+  const coefficients = [
+    ['ahli pertama', 12.5], ['ahli muda', 25], ['ahli madya', 37.5], ['ahli utama', 50],
+    ['terampil', 5], ['mahir', 12.5], ['penyelia', 25], ['fungsional umum', 5],
+  ];
+  for (const item of coefficients) if (normalizedJob.includes(item[0])) return item[1];
+  const normalizedGrade = String(grade || '').toLowerCase();
+  if (category === 'Keahlian') {
+    if (normalizedGrade.includes('iv/c') || normalizedGrade.includes('iv/d')) return 50;
+    if (normalizedGrade.includes('iv/a') || normalizedGrade.includes('iv/b')) return 37.5;
+    if (normalizedGrade.includes('iii/c') || normalizedGrade.includes('iii/d')) return 25;
+  } else if (category === 'Keterampilan') {
+    if (normalizedGrade.includes('iii/c') || normalizedGrade.includes('iii/d')) return 25;
+    if (normalizedGrade.includes('ii/')) return 5;
+  }
+  return 12.5;
+}
+
+function getKarierkuKebutuhanPangkat_(golongan, kategori, jabatan) {
+  if (kategori === 'Reguler') return 0;
+  const requirements = kategori === 'Keahlian'
+    ? { 'III/a': 50, 'III/b': 50, 'III/c': 100, 'III/d': 100, 'IV/a': 150, 'IV/b': 150, 'IV/c': 150, 'IV/d': 200 }
+    : { 'II/a': 15, 'II/b': 20, 'II/c': 20, 'II/d': 20, 'III/a': 50, 'III/b': 50, 'III/c': 100 };
+  return requirements[golongan] || 0;
+}
+
+function getKarierkuKebutuhanJabatan_(jabatan, kategori, golongan) {
+  if (kategori === 'Reguler') return 0;
+  const job = String(jabatan || '').toLowerCase();
+  if (kategori === 'Keahlian') {
+    if (job.includes('ahli pertama')) return 100;
+    if (job.includes('ahli muda')) return 200;
+    if (job.includes('ahli madya')) return 450;
+    return 0;
+  }
+  if (job.includes('terampil')) return 60;
+  if (job.includes('mahir')) return 100;
+  if (job.includes('penyelia')) return 0;
+  return 0;
+}
+
+function getKarierkuPakAnalysis_(category, job, grade, predikat, currentAk, total, kebutuhanPangkat, kebutuhanJabatan, estimasiBulan) {
+  if (category === 'Reguler') {
+    return { statusKenaikan: 'Reguler', jenisKenaikan: 'Reguler', rekomendasi: 'Kenaikan berdasarkan masa kerja', pertimbanganKhusus: 'Kategori Reguler' };
+  }
+  let statusKenaikan = 'Butuh Waktu';
+  let jenisKenaikan = 'Reguler';
+  let rekomendasi = 'Pertahankan kinerja saat ini';
+  if (total >= kebutuhanPangkat && kebutuhanPangkat > 0) {
+    statusKenaikan = 'Bisa Usul Pangkat'; jenisKenaikan = 'Pangkat'; rekomendasi = 'Segera usulkan kenaikan pangkat';
+  } else if (total >= kebutuhanJabatan && kebutuhanJabatan > 0) {
+    statusKenaikan = 'Bisa Usul Jenjang'; jenisKenaikan = 'Jenjang'; rekomendasi = 'Segera usulkan kenaikan jenjang jabatan';
+  } else if (estimasiBulan <= 6) {
+    statusKenaikan = 'Estimasi 6 Bulan'; rekomendasi = 'Tingkatkan kinerja untuk mempercepat kenaikan';
+  } else if (estimasiBulan <= 12) {
+    statusKenaikan = 'Estimasi 1 Tahun'; rekomendasi = 'Tingkatkan kinerja untuk mempercepat kenaikan';
+  }
+  const pertimbanganKhusus = predikat === 'Sangat Baik'
+    ? 'Predikat sangat baik - berpeluang mendapatkan penilaian istimewa'
+    : predikat === 'Kurang'
+      ? 'Perlu peningkatan kinerja signifikan'
+      : `AK diperoleh periode ini: ${currentAk}, Total kumulatif: ${total}`;
+  return { statusKenaikan, jenisKenaikan, rekomendasi, pertimbanganKhusus };
+}
+
+function readHeaderValues_(sheet) {
+  const lastColumn = sheet.getLastColumn();
+  if (lastColumn < 1) return [];
+  return sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0].map((value) => String(value || '').trim());
+}
+
+function headerIndex_(headers, names) {
+  for (const name of names) {
+    const index = headers.findIndex((header) => String(header || '').trim().toLowerCase() === String(name).trim().toLowerCase());
+    if (index >= 0) return index;
+  }
+  return -1;
+}
+
+function handleKarierkuPakMonthly_(request, user) {
+  if (String(request.spreadsheetId || '').trim() !== KARIERKU_PAK_SPREADSHEET_ID) {
+    throw new Error('Spreadsheet PAK KarierKu tidak valid.');
+  }
+  const nip = String(request.nip || '').trim();
+  if (!nip) throw new Error('NIP karyawan wajib diisi.');
+  const masterId = getMasterOrganikIdForSatker_(user.satker);
+  if (!masterId) throw new Error('Satker pengguna belum memiliki spreadsheet Master Organik.');
+
+  const masterSpreadsheet = SpreadsheetApp.openById(masterId);
+  const masterSheet = masterSpreadsheet.getSheetByName('MASTER.ORGANIK');
+  if (!masterSheet) throw new Error('Tab MASTER.ORGANIK tidak ditemukan.');
+  const masterHeaders = readHeaderValues_(masterSheet);
+  const masterRows = masterSheet.getRange(1, 1, masterSheet.getLastRow(), masterHeaders.length).getDisplayValues();
+  const nipIndex = headerIndex_(masterHeaders, ['NIP']) >= 0 ? headerIndex_(masterHeaders, ['NIP']) : 2;
+  const employeeRowIndex = masterRows.findIndex((row, index) => index > 0 && String(row[nipIndex] || '').trim() === nip);
+  if (employeeRowIndex < 0) throw new Error('NIP karyawan tidak ditemukan pada Satker pengguna.');
+  const employeeRow = masterRows[employeeRowIndex];
+  const masterValue = (fallback, names) => {
+    const index = headerIndex_(masterHeaders, names);
+    return employeeRow[index >= 0 ? index : fallback] ?? '';
+  };
+  const masterJob = String(masterValue(4, ['Jabatan']) || '').trim();
+  const masterGrade = String(masterValue(6, ['Golongan', 'Gol.Akhir']) || '').trim();
+  const masterCategoryValue = String(masterValue(11, ['Kategori', 'Kategori Jabatan']) || '').trim();
+  const masterCategory = masterCategoryValue || (
+    masterJob.toLowerCase().includes('ahli') ? 'Keahlian'
+      : ['terampil', 'mahir', 'penyelia'].some((title) => masterJob.toLowerCase().includes(title)) ? 'Keterampilan'
+        : 'Reguler'
+  );
+  const masterSnapshot = parseKarierkuDate_(masterValue(12, ['TglPenghitunganAkTerakhir', 'Tanggal Penghitungan AK Terakhir']));
+  const masterAk = parseKarierkuNumberStrict_(masterValue(13, ['AK Kumulatif', 'AK_Kumulatif', 'Angka Kredit Kumulatif']));
+  const masterFallbackError = !masterSnapshot
+    ? 'tanggal hitung AK terakhir di kolom M tidak valid atau kosong.'
+    : (!masterAk || masterAk < 0 ? 'saldo AK kumulatif di kolom N tidak valid atau kosong.' : '');
+  const firstPak = masterSnapshot ? firstPakMonthAfterMasterDate_(masterSnapshot) : null;
+  const nipText = nip.replace(/\s/g, '');
+  const tmtPns = /^\d{8}\d{10}$/.test(nipText) ? `${nipText.slice(8, 12)}-${nipText.slice(12, 14)}-01` : '';
+  const masterSource = {
+    NIP: nip,
+    Nama: String(masterValue(3, ['Nama']) || '').trim(),
+    Jabatan: masterJob,
+    Golongan: masterGrade,
+    Pangkat: String(masterValue(7, ['Pangkat']) || '').trim(),
+    Kategori: masterCategory,
+    AK_Kumulatif: masterAk ?? 0,
+    Master_Snapshot_Date: masterSnapshot ? masterSnapshot.iso : '',
+    TMT_Pangkat: parseKarierkuDate_(masterValue(17, ['tmtPangkat', 'TMT Pangkat']))?.iso || '',
+    TMT_Jabatan: parseKarierkuDate_(masterValue(16, ['tmtJabatan', 'TMT Jabatan']))?.iso || '',
+    TMT_PNS: tmtPns,
+    Nomor_Karpeg: String(masterValue(15, ['Karpeg', 'Nomor Karpeg']) || '').trim(),
+    Tempat_Lahir: String(masterValue(14, ['Tempat Lahir']) || '').trim(),
+    Kebutuhan_Pangkat_AK: getKarierkuKebutuhanPangkat_(masterGrade, masterCategory, masterJob),
+    Kebutuhan_Jabatan_AK: getKarierkuKebutuhanJabatan_(masterJob, masterCategory, masterGrade),
+    fallbackError: masterFallbackError,
+    sourceRowIndex: employeeRowIndex + 1,
+    ...(firstPak ? { firstPakYear: firstPak.year, firstPakMonth: firstPak.month } : {}),
+  };
+
+  const pakSpreadsheet = SpreadsheetApp.openById(KARIERKU_PAK_SPREADSHEET_ID);
+  const sourceSheet = pakSpreadsheet.getSheetByName('konversi_predikat');
+  if (!sourceSheet) throw new Error('Tab konversi_predikat tidak ditemukan.');
+  const sourceHeaders = readHeaderValues_(sourceSheet);
+  const sourceNipIndex = headerIndex_(sourceHeaders, ['NIP']);
+  if (sourceNipIndex < 0) throw new Error('Kolom NIP tidak ditemukan pada sheet konversi_predikat.');
+  const sourceValues = sourceSheet.getRange(1, 1, sourceSheet.getLastRow(), sourceHeaders.length).getDisplayValues();
+  const sourceRecords = sourceValues.slice(1).map((row, index) => {
+    const record = { sourceRowIndex: index + 2 };
+    sourceHeaders.forEach((header, columnIndex) => { record[header] = row[columnIndex] ?? ''; });
+    return record;
+  }).filter((record) => String(record.NIP || '').trim() === nip);
+
+  const historyRecords = readPakHistoryRecords_().filter((record) => String(record.NIP || '').trim() === nip);
+  const action = String(request.action || 'list');
+  if (action === 'list') {
+    return { sources: sourceRecords, history: historyRecords, masterSource };
+  }
+  if (action === 'save' || action === 'backfill-save') {
+    return saveKarierkuPakRecord_(request, user, sourceRecords, historyRecords, masterSource, masterSnapshot, masterAk);
+  }
+  if (action === 'generate') {
+    return generateKarierkuPakDocument_(request, historyRecords, user);
+  }
+  throw new Error('Aksi PAK bulanan tidak dikenal.');
+}
+
+function getNipKarierkuIdentity_(nip) {
+  const value = String(nip || '').replace(/\s/g, '');
+  if (!/^\d{18}$/.test(value)) return null;
+  const birthDate = parseKarierkuDate_(`${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`);
+  const genderCode = value.charAt(14);
+  if (!birthDate || (genderCode !== '1' && genderCode !== '2')) return null;
+  return { tanggalLahir: birthDate.iso, jenisKelamin: genderCode === '1' ? 'Laki-laki' : 'Perempuan' };
+}
+
+function saveKarierkuPakRecord_(request, user, sourceRecords, historyRecords, masterSource, masterSnapshot, masterAk) {
+  const nip = String(request.nip || '').trim();
+  const year = Number(request.year);
+  const month = Number(request.month);
+  const predikat = String(request.predikatKinerja || '');
+  const sourceType = request.sourceType === 'master' ? 'master' : 'conversion';
+  const sourceRowIndex = Number(request.sourceRowIndex);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12 ||
+      !['Sangat Baik', 'Baik', 'Cukup', 'Kurang'].includes(predikat) ||
+      !Number.isInteger(sourceRowIndex) || sourceRowIndex < 2) {
+    throw new Error('Data PAK bulanan tidak valid.');
+  }
+
+  let sourceRow = null;
+  let sourcePeriod = '';
+  let sourceYear = year;
+  let sourceSemester = 0;
+  let akSebelumnya = 0;
+  let category = String(masterSource.Kategori || 'Reguler');
+  let job = String(masterSource.Jabatan || '');
+  let grade = String(masterSource.Golongan || '');
+  let sourceName = String(masterSource.Nama || '');
+  let sourceKarpeg = String(masterSource.Nomor_Karpeg || '');
+  let sourceTempatLahir = String(masterSource.Tempat_Lahir || '');
+  let sourceTanggalLahir = '';
+  let sourceJenisKelamin = '';
+  let sourcePangkat = String(masterSource.Pangkat || '');
+  let sourceTmtPangkat = String(masterSource.TMT_Pangkat || '');
+  let sourceTmtJabatan = String(masterSource.TMT_Jabatan || '');
+  let kebutuhanPangkat = Number(masterSource.Kebutuhan_Pangkat_AK || 0);
+  let kebutuhanJabatan = Number(masterSource.Kebutuhan_Jabatan_AK || 0);
+  let masterSnapshotDate = '';
+  let periodMonthCount = month;
+
+  if (sourceType === 'conversion') {
+    const pakSpreadsheet = SpreadsheetApp.openById(KARIERKU_PAK_SPREADSHEET_ID);
+    const sourceSheet = pakSpreadsheet.getSheetByName('konversi_predikat');
+    const headers = readHeaderValues_(sourceSheet);
+    const rows = sourceSheet.getRange(1, 1, sourceSheet.getLastRow(), headers.length).getDisplayValues();
+    sourceRow = rows[sourceRowIndex - 1] || null;
+    const nipIndex = headerIndex_(headers, ['NIP']);
+    if (!sourceRow || String(sourceRow[nipIndex] || '').trim() !== nip) {
+      throw new Error('Sumber semester/tahunan tidak cocok dengan NIP karyawan.');
+    }
+    const get = (names) => {
+      const index = headerIndex_(headers, names);
+      return index >= 0 ? sourceRow[index] : '';
+    };
+    sourceYear = parseKarierkuNumber_(get(['Tahun']));
+    sourcePeriod = String(get(['Jenis Periode']) || '').trim();
+    sourceSemester = parseKarierkuNumber_(get(['Semester']));
+    if (sourceYear !== year) throw new Error('Tahun bulan PAK harus sama dengan tahun data sumber.');
+    if (sourcePeriod === 'Semester' && !((sourceSemester === 1 && month <= 6) || (sourceSemester === 2 && month >= 7))) {
+      throw new Error('Bulan yang dipilih berada di luar semester sumber.');
+    }
+    if (sourcePeriod !== 'Semester' && sourcePeriod !== 'Tahunan') throw new Error('Jenis periode sumber harus Semester atau Tahunan.');
+    if (masterSnapshot) {
+      const firstPak = firstPakMonthAfterMasterDate_(masterSnapshot);
+      if (year >= firstPak.year && (year > firstPak.year || month >= firstPak.month)) masterSnapshotDate = masterSnapshot.iso;
+      if (year === firstPak.year && month < firstPak.month) {
+        throw new Error(`Penghitungan PAK baru dapat dimulai pada ${firstPak.month}/${firstPak.year} berdasarkan snapshot Master.Organik.`);
+      }
+    }
+    let openingValue = get(['AK Sebelumnya']);
+    if (sourcePeriod === 'Semester' && sourceSemester === 2) {
+      const semester1 = sourceRecords.find((record) =>
+        parseKarierkuNumber_(record.Tahun) === year
+        && String(record['Jenis Periode'] || '').trim() === 'Semester'
+        && parseKarierkuNumber_(record.Semester) === 1,
+      );
+      if (!semester1) throw new Error(`Data Semester 1 tahun ${year} diperlukan untuk menentukan saldo AK awal tahun.`);
+      openingValue = semester1['AK Sebelumnya'];
+    }
+    const opening = parseKarierkuNumberStrict_(openingValue);
+    if (opening === null || opening < 0) throw new Error('Saldo AK awal tahun pada data sumber tidak valid.');
+    akSebelumnya = opening;
+    kebutuhanPangkat = parseKarierkuNumber_(get(['Kebutuhan Pangkat (AK)', 'Kebutuhan Pangkat AK']));
+    kebutuhanJabatan = parseKarierkuNumber_(get(['Kebutuhan Jabatan (AK)', 'Kebutuhan Jabatan AK']));
+    category = String(get(['Kategori']) || category);
+    job = String(get(['Jabatan']) || job);
+    grade = String(get(['Golongan']) || grade);
+    sourceName = String(get(['Nama']) || sourceName);
+    sourceKarpeg = String(get(['Nomor Karpeg', 'Karpeg']) || sourceKarpeg);
+    sourceTempatLahir = String(get(['Tempat Lahir']) || sourceTempatLahir);
+    sourceTanggalLahir = String(get(['Tanggal Lahir']) || '');
+    sourceJenisKelamin = String(get(['Jenis Kelamin']) || '');
+    sourcePangkat = String(get(['Pangkat']) || sourcePangkat);
+  } else {
+    if (!masterSnapshot || !masterAk || masterAk < 0) throw new Error('Saldo Master.Organik tidak dapat digunakan: tanggal atau saldo tidak valid.');
+    const firstPak = firstPakMonthAfterMasterDate_(masterSnapshot);
+    if (year < firstPak.year || (year === firstPak.year && month < firstPak.month)) {
+      throw new Error(`Saldo Master.Organik per ${masterSnapshot.iso} baru dapat dipakai mulai ${firstPak.month}/${firstPak.year}.`);
+    }
+    if (year === firstPak.year) {
+      akSebelumnya = masterAk;
+      periodMonthCount = month - firstPak.month + 1;
+    } else {
+      const prior = historyRecords.find((record) =>
+        String(record.Key) === `${nip}|${year - 1}|12`
+        && String(record.Source_Type) === 'master'
+        && String(record.Status) === 'Generated',
+      );
+      akSebelumnya = prior
+        ? parseKarierkuNumber_(prior.Total_Kumulatif)
+        : masterAk;
+      periodMonthCount = month;
+    }
+    sourcePeriod = 'Master';
+    masterSnapshotDate = masterSnapshot.iso;
+  }
+
+  const coefficient = getKarierkuCoefficient_(job, category, grade);
+  const predicateFactor = { 'Sangat Baik': 1.5, Baik: 1, Cukup: 0.75, Kurang: 0.5 };
+  const akPerMonth = (predicateFactor[predikat] * coefficient) / 12;
+  const currentAk = roundPakNumber_(akPerMonth * periodMonthCount);
+  const total = roundPakNumber_(akSebelumnya + currentAk);
+  const selisihPangkat = roundPakNumber_(kebutuhanPangkat - total);
+  const selisihJabatan = roundPakNumber_(kebutuhanJabatan - total);
+  const kurlebPangkat = roundPakNumber_(Math.max(0, selisihPangkat));
+  const kurlebJabatan = roundPakNumber_(Math.max(0, selisihJabatan));
+  const estimasiBulan = akPerMonth > 0 ? Math.ceil(kurlebPangkat / akPerMonth) : 0;
+  const analysis = getKarierkuPakAnalysis_(category, job, grade, predikat, currentAk, total, kebutuhanPangkat, kebutuhanJabatan, estimasiBulan);
+  const monthKey = String(month).padStart(2, '0');
+  const historyKey = `${nip}|${year}|${monthKey}`;
+  const matchingHistory = historyRecords.find((record) => String(record.Key) === historyKey);
+  const nipIdentity = getNipKarierkuIdentity_(nip);
+  const monthNames = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+  const record = {
+    Key: historyKey, Tahun: year, Bulan: month, NIP: nip, Nama: sourceName,
+    Source_Row: sourceRowIndex, Source_Type: sourceType, Source_Jenis_Periode: sourcePeriod,
+    Source_Tahun: sourceYear, Source_Semester: sourceSemester,
+    Nomor_Karpeg: sourceKarpeg, Tempat_Lahir: sourceTempatLahir,
+    Tanggal_Lahir: nipIdentity ? nipIdentity.tanggalLahir : sourceTanggalLahir,
+    Jenis_Kelamin: nipIdentity ? nipIdentity.jenisKelamin : sourceJenisKelamin,
+    Pangkat: sourcePangkat, Golongan: grade, TMT_Pangkat: sourceTmtPangkat,
+    Jabatan: job, TMT_Jabatan: sourceTmtJabatan, Predikat_Kinerja: predikat,
+    Nilai_SKP: '', AK_Konversi: currentAk,
+    Tanggal_Penetapan: `2 ${monthNames[month % 12]} ${month === 12 ? year + 1 : year}`,
+    Kebutuhan_Pangkat_AK: kebutuhanPangkat, Kebutuhan_Jabatan_AK: kebutuhanJabatan,
+    AK_Sebelumnya: akSebelumnya, AK_Periode_Ini: currentAk, Total_Kumulatif: total,
+    Selisih_Pangkat: selisihPangkat, Selisih_Jabatan: selisihJabatan,
+    Kurleb_Pangkat: kurlebPangkat, Kurleb_Jabatan: kurlebJabatan,
+    Status_Kenaikan: analysis.statusKenaikan, Jenis_Kenaikan: analysis.jenisKenaikan,
+    Estimasi_Bulan: estimasiBulan, Rekomendasi: analysis.rekomendasi,
+    Pertimbangan_Khusus: analysis.pertimbanganKhusus,
+    Status: matchingHistory && String(matchingHistory.Status) === 'Generated' ? 'Generated' : 'Draft',
+    Catatan: '', Link_Dokumen: matchingHistory ? matchingHistory.Link_Dokumen || '' : '',
+    Google_Doc_ID: matchingHistory ? matchingHistory.Google_Doc_ID || '' : '',
+    Last_Update: new Date().toISOString(), Updated_By: user.username,
+    Error_Message: '', Source_Type: sourceType, Master_Snapshot_Date: masterSnapshotDate,
+  };
+  const rowIndex = writePakHistoryRecord_(record, matchingHistory ? Number(matchingHistory.rowIndex) : null);
+  return { record: { ...record, rowIndex } };
+}
+
+function formatKarierkuIndonesianDate_(value) {
+  const date = parseKarierkuDate_(value);
+  if (!date) return String(value || '');
+  const months = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+  return `${date.day} ${months[date.month - 1]} ${date.year}`;
+}
+
+function formatKarierkuNumber_(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '0';
+  return number.toFixed(3).replace(/\.?0+$/, '').replace('.', ',');
+}
+
+function testKarierkuPakDriveAccess() {
+  const templateId = '1HAk0Uc4LVgSCkIsEbKYXeNaEhyxqGCfYEu_Jqjka-J0';
+  const folderId = '1ZAKE4or-16MVD_J3jHNVNdBtCH415NCP';
+  const template = DriveApp.getFileById(templateId);
+  const folder = DriveApp.getFolderById(folderId);
+  const document = DocumentApp.openById(templateId);
+  return {
+    templateName: template.getName(),
+    templateUrl: template.getUrl(),
+    folderName: folder.getName(),
+    documentTextLength: document.getBody().getText().length,
+  };
+}
+
+function getKarierkuMonthlyPeriod_(record) {
+  const year = Number(record.Tahun);
+  const month = Number(record.Bulan);
+  const months = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+  let startMonth = 1;
+  const firstYear = Number(record.Source_Type) === 0 ? 0 : 0;
+  if (record.Master_Snapshot_Date) {
+    const snapshot = parseKarierkuDate_(record.Master_Snapshot_Date);
+    if (snapshot && Number(year) === snapshot.year) startMonth = firstPakMonthAfterMasterDate_(snapshot).month;
+  }
+  return `${months[startMonth - 1]} ${year} - ${months[month - 1]} ${year}`;
+}
+
+function generateKarierkuPakDocument_(request, historyRecords, user) {
+  const key = String(request.key || '');
+  const target = historyRecords.find((record) => String(record.Key) === key);
+  if (!target) throw new Error('Draft PAK bulanan tidak ditemukan.');
+  const properties = PropertiesService.getScriptProperties();
+  const generatorUrl = String(properties.getProperty('KARIERKU_PAK_GENERATOR_URL') || '').trim();
+  const generatorToken = String(properties.getProperty('KARIERKU_PAK_GENERATOR_TOKEN') || '').trim();
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(generatorUrl) || !generatorToken) {
+    throw new Error('Integrasi generator PAK standalone belum dikonfigurasi.');
+  }
+
+  const response = UrlFetchApp.fetch(generatorUrl, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({
+      token: generatorToken,
+      action: 'generate-monthly-pak',
+      record: { ...target, Generation_Revision: String(target.Last_Update || target.Key) },
+    }),
+    muteHttpExceptions: true,
+  });
+  const status = response.getResponseCode();
+  let generated;
+  try {
+    generated = JSON.parse(response.getContentText());
+  } catch (error) {
+    throw new Error(`Generator PAK mengembalikan respons tidak valid (HTTP ${status}).`);
+  }
+  if (status !== 200 || generated.error || !generated.id) {
+    throw new Error(generated.error || `Generator PAK gagal (HTTP ${status}).`);
+  }
+
+  const updated = {
+    ...target,
+    Status: 'Generated',
+    Link_Dokumen: generated.webViewLink || `https://docs.google.com/document/d/${generated.id}/edit`,
+    Google_Doc_ID: generated.id,
+    Updated_By: user.username,
+    Error_Message: '',
+  };
+  writePakHistoryRecord_(updated, Number(target.rowIndex));
+  return { record: updated };
+}
+
+function readKarierkuLegacyPak_(request, user) {
+  if (String(request.spreadsheetId || '').trim() !== KARIERKU_PAK_SPREADSHEET_ID) {
+    throw new Error('Spreadsheet PAK KarierKu tidak valid.');
+  }
+  const spreadsheet = SpreadsheetApp.openById(KARIERKU_PAK_SPREADSHEET_ID);
+  const sheet = spreadsheet.getSheetByName('olah');
+  if (!sheet) throw new Error('Tab olah PAK tidak ditemukan.');
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 1) return { values: [] };
+  const lastColumn = sheet.getLastColumn();
+  return { values: sheet.getRange(1, 1, lastRow, lastColumn).getDisplayValues() };
 }

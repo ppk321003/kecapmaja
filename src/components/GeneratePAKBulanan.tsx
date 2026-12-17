@@ -9,10 +9,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { supabase } from '@/integrations/supabase/client';
+import { invokeKarierkuAppsScript } from '@/lib/karierku-apps-script';
 import { Karyawan } from '@/types';
 import { KonversiCalculator } from '@/components/KonversiPredikat';
-import { FunctionsHttpError } from '@supabase/supabase-js';
 
 const PAK_SPREADSHEET_ID = '16bW5Jj-WWQ9hOhhHX96B1a9SSawGJvfgn3SCosWMD80';
 const MONTHS = [
@@ -307,16 +306,17 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
     setHistory([]);
     setMasterSource(null);
     try {
-      const { data, error } = await supabase.functions.invoke('google-sheets', {
-        body: {
-          spreadsheetId: PAK_SPREADSHEET_ID,
-          operation: 'karierku-pak-monthly',
-          action: 'list',
-          nip: karyawan.nip,
-          sessionToken: user.karierkuToken,
-        },
+      const data = await invokeKarierkuAppsScript<{
+        sources?: SheetRecord[];
+        history?: SheetRecord[];
+        masterSource?: SheetRecord;
+      }>({
+        operation: 'karierku-pak-monthly',
+        spreadsheetId: PAK_SPREADSHEET_ID,
+        action: 'list',
+        nip: karyawan.nip,
+        sessionToken: user.karierkuToken,
       });
-      if (error) throw error;
       if (!Array.isArray(data?.sources) || !Array.isArray(data?.history)) {
         throw new Error('Respons data PAK bulanan tidak sesuai format.');
       }
@@ -422,31 +422,14 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
 
   const invokeMonthlyOperation = async (action: 'save' | 'backfill-save' | 'generate', extra: Record<string, unknown>) => {
     if (!user?.karierkuToken) throw new Error('Sesi PAK tidak tersedia. Silakan masuk kembali.');
-    const { data, error } = await supabase.functions.invoke('google-sheets', {
-      body: {
-        spreadsheetId: PAK_SPREADSHEET_ID,
-        operation: 'karierku-pak-monthly',
-        action,
-        nip: karyawan.nip,
-        sessionToken: user.karierkuToken,
-        ...extra,
-      },
+    return invokeKarierkuAppsScript<Record<string, unknown>>({
+      operation: 'karierku-pak-monthly',
+      spreadsheetId: PAK_SPREADSHEET_ID,
+      action,
+      nip: karyawan.nip,
+      sessionToken: user.karierkuToken,
+      ...extra,
     });
-    if (error instanceof FunctionsHttpError) {
-      const responseText = await error.context.text();
-      let responseError = '';
-      try {
-        const responseBody: unknown = JSON.parse(responseText);
-        if (isSheetRecord(responseBody) && typeof responseBody.error === 'string') {
-          responseError = responseBody.error;
-        }
-      } catch {
-        responseError = '';
-      }
-      throw new Error(responseError || responseText || error.message);
-    }
-    if (error) throw error;
-    return data;
   };
 
   const saveDraft = async (): Promise<SheetRecord | null> => {
