@@ -16,8 +16,8 @@ import { toast } from "@/hooks/use-toast";
 import { TandaTerimaData, TandaTerimaItem } from "@/types";
 import { useOrganikBPS, useMitraStatistik } from "@/hooks/use-database";
 import { PersonMultiSelect, PersonSingleSelect, Person } from "@/components/PersonMultiSelect";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 const TandaTerima = () => {
   const navigate = useNavigate();
@@ -51,19 +51,13 @@ const TandaTerima = () => {
       try {
         console.log('📤 Submitting tanda terima data to sheets:', data);
         
-        const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-          body: {
-            spreadsheetId: targetSheetId,
-            operation: "append",
-            range: `${SHEET_NAME}!A:AR`,
-            values: [data]
-          }
+        const result = await writeEDocumentSheetValues({
+          spreadsheetId: targetSheetId,
+          module: "tandaterima",
+          operation: "append",
+          range: `${SHEET_NAME}!A:AR`,
+          values: [data],
         });
-
-        if (error) {
-          console.error('❌ Error submitting tanda terima:', error);
-          throw error;
-        }
 
         console.log('✅ Tanda terima submission successful:', result);
         return result;
@@ -80,7 +74,7 @@ const TandaTerima = () => {
 
   // Nomor urut berikutnya (kolom A)
   const getNextSequenceNumber = async (): Promise<number> => {
-    return getNextSequenceNumberFromSheet({ spreadsheetId: targetSheetId, sheetName: SHEET_NAME, column: 'A' });
+    return getNextSequenceNumberFromSheet({ spreadsheetId: targetSheetId, sheetName: SHEET_NAME, column: 'A', module: 'tandaterima' });
   };
 
   // Generate ID tanda terima (tt-yymmNNN) dari kolom B
@@ -90,6 +84,7 @@ const TandaTerima = () => {
       sheetName: SHEET_NAME,
       prefix: monthlyPrefix('tt'),
       column: 'B',
+      module: 'tandaterima',
     });
   };
 

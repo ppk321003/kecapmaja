@@ -1,13 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { readSheetValues } from "@/lib/sheets-read";
+import { getStoredSitatanSessionToken } from "@/lib/sitatan-apps-script";
+import type { EDocumentSheetModule } from "@/lib/e-dokumen-sheets";
 
 interface UseDocumentDataProps {
   sheetId: string;
   sheetName: string;
+  module: EDocumentSheetModule;
   refetchInterval?: number | false;
 }
 
-export function useDocumentData({ sheetId, sheetName, refetchInterval }: UseDocumentDataProps) {
+export function useDocumentData({ sheetId, sheetName, module, refetchInterval }: UseDocumentDataProps) {
   return useQuery({
     queryKey: ["document-data", sheetId, sheetName],
     queryFn: async () => {
@@ -15,6 +18,9 @@ export function useDocumentData({ sheetId, sheetName, refetchInterval }: UseDocu
       const data = await readSheetValues({
         spreadsheetId: sheetId,
         range: sheetName,
+        module,
+        sessionToken: getStoredSitatanSessionToken(),
+        noFallback: true,
       });
 
       const rows = data?.values || [];

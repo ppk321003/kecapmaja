@@ -21,10 +21,11 @@ import { format } from "date-fns";
 import { id } from "date-fns/locale";
 import { Calendar as CalendarIcon, Plus, Trash, Loader2, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
 import { getDocumentEditState, parseSheetDate, resolveDatabaseCodeByName, sheetRowRange } from "@/lib/e-dokumen-edit";
+import { readSheetValues } from "@/lib/sheets-read";
+import { readEDocumentSheetValues, writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 const DEFAULT_TARGET_SPREADSHEET_ID = "1B2EBK1JY92us3IycEJNxDla3gxJu_GjeQsz_ef8YJdc"; // Fallback for satker 3210
 const DEFAULT_ORGANIK_SHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM";
@@ -93,20 +94,13 @@ const getNamaFromKode = async (sheetName: string, kode: string, namaColumn: 'C' 
   if (!kode) return kode;
   
   try {
-    const { data, error } = await supabase.functions.invoke("google-sheets", {
-      body: {
-        spreadsheetId: DATABASE_SHEET_ID,
-        operation: "read",
-        range: sheetName
-      }
+    const { values } = await readEDocumentSheetValues({
+      spreadsheetId: DATABASE_SHEET_ID,
+      module: "edokumen-master",
+      range: sheetName,
     });
 
-    if (error || !data?.values) {
-      console.error(`Error fetching ${sheetName}:`, error);
-      return kode;
-    }
-
-    const rows = data.values.slice(1); // Skip header
+    const rows = values.slice(1);
     const foundRow = rows.find((row: any[]) => {
       // Cari berdasarkan kode di kolom B (index 1)
       return row[1] === kode;
@@ -129,20 +123,11 @@ const getNamaFromKode = async (sheetName: string, kode: string, namaColumn: 'C' 
 const getNextSequenceNumber = async (targetId: string): Promise<number> => {
   try {
     // Baca kolom A (nomor urut) dari spreadsheet
-    const { data, error } = await supabase.functions.invoke("google-sheets", {
-      body: {
-        spreadsheetId: targetId,
-        operation: "read",
-        range: "KerangkaAcuanKerja!A:A"
-      }
+    const { values } = await readEDocumentSheetValues({
+      spreadsheetId: targetId,
+      module: "kak",
+      range: "KerangkaAcuanKerja!A:A",
     });
-
-    if (error) {
-      console.error("Error fetching sequence numbers:", error);
-      throw new Error("Gagal mengambil nomor urut terakhir");
-    }
-
-    const values = data?.values || [];
     
     if (values.length <= 1) {
       // Jika hanya header atau kosong, mulai dari 1
@@ -180,6 +165,7 @@ const getNextKakId = async (targetId: string): Promise<string> => {
     sheetName: 'KerangkaAcuanKerja',
     prefix: monthlyPrefix('kak'),
     column: 'B',
+    module: 'kak',
   });
 };
 
@@ -324,20 +310,12 @@ const KerangkaAcuanKerja = () => {
   const fetchKomponenOptions = async () => {
     setLoadingKomponen(true);
     try {
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: DATABASE_SHEET_ID,
-          operation: "read",
-          range: "komponen"
-        }
+      const { values } = await readSheetValues({
+        spreadsheetId: DATABASE_SHEET_ID,
+        range: "komponen",
+        noFallback: true,
       });
-
-      if (error || !data?.values) {
-        console.error("Error fetching komponen data:", error);
-        return;
-      }
-
-      const rows = data.values.slice(1); // Skip header
+      const rows = values.slice(1);
       const options = rows
         .map((row: any[]) => ({
           value: row[1] || '', // Kode komponen (kolom B)
@@ -357,20 +335,12 @@ const KerangkaAcuanKerja = () => {
   const fetchAkunOptions = async () => {
     setLoadingAkun(true);
     try {
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: DATABASE_SHEET_ID,
-          operation: "read",
-          range: "akun"
-        }
+      const { values } = await readSheetValues({
+        spreadsheetId: DATABASE_SHEET_ID,
+        range: "akun",
+        noFallback: true,
       });
-
-      if (error || !data?.values) {
-        console.error("Error fetching akun data:", error);
-        return;
-      }
-
-      const rows = data.values.slice(1); // Skip header
+      const rows = values.slice(1);
       const options = rows
         .map((row: any[]) => ({
           value: row[1] || '', // Kode akun (kolom B)
@@ -405,19 +375,13 @@ const KerangkaAcuanKerja = () => {
       console.log("📤 Submitting data to spreadsheet...");
       console.log("📊 Data length:", rowData.length);
 
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetId,
-          operation: rowNumber ? "update" : "append",
-          range: rowNumber ? sheetRowRange("KerangkaAcuanKerja", rowNumber, rowData.length) : "KerangkaAcuanKerja",
-          values: [rowData]
-        }
+      const data = await writeEDocumentSheetValues({
+        spreadsheetId: targetId,
+        module: "kak",
+        operation: rowNumber ? "update" : "append",
+        range: rowNumber ? sheetRowRange("KerangkaAcuanKerja", rowNumber, rowData.length) : "KerangkaAcuanKerja!A:ZZ",
+        values: [rowData],
       });
-
-      if (error) {
-        console.error("❌ Supabase function error:", error);
-        throw new Error(error.message || 'Gagal mengirim data ke spreadsheet');
-      }
 
       console.log("✅ Submit successful:", data);
       return data;

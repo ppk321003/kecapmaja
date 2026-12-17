@@ -15,7 +15,6 @@ import { id } from "date-fns/locale";
 import { Calendar as CalendarIcon, Trash, Search, ChevronDown, User, Users, Loader2, X } from "lucide-react";
 import { useForm, Controller } from "react-hook-form";
 import { cn } from "@/lib/utils";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { useOrganikBPS, useMitraStatistik } from "@/hooks/use-database";
 import { ProgramSelect } from "@/components/ProgramSelect";
@@ -28,6 +27,8 @@ import { PersonSingleSelect, Person } from "@/components/PersonMultiSelect";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { findOptionIdByName, getDocumentEditState, includeStoredOptions, parseSheetDate, resolveDatabaseCodeByName, sheetRowRange, splitSavedNames } from "@/lib/e-dokumen-edit";
+import { readSheetValues } from "@/lib/sheets-read";
+import { readEDocumentSheetValues, writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 // Types
 interface FormValues {
@@ -110,29 +111,6 @@ const formatTanggalIndonesia = (date: Date | null): string => {
   return format(date, "dd MMMM yyyy", { locale: id });
 };
 
-// Custom Hooks
-const useSheetData = () => {
-  const fetchSheetData = useCallback(async (spreadsheetId: string, range: string) => {
-    try {
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId,
-          operation: "read",
-          range
-        }
-      });
-
-      if (error) throw error;
-      return data?.values || [];
-    } catch (error) {
-      console.error(`Error fetching sheet data from ${range}:`, error);
-      throw error;
-    }
-  }, []);
-
-  return { fetchSheetData };
-};
-
 // Komponen AkunSelect dengan Search dalam 1 baris
 interface AkunSelectProps {
   value: string;
@@ -175,20 +153,12 @@ const AkunSelect: React.FC<AkunSelectProps> = ({ value, onValueChange }) => {
   const fetchAkunOptions = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: "1G9E1CxP_ohSgc7mRl0GY_xPmvKGxylQh3asKM4aWwL8",
-          operation: "read",
-          range: "akun"
-        }
+      const { values } = await readSheetValues({
+        spreadsheetId: "1G9E1CxP_ohSgc7mRl0GY_xPmvKGxylQh3asKM4aWwL8",
+        range: "akun",
+        noFallback: true,
       });
-
-      if (error || !data?.values) {
-        console.error("Error fetching akun:", error);
-        return;
-      }
-
-      const rows = data.values.slice(1);
+      const rows = values.slice(1);
       const options = rows
         .map((row: any[]) => ({
           id: row[1] || '',
@@ -681,14 +651,13 @@ const DaftarHadir = () => {
     'legacy-mitra',
   ), [mitraDataFromHook, editState]);
 
-  const { fetchSheetData } = useSheetData();
-
   // Define sequence generation functions with access to CONSTANTS
   const getNextSequenceNumber = useCallback(async (): Promise<number> => {
     return getNextSequenceNumberFromSheet({
       spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
       sheetName: CONSTANTS.SHEET_NAMES.DAFTAR_HADIR,
       column: 'A',
+      module: 'daftarhadir',
     });
   }, [CONSTANTS]);
 
@@ -698,36 +667,21 @@ const DaftarHadir = () => {
       sheetName: CONSTANTS.SHEET_NAMES.DAFTAR_HADIR,
       prefix: monthlyPrefix('dh'),
       column: 'B',
+      module: 'daftarhadir',
     });
   }, [CONSTANTS]);
 
   const submitData = useCallback(async (data: any[], rowNumber?: number) => {
-    const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-      body: {
-        spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
-        operation: rowNumber ? "update" : "append",
-        range: rowNumber
-          ? sheetRowRange(CONSTANTS.SHEET_NAMES.DAFTAR_HADIR, rowNumber, data.length)
-          : `${CONSTANTS.SHEET_NAMES.DAFTAR_HADIR}!A:P`,
-        values: [data]
-      }
+    return writeEDocumentSheetValues({
+      spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
+      module: "daftarhadir",
+      operation: rowNumber ? "update" : "append",
+      range: rowNumber
+        ? sheetRowRange(CONSTANTS.SHEET_NAMES.DAFTAR_HADIR, rowNumber, data.length)
+        : `${CONSTANTS.SHEET_NAMES.DAFTAR_HADIR}!A:P`,
+      values: [data],
     });
-
-    if (error) throw error;
-    return result;
   }, [CONSTANTS]);
-
-  const fetchAkunOptions = useCallback(async (): Promise<Option[]> => {
-    const values = await fetchSheetData(
-      CONSTANTS.SPREADSHEET.TARGET_ID,
-      `${CONSTANTS.SHEET_NAMES.AKUN}!A2:B1000`
-    );
-
-    return values.map((row: any[]) => ({
-      value: row[0],
-      label: row[1]
-    }));
-  }, [fetchSheetData, CONSTANTS]);
 
   const getNamaFromKode = useCallback(async (type: string, kode: string): Promise<string> => {
     if (!kode) return '';
@@ -748,20 +702,13 @@ const DaftarHadir = () => {
     }
 
     try {
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: CONSTANTS.SPREADSHEET.SOURCE_ID,
-          operation: "read",
-          range: sheetInfo.name
-        }
+      const { values } = await readEDocumentSheetValues({
+        spreadsheetId: CONSTANTS.SPREADSHEET.SOURCE_ID,
+        module: "edokumen-master",
+        range: sheetInfo.name,
       });
 
-      if (error || !data?.values) {
-        console.error(`Error fetching ${sheetInfo.name}:`, error);
-        return kode;
-      }
-
-      const rows = data.values.slice(1); // Skip header
+      const rows = values.slice(1);
       const foundRow = rows.find((row: any[]) => {
         // Cari berdasarkan kode di kolom B (index 1)
         return row && row[1] === kode;

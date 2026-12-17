@@ -21,9 +21,9 @@ import { usePrograms, useKegiatan, useKRO, useRO, useKomponen, useAkun, useOrgan
 import { KomponenSelect } from "@/components/KomponenSelect";
 import { AkunSelect } from "@/components/AkunSelect";
 import { PersonMultiSelect, PersonSingleSelect, Person } from "@/components/PersonMultiSelect";
-import { supabase } from "@/integrations/supabase/client";
 import { formatNumberWithSeparator } from "@/lib/formatNumber";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 const formSchema = z.object({
   namaKegiatan: z.string().min(1, "Nama kegiatan harus diisi"),
@@ -91,19 +91,13 @@ const useSubmitUangHarianTransportToSheets = (targetSheetId: string = DEFAULT_TA
     try {
       console.log('📤 Submitting uang harian transport data to sheets:', data);
       
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "append",
-          range: `${SHEET_NAME}!A:Q`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "uh",
+        operation: "append",
+        range: `${SHEET_NAME}!A:Q`,
+        values: [data],
       });
-
-      if (error) {
-        console.error('❌ Error submitting uang harian transport:', error);
-        throw error;
-      }
 
       console.log('✅ Uang harian transport submission successful:', result);
       return result;
@@ -120,7 +114,7 @@ const useSubmitUangHarianTransportToSheets = (targetSheetId: string = DEFAULT_TA
 
 // Nomor urut berikutnya (kolom A)
 const getNextSequenceNumber = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_ID): Promise<number> => {
-  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A' });
+  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A', module: 'uh' });
 };
 
 // Generate ID uang harian transport (uht-yymmNNN) dari kolom B
@@ -130,6 +124,7 @@ const generateUangHarianTransportId = async (targetId: string = DEFAULT_TARGET_S
     sheetName: SHEET_NAME,
     prefix: monthlyPrefix('uht'),
     column: 'B',
+    module: 'uh',
   });
 };
 

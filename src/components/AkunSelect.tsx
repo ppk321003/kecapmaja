@@ -1,7 +1,5 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useGoogleSheetsData } from "@/hooks/use-google-sheets-data";
-
-const SOURCE_SPREADSHEET_ID = "1G9E1CxP_ohSgc7mRl0GY_xPmvKGxylQh3asKM4aWwL8";
+import { useAkun } from "@/hooks/use-database";
 
 interface AkunSelectProps {
   value: string;
@@ -11,10 +9,7 @@ interface AkunSelectProps {
 }
 
 export const AkunSelect = ({ value, onValueChange, onChange, disabled }: AkunSelectProps) => {
-  const { data, loading } = useGoogleSheetsData({
-    spreadsheetId: SOURCE_SPREADSHEET_ID,
-    sheetName: "akun"
-  });
+  const { data, loading, error } = useAkun();
 
   const handleValueChange = (newValue: string) => {
     if (onValueChange) onValueChange(newValue);
@@ -24,7 +19,7 @@ export const AkunSelect = ({ value, onValueChange, onChange, disabled }: AkunSel
   return (
     <Select value={value} onValueChange={handleValueChange} disabled={disabled || loading}>
       <SelectTrigger>
-        <SelectValue placeholder={loading ? "Memuat..." : "Pilih Akun"} />
+        <SelectValue placeholder={loading ? "Memuat..." : error ? "Akun gagal dimuat" : "Pilih Akun"} />
       </SelectTrigger>
       <SelectContent className="bg-background z-50">
         {data.map((item, index) => {

@@ -1,4 +1,6 @@
 import { readSheetValues } from '@/lib/sheets-read';
+import { readEDocumentSheetValues } from '@/lib/e-dokumen-sheets';
+import type { EDocumentSheetModule } from '@/lib/e-dokumen-sheets';
 
 /**
  * Utilitas terpusat untuk generate ID dokumen & nomor urut ke Google Sheets.
@@ -20,17 +22,20 @@ async function readColumn(
   sheetName: string,
   column: string,
   sessionToken?: string,
+  module?: EDocumentSheetModule,
 ): Promise<string[]> {
   const col = COLUMN_LETTER.test(column.toUpperCase()) ? column.toUpperCase() : 'A';
   const range = `${sheetName}!${col}:${col}`;
 
   // Dibaca langsung dari Google Sheets (tanpa Supabase).
-  const { values: read } = await readSheetValues({
-    spreadsheetId,
-    range,
-    unformatted: true,
-    ...(sessionToken ? { sessionToken } : {}),
-  });
+  const { values: read } = module
+    ? await readEDocumentSheetValues({ spreadsheetId, range, module })
+    : await readSheetValues({
+      spreadsheetId,
+      range,
+      unformatted: true,
+      ...(sessionToken ? { sessionToken } : {}),
+    });
 
   const values: any[][] = read || [];
   // JANGAN skip baris pertama: header otomatis terfilter karena tidak cocok pola.
@@ -51,10 +56,11 @@ export async function generateNextDocumentId(options: {
   column?: string;
   padLength?: number;
   sessionToken?: string;
+  module?: EDocumentSheetModule;
 }): Promise<string> {
-  const { spreadsheetId, sheetName, prefix, column = 'A', padLength = 3, sessionToken } = options;
+  const { spreadsheetId, sheetName, prefix, column = 'A', padLength = 3, sessionToken, module } = options;
 
-  const cells = await readColumn(spreadsheetId, sheetName, column, sessionToken);
+  const cells = await readColumn(spreadsheetId, sheetName, column, sessionToken, module);
   const pattern = new RegExp(`^${escapeRegExp(prefix.toLowerCase())}0*(\\d+)$`);
 
   let max = 0;
@@ -97,9 +103,10 @@ export async function getNextSequenceNumberFromSheet(options: {
   sheetName: string;
   column?: string;
   sessionToken?: string;
+  module?: EDocumentSheetModule;
 }): Promise<number> {
-  const { spreadsheetId, sheetName, column = 'A', sessionToken } = options;
-  const cells = await readColumn(spreadsheetId, sheetName, column, sessionToken);
+  const { spreadsheetId, sheetName, column = 'A', sessionToken, module } = options;
+  const cells = await readColumn(spreadsheetId, sheetName, column, sessionToken, module);
 
   let max = 0;
   for (const cell of cells) {

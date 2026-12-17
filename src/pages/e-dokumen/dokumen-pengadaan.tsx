@@ -14,11 +14,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { format } from "date-fns";
 import { CalendarIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
+import { readEDocumentSheetValues, writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 const metodePengadaanOptions = ["E Purchasing", "Pengadaan Langsung", "Penunjukan Langsung", "Tender Cepat", "Tender", "Seleksi", "Dikecualikan"];
 const bentukKontrakOptions = ["Bukti Pembelian/Pembayaran", "Kuitansi", "Surat Perintah Kerja (SPK)", "Surat Perjanjian", "Surat Pesanan"];
@@ -126,19 +126,13 @@ const useSubmitPengadaanToSheets = (targetSheetId: string) => {
     try {
       console.log('📤 Submitting pengadaan data to sheets:', data);
       
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "append",
-          range: `${SHEET_NAME}!A:AO`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "dokpengadaan",
+        operation: "append",
+        range: `${SHEET_NAME}!A:AO`,
+        values: [data],
       });
-
-      if (error) {
-        console.error('❌ Error submitting pengadaan:', error);
-        throw error;
-      }
 
       console.log('✅ Pengadaan submission successful:', result);
       return result;
@@ -155,31 +149,25 @@ const useSubmitPengadaanToSheets = (targetSheetId: string) => {
 
 // Fungsi untuk memastikan headers ada di sheet
 const ensureSheetHeaders = async (targetSheetId: string): Promise<void> => {
-  const { data, error } = await supabase.functions.invoke<{ values?: string[][] }>("google-sheets", {
-    body: {
-      spreadsheetId: targetSheetId,
-      operation: "read",
-      range: `${SHEET_NAME}!A1:AO1`,
-    },
+  const { values } = await readEDocumentSheetValues({
+    spreadsheetId: targetSheetId,
+    module: "dokpengadaan",
+    range: `${SHEET_NAME}!A1:AO1`,
   });
-  if (error) throw error;
 
-  const existingHeaders = [...(data?.values?.[0] ?? [])];
+  const existingHeaders = [...(values?.[0] ?? [])];
   while (existingHeaders.length > 0 && !String(existingHeaders[existingHeaders.length - 1] ?? "").trim()) {
     existingHeaders.pop();
   }
 
   if (existingHeaders.length === 0) {
-    const { error: writeError } = await supabase.functions.invoke("google-sheets", {
-      body: {
-        spreadsheetId: targetSheetId,
-        operation: "update",
-        range: `${SHEET_NAME}!A1:AO1`,
-        valueInputOption: "RAW",
-        values: [ALL_HEADERS],
-      },
+    await writeEDocumentSheetValues({
+      spreadsheetId: targetSheetId,
+      module: "dokpengadaan",
+      operation: "update",
+      range: `${SHEET_NAME}!A1:AO1`,
+      values: [ALL_HEADERS],
     });
-    if (writeError) throw writeError;
     return;
   }
 
@@ -189,21 +177,18 @@ const ensureSheetHeaders = async (targetSheetId: string): Promise<void> => {
     throw new Error("Kolom metadata pembuat DokumenPengadaan sudah digunakan dengan header lain.");
   }
 
-  const { error: writeError } = await supabase.functions.invoke("google-sheets", {
-    body: {
-      spreadsheetId: targetSheetId,
-      operation: "update",
-      range: `${SHEET_NAME}!AN1:AO1`,
-      valueInputOption: "RAW",
-      values: [CREATOR_HEADERS],
-    },
+  await writeEDocumentSheetValues({
+    spreadsheetId: targetSheetId,
+    module: "dokpengadaan",
+    operation: "update",
+    range: `${SHEET_NAME}!AN1:AO1`,
+    values: [CREATOR_HEADERS],
   });
-  if (writeError) throw writeError;
 };
 
 // Nomor urut berikutnya (terpusat, selalu melanjutkan data yang sudah ada)
 const getNextSequenceNumber = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_ID): Promise<number> => {
-  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A' });
+  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A', module: 'dokpengadaan' });
 };
 
 // Generate ID pengadaan (pbj-yymmNNN) dari kolom B
@@ -213,6 +198,7 @@ const generatePengadaanId = async (targetId: string = DEFAULT_TARGET_SPREADSHEET
     sheetName: SHEET_NAME,
     prefix: monthlyPrefix('pbj'),
     column: 'B',
+    module: 'dokpengadaan',
   });
 };
 

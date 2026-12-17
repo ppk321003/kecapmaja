@@ -18,10 +18,10 @@ import { format } from "date-fns";
 import { id as idLocale } from "date-fns/locale";
 import { cn } from "@/lib/utils";
 import { usePrograms, useKegiatan, useKRO, useRO, useKomponen, useAkun, useOrganikBPS, useMitraStatistik } from "@/hooks/use-database";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
+import { writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 // Constants
 const DEFAULT_TARGET_ID = "1K0tEfeN45iwyq8yOqaCyZc1p3CLnAotQ6Iuu5NFilkI"; // Fallback for satker 3210
@@ -50,6 +50,7 @@ const generateTransportLokalId = async (spreadsheetId: string): Promise<string> 
     sheetName: TRANSPORT_LOKAL_SHEET_NAME,
     prefix: monthlyPrefix('trl'),
     column: 'B',
+    module: 'spjtranslok',
   });
 };
 
@@ -59,6 +60,7 @@ const getNextTransportLokalSequenceNumber = async (spreadsheetId: string): Promi
     spreadsheetId,
     sheetName: TRANSPORT_LOKAL_SHEET_NAME,
     column: 'A',
+    module: 'spjtranslok',
   });
 };
 
@@ -528,19 +530,13 @@ const useSubmitTransportLokalToSheets = (targetSheetId: string = DEFAULT_TRANSPO
     try {
       console.log('📤 Submitting to TransportLokal sheet:', data);
       
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "append",
-          range: `${TRANSPORT_LOKAL_SHEET_NAME}!A:M`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "spjtranslok",
+        operation: "append",
+        range: `${TRANSPORT_LOKAL_SHEET_NAME}!A:O`,
+        values: [data],
       });
-
-      if (error) {
-        console.error('❌ Error submitting to TransportLokal:', error);
-        throw error;
-      }
 
       console.log('✅ TransportLokal submission successful:', result);
       return result;
@@ -551,29 +547,6 @@ const useSubmitTransportLokalToSheets = (targetSheetId: string = DEFAULT_TRANSPO
   };
 
   return { submitData };
-};
-
-// Custom Hooks
-const useSheetData = () => {
-  const fetchSheetData = useCallback(async (spreadsheetId: string, range: string) => {
-    try {
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId,
-          operation: "read",
-          range
-        }
-      });
-
-      if (error) throw error;
-      return data?.values || [];
-    } catch (error) {
-      console.error(`Error fetching sheet data from ${range}:`, error);
-      throw error;
-    }
-  }, []);
-
-  return { fetchSheetData };
 };
 
 
@@ -619,7 +592,7 @@ const convertKuitansiToTransportLokal = async (
 
     const grandTotal = flattenedTransportDetails.reduce((sum, item) => sum + (parseInt(item.rate) || 0), 0);
 
-    // Format array sesuai struktur TransportLokal (A:M = 13 kolom)
+    // Format array sesuai struktur TransportLokal (A:O = 15 kolom)
     return [
       sequenceNumber,                    // Kolom A: No
       transportLokalId,                  // Kolom B: ID (trl-yymmxxx)
@@ -656,7 +629,6 @@ const KuitansiTransportLokal = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Define hooks with access to CONSTANTS
-  const { fetchSheetData } = useSheetData();
   const { submitData: submitTransportLokal } = useSubmitTransportLokalToSheets(targetTransportLokalSheetId);
 
   const getNextSequenceNumber = useCallback(async (): Promise<number> => {
@@ -664,6 +636,7 @@ const KuitansiTransportLokal = () => {
       spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
       sheetName: CONSTANTS.SHEET_NAMES.KUITANSI,
       column: 'A',
+      module: 'kuitranport',
     });
   }, [CONSTANTS]);
 
@@ -673,22 +646,21 @@ const KuitansiTransportLokal = () => {
       sheetName: CONSTANTS.SHEET_NAMES.KUITANSI,
       prefix: monthlyPrefix('ku'),
       column: 'B',
+      module: 'kuitranport',
     });
   }, [CONSTANTS]);
 
   const submitData = useCallback(async (data: any[]) => {
     setIsSubmitting(true);
     try {
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
-          operation: "append",
-          range: `${CONSTANTS.SHEET_NAMES.KUITANSI}!A:W`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
+        module: "kuitranport",
+        operation: "append",
+        range: `${CONSTANTS.SHEET_NAMES.KUITANSI}!A:W`,
+        values: [data],
       });
 
-      if (error) throw error;
       return result;
     } catch (error) {
       console.error('Submission error:', error);

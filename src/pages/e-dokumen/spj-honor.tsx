@@ -22,8 +22,8 @@ import { KomponenSelect } from "@/components/KomponenSelect";
 import { FormSelect } from "@/components/FormSelect";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { AkunSelect } from "@/components/AkunSelect";
-import { supabase } from "@/integrations/supabase/client";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
+import { writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 // Schema validation
 const formSchema = z.object({
@@ -200,19 +200,13 @@ const useSubmitSPJHonorToSheets = (targetSheetId: string = DEFAULT_TARGET_SPREAD
         dataPreview: data.slice(0, 3)
       });
       
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "append",
-          range: `${SHEET_NAME}!A:S`, // A:S = 19 kolom sesuai header (termasuk satker_id)
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "spjhonor",
+        operation: "append",
+        range: `${SHEET_NAME}!A:S`,
+        values: [data],
       });
-
-      if (error) {
-        console.error('❌ [SPJHonor] Edge Function error:', error);
-        throw error;
-      }
 
       console.log('✅ [SPJHonor] Submission successful:', result);
       return result;
@@ -229,7 +223,7 @@ const useSubmitSPJHonorToSheets = (targetSheetId: string = DEFAULT_TARGET_SPREAD
 
 // Nomor urut berikutnya (kolom B)
 const getNextSequenceNumber = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_ID): Promise<number> => {
-  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'B' });
+  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'B', module: 'spjhonor' });
 };
 
 // Generate ID SPJ (spj-yymmNNN) dari kolom A
@@ -239,6 +233,7 @@ const generateSPJId = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_ID): 
     sheetName: SHEET_NAME,
     prefix: monthlyPrefix('spj'),
     column: 'A',
+    module: 'spjhonor',
   });
 };
 

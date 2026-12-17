@@ -2,6 +2,27 @@ const SITATAN_USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK9
 const SITATAN_MASTER_CONFIG_SPREADSHEET_ID = '1CBpS-rhb5pSSHFoleUoRa8D8CGeMh61tCoF82S0W0cQ';
 const SITATAN_SK_SPREADSHEET_FALLBACK_ID = '11gtkh70Qg1ggvDNl1uXtjlh051eJ3KLe4YkCODr6TPo';
 const SITATAN_SK_MASTER_SPREADSHEET_ID = '1G9E1CxP_ohSgc7mRl0GY_xPmvKGxylQh3asKM4aWwL8';
+const BAPP_BAST_BAP_SPREADSHEET_ID = '1eIXs4Y7X9rMf_3dngJCkVrcWIvnWDI_fazXX_i85F7o';
+const BAPP_BAST_BAP_SHEET_NAME = 'Sheet1';
+const EDOCUMENT_MASTER_ORGANIK_SPREADSHEET_ID = '1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM';
+const BAPP_BAST_BAP_NUMBER_COLUMNS = { BAPP: 4, BAST: 6, BAP: 8 };
+const EDOCUMENT_CONFIG_COLUMNS = {
+  entrikegiatan: 4,
+  daftarhadir: 8,
+  dokpengadaan: 9,
+  kak: 10,
+  kuiperjadin: 11,
+  kuitranport: 12,
+  lembur: 13,
+  spjhonor: 14,
+  sk: 15,
+  super: 16,
+  tandaterima: 17,
+  spjtranslok: 18,
+  uh: 19,
+  generatespj: 22,
+  siapmeeting: 33,
+};
 const SITATAN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const SITATAN_LOGIN_LIMIT = 5;
 const SITATAN_LOGIN_WINDOW_SECONDS = 900;
@@ -110,6 +131,9 @@ function sitatanInvoke(request) {
   if (operation === 'sitatan-authenticate') return authenticateSitatan_(request);
 
   const user = requireSitatanUser_(String(request.sessionToken || ''));
+  if (operation === 'bapp-bast-bap-download-template') return downloadBappBastBapTemplate_(request, user);
+  if (operation === 'bapp-bast-bap-reserve-number') return reserveBappBastBapNumber_(request, user);
+  if (operation === 'siap-meeting') return invokeSiapMeeting_(request, user);
   if (operation === 'sitatan-reserve-number') return reserveSitatanNumber_(request, user);
   if (operation === 'sitatan-ensure-bast-columns') return ensureSitatanBastColumns_(request, user);
   if (operation === 'sitatan-download-template') return downloadSitatanTemplate_(request, user);
@@ -461,6 +485,39 @@ function authorizeSitatanSpreadsheet_(spreadsheetId, module, user, accessType) {
   const isSitatanSheet = spreadsheetId === config.sitatanSpreadsheetId;
   const isSKSheet = Boolean(config.skSpreadsheetId) && spreadsheetId === config.skSpreadsheetId;
   const isSKMasterSheet = spreadsheetId === SITATAN_SK_MASTER_SPREADSHEET_ID;
+  const isEDocumentMasterRead = module === 'edokumen-master'
+    && accessType === 'read'
+    && (
+      spreadsheetId === SITATAN_SK_MASTER_SPREADSHEET_ID
+      || spreadsheetId === EDOCUMENT_MASTER_ORGANIK_SPREADSHEET_ID
+    );
+  const isBappSheet = module === 'bapp'
+    && user.satker === '3210'
+    && spreadsheetId === BAPP_BAST_BAP_SPREADSHEET_ID;
+  const configuredEDocumentId = config.edocumentSpreadsheetIds
+    ? config.edocumentSpreadsheetIds[module]
+    : '';
+  const isEDocumentSheet = Boolean(configuredEDocumentId) && spreadsheetId === configuredEDocumentId;
+  const isConfiguredEDocumentId = config.edocumentSpreadsheetIds
+    && Object.keys(config.edocumentSpreadsheetIds).some((key) =>
+      config.edocumentSpreadsheetIds[key] && config.edocumentSpreadsheetIds[key] === spreadsheetId,
+    );
+
+  if (isEDocumentMasterRead) {
+    return { config, isSitatanSheet: false, isSKSheet: false, isSKMasterSheet: false };
+  }
+
+  if (isBappSheet || (isEDocumentSheet && module !== 'siapmeeting')) {
+    if (!spreadsheetId || (accessType === 'write' && module === 'siapmeeting')) {
+      throw new Error('Spreadsheet e-dokumen tidak diizinkan untuk sesi ini.');
+    }
+    return { config, isSitatanSheet: false, isSKSheet: false, isSKMasterSheet: false };
+  }
+
+  if (isConfiguredEDocumentId && !module && accessType === 'read') {
+    return { config, isSitatanSheet: false, isSKSheet: false, isSKMasterSheet: false };
+  }
+
   if (
     !spreadsheetId
     || (module === 'sitatan' && !isSitatanSheet && !isSKSheet && !isSKMasterSheet)
@@ -489,7 +546,7 @@ function getSitatanConfig_(satker) {
   if (!configSheet) throw new Error('Sheet konfigurasi Satker tidak ditemukan.');
   const lastRow = configSheet.getLastRow();
   if (lastRow < 2) throw new Error('Konfigurasi Satker belum tersedia.');
-  const rows = configSheet.getRange(1, 1, lastRow, 33).getDisplayValues();
+  const rows = configSheet.getRange(1, 1, lastRow, 34).getDisplayValues();
   if (String(rows[0][32] || '').trim().toLowerCase() !== 'sitatan_sheet') {
     throw new Error('Header kolom AG pada satker_config harus bernama sitatan_sheet.');
   }
@@ -503,9 +560,150 @@ function getSitatanConfig_(satker) {
     sitatanSpreadsheetId: extractSpreadsheetId_(row[32]),
     skSpreadsheetId: extractSpreadsheetId_(row[15])
       || (satker === '3210' ? SITATAN_SK_SPREADSHEET_FALLBACK_ID : ''),
+    configRowNumber: rows.findIndex((configRow) => configRow === row) + 1,
+    edocumentSpreadsheetIds: Object.keys(EDOCUMENT_CONFIG_COLUMNS).reduce((ids, module) => {
+      ids[module] = extractSpreadsheetId_(row[EDOCUMENT_CONFIG_COLUMNS[module]]);
+      return ids;
+    }, {}),
   };
+  if (satker === '3210') {
+    Object.assign(config.edocumentSpreadsheetIds, {
+      entrikegiatan: config.edocumentSpreadsheetIds.entrikegiatan || '1ShNjmKUkkg00aAc2yNduv4kAJ8OO58lb2UfaBX8P_BA',
+      daftarhadir: config.edocumentSpreadsheetIds.daftarhadir || '11a8c8cBJrgqS4ZKKvClvq_6DYsFI8R22Aka1NTxYkF0',
+      dokpengadaan: config.edocumentSpreadsheetIds.dokpengadaan || '1Paf4pvIXyJnCGcl21XunXIGdSafhN-0Apz9aE3bOXhg',
+      kak: config.edocumentSpreadsheetIds.kak || '1B2EBK1JY92us3IycEJNxDla3gxJu_GjeQsz_ef8YJdc',
+      kuiperjadin: config.edocumentSpreadsheetIds.kuiperjadin || '10Rc_YT8xv_gOnuuRWAQyVEkxfgTOWiTH5lQt3guNAa0',
+      kuitranport: config.edocumentSpreadsheetIds.kuitranport || '1K0tEfeN45iwyq8yOqaCyZc1p3CLnAotQ6Iuu5NFilkI',
+      lembur: config.edocumentSpreadsheetIds.lembur || '1gOIlK84nhv9Hwy_3HGyR7JwD-CXEZ-iXaM5imTgtT3o',
+      spjhonor: config.edocumentSpreadsheetIds.spjhonor || '1rsHaC6FPCJd-VHWmV3AGGJTxDSB03xOw8jqFqzBtHXM',
+      sk: config.edocumentSpreadsheetIds.sk || SITATAN_SK_SPREADSHEET_FALLBACK_ID,
+      super: config.edocumentSpreadsheetIds.super || '1rGIK4xt2CiKyfuJaZe0rhyz57j_8iFDlzwRBbXnW4xo',
+      tandaterima: config.edocumentSpreadsheetIds.tandaterima || '1TbViG1lxButPEZ9rgU0aWBXWYN_8fyj3DRUqDyXawx8',
+      spjtranslok: config.edocumentSpreadsheetIds.spjtranslok || '1n6b-fTij3TPpCIQRRbcqRO-CpgvpCIavvDM7Xn3Q5vc',
+      uh: config.edocumentSpreadsheetIds.uh || '1-cJGkEqcBDzQ1n8RgdxByEHRk3ZG9Iax8YDhwi3kPIg',
+    });
+  }
   cache.put(cacheKey, JSON.stringify(config), 60);
   return config;
+}
+
+function reserveBappBastBapNumber_(request, user) {
+  const spreadsheetId = String(request.spreadsheetId || '').trim();
+  const documentType = String(request.documentType || '').trim();
+  const year = Number(request.year);
+  const column = BAPP_BAST_BAP_NUMBER_COLUMNS[documentType];
+  if (
+    user.satker !== '3210'
+    || spreadsheetId !== BAPP_BAST_BAP_SPREADSHEET_ID
+    || !column
+    || !Number.isInteger(year)
+    || year < 1900
+    || year > 9999
+  ) {
+    throw new Error('Permintaan nomor BAPP/BAST/BAP tidak valid.');
+  }
+
+  authorizeSitatanSpreadsheet_(spreadsheetId, 'bapp', user, 'write');
+  const propertyKey = `BAPP_SEQUENCE_${documentType}_${year}`;
+  const properties = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName(BAPP_BAST_BAP_SHEET_NAME);
+    if (!sheet) throw new Error(`Tab "${BAPP_BAST_BAP_SHEET_NAME}" tidak ditemukan.`);
+    const lastRow = sheet.getLastRow();
+    const values = lastRow > 1
+      ? sheet.getRange(2, column, lastRow - 1, 1).getDisplayValues()
+      : [];
+    const pattern = new RegExp(`^(\\d+)/${documentType}/3210/${year}$`);
+    const sheetMaximum = values.reduce((maximum, row) => {
+      const match = String(row[0] || '').trim().match(pattern);
+      return match ? Math.max(maximum, Number.parseInt(match[1], 10)) : maximum;
+    }, 0);
+    const previousMaximum = Number(properties.getProperty(propertyKey) || 0);
+    const serial = Math.max(sheetMaximum, previousMaximum) + 1;
+    properties.setProperty(propertyKey, String(serial));
+    return { serial };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function downloadBappBastBapTemplate_(request, user) {
+  const spreadsheetId = String(request.spreadsheetId || '').trim();
+  authorizeSitatanSpreadsheet_(spreadsheetId, 'bapp', user, 'read');
+  if (spreadsheetId !== BAPP_BAST_BAP_SPREADSHEET_ID || user.satker !== '3210') {
+    throw new Error('Permintaan template BAPP/BAST/BAP tidak valid.');
+  }
+  const templateId = '1_WQ9IDEtfKnV8saQTmeB6NSn2fEp-NJWWzxlGbBU-no';
+  const file = DriveApp.getFileById(templateId);
+  const blob = file.getBlob();
+  const bytes = blob.getBytes();
+  if (!bytes.length || bytes.length > 2000000) {
+    throw new Error('Template BAPP/BAST/BAP kosong atau melewati batas ukuran.');
+  }
+  return {
+    base64: Utilities.base64Encode(bytes),
+    contentType: blob.getContentType(),
+    name: file.getName(),
+  };
+}
+
+function invokeSiapMeeting_(request, user) {
+  const action = String(request.action || '').trim();
+  const properties = PropertiesService.getScriptProperties();
+  const url = String(properties.getProperty('SIAP_MEETING_APPS_SCRIPT_URL') || '').trim();
+  const token = String(properties.getProperty('SIAP_MEETING_GAS_TOKEN') || '').trim();
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url) || !token) {
+    throw new Error('Integrasi Apps Script Siap Meeting belum dikonfigurasi.');
+  }
+
+  const config = getSitatanConfig_(user.satker);
+  const requestedSheetId = String(request.spreadsheetId || '').trim();
+  if (action !== 'ensure-database' && (
+    !config.edocumentSpreadsheetIds.siapmeeting
+    || requestedSheetId !== config.edocumentSpreadsheetIds.siapmeeting
+  )) {
+    throw new Error('Spreadsheet Siap Meeting tidak diizinkan untuk Satker ini.');
+  }
+
+  const response = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({
+      token,
+      action,
+      satker: user.satker,
+      databaseSheetId: requestedSheetId,
+      payload: request.payload || {},
+    }),
+    muteHttpExceptions: true,
+  });
+  const responseText = response.getContentText();
+  let result;
+  try {
+    result = JSON.parse(responseText);
+  } catch (error) {
+    throw new Error('Apps Script Siap Meeting mengembalikan respons yang tidak valid.');
+  }
+  if (response.getResponseCode() < 200 || response.getResponseCode() >= 300 || !result || result.error) {
+    throw new Error(result && result.error
+      ? String(result.error)
+      : 'Apps Script Siap Meeting gagal memproses permintaan.');
+  }
+
+  if (action === 'ensure-database') {
+    const spreadsheetId = String(result.spreadsheetId || '').trim();
+    if (!spreadsheetId || !config.configRowNumber) {
+      throw new Error('ID spreadsheet Siap Meeting tidak dapat disimpan ke konfigurasi Satker.');
+    }
+    const configSheet = SpreadsheetApp.openById(SITATAN_MASTER_CONFIG_SPREADSHEET_ID)
+      .getSheetByName('satker_config');
+    if (!configSheet) throw new Error('Sheet konfigurasi Satker tidak ditemukan.');
+    configSheet.getRange(config.configRowNumber, 34).setValue(spreadsheetId);
+    CacheService.getScriptCache().remove(`SITATAN_CONFIG_${user.satker}`);
+  }
+  return result;
 }
 
 function extractSpreadsheetId_(value) {

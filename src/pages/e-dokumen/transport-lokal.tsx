@@ -21,9 +21,9 @@ import { usePrograms, useKegiatan, useKRO, useRO, useKomponen, useAkun, useOrgan
 import { KomponenSelect } from "@/components/KomponenSelect";
 import { PersonSingleSelect, Person } from "@/components/PersonMultiSelect";
 import { AkunSelect } from "@/components/AkunSelect";
-import { supabase } from "@/integrations/supabase/client";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 const formSchema = z.object({
   namaKegiatan: z.string().min(1, "Nama kegiatan harus diisi"),
@@ -83,19 +83,13 @@ const useSubmitTransportLokalToSheets = (targetSheetId: string = DEFAULT_TARGET_
     try {
       console.log('📤 Submitting transport lokal data to sheets:', data);
       
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "append",
-          range: `${SHEET_NAME}!A:M`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "spjtranslok",
+        operation: "append",
+        range: `${SHEET_NAME}!A:M`,
+        values: [data],
       });
-
-      if (error) {
-        console.error('❌ Error submitting transport lokal:', error);
-        throw error;
-      }
 
       console.log('✅ Transport lokal submission successful:', result);
       return result;
@@ -112,7 +106,7 @@ const useSubmitTransportLokalToSheets = (targetSheetId: string = DEFAULT_TARGET_
 
 // Nomor urut berikutnya (kolom A)
 const getNextSequenceNumber = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_ID): Promise<number> => {
-  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A' });
+  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A', module: 'spjtranslok' });
 };
 
 // Generate ID transport lokal (trl-yymmNNN) dari kolom B
@@ -122,6 +116,7 @@ const generateTransportLokalId = async (targetId: string = DEFAULT_TARGET_SPREAD
     sheetName: SHEET_NAME,
     prefix: monthlyPrefix('trl'),
     column: 'B',
+    module: 'spjtranslok',
   });
 };
 

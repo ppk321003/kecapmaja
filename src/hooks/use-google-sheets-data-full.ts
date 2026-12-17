@@ -103,12 +103,35 @@ export const useAkun = () => {
     sheetName: "akun"
   });
 
-  const akun = data.map((item: any) => ({
-    id: item.id || item.kode,
-    name: `${item.kode} - ${item.akun}`,
-    kode: item.kode,
-    akun: item.akun
-  }));
+  const hasArrayRows = data.some((item: any) => Array.isArray(item));
+  const sourceRows = hasArrayRows
+    ? data.slice(1)
+    : data;
+
+  const akun = sourceRows
+    .map((item: any, index: number) => {
+      if (Array.isArray(item)) {
+        const kode = String(item[1] || '').trim();
+        const nama = String(item[2] || '').trim();
+        return {
+          id: kode || `akun-${index}`,
+          name: kode && nama ? `${kode} - ${nama}` : kode || nama,
+          kode,
+          akun: nama,
+        };
+      }
+
+      const rawRow = Array.isArray(item?.__rawRow) ? item.__rawRow : [];
+      const kode = String(item.id || item.kode || rawRow[1] || '').trim();
+      const nama = String(item.akun || item.name || rawRow[2] || '').trim();
+      return {
+        id: kode || `akun-${index}`,
+        name: kode && nama ? `${kode} - ${nama}` : kode || nama,
+        kode,
+        akun: nama,
+      };
+    })
+    .filter((item) => item.kode || item.akun);
 
   return { data: akun, loading, error };
 };

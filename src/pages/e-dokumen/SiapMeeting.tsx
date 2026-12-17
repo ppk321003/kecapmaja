@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { useMitraStatistik, useOrganikBPS } from "@/hooks/use-database";
-import { supabase } from "@/integrations/supabase/client";
+import { invokeSiapMeetingAppsScript } from "@/lib/e-dokumen-sheets";
 
 interface Participant {
   id: string;
@@ -193,16 +193,11 @@ export default function SiapMeeting() {
       throw new Error("Kolom AH (siap_meeting) pada konfigurasi satker belum diisi.");
     }
     if (!user?.satker) throw new Error("Satker login tidak ditemukan.");
-    const { data, error } = await supabase.functions.invoke("google-sheets", {
-      body: {
-        spreadsheetId: databaseSheetId,
-        operation: "siap-meeting",
-        satker: user.satker,
-        action,
-        payload,
-      },
+    const data = await invokeSiapMeetingAppsScript<Record<string, any>>({
+      spreadsheetId: databaseSheetId,
+      action,
+      payload,
     });
-    if (error) throw error;
     if (!data) throw new Error("Apps Script tidak mengembalikan hasil.");
     if (data.error) throw new Error(data.error);
     return data;

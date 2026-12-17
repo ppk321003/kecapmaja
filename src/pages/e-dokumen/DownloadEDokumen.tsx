@@ -12,7 +12,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/components/ui/use-toast";
 import {
   BAPP_BAST_BAP_SHEET_NAME,
@@ -21,6 +20,7 @@ import {
   parseBappBastBapSheetRow,
 } from "@/lib/bapp-bast-bap";
 import { renderBappBastBapTemplate } from "@/lib/bapp-bast-bap-template";
+import { fetchBappBastBapTemplate, invokeSiapMeetingAppsScript } from "@/lib/e-dokumen-sheets";
 
 // Set Indonesian Timezone
 const indonesianOptions = {
@@ -118,14 +118,8 @@ const DownloadDokumen = () => {
 
   const generateBappDocument = async (row: Record<string, unknown>) => {
     const record = parseBappBastBapSheetRow(row);
-    const { data: template, error: templateError } = await supabase.functions.invoke<Blob>('google-sheets', {
-      body: {
-        operation: 'bapp-bast-bap-download-template',
-        spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-      },
-    });
-    if (templateError) throw templateError;
-    if (!(template instanceof Blob) || template.size === 0) {
+    const template = await fetchBappBastBapTemplate();
+    if (template.size === 0) {
       throw new Error('Template BAPP/BAST/BAP kosong atau tidak dapat dibaca.');
     }
 
@@ -232,16 +226,11 @@ const DownloadDokumen = () => {
     queryKey: ['download-siap-meeting', siapMeetingSheetId, user?.satker],
     enabled: activeTab === 'siap-meeting' && Boolean(siapMeetingSheetId && user?.satker),
     queryFn: async () => {
-      const { data, error } = await supabase.functions.invoke<SiapMeetingListResponse>('google-sheets', {
-        body: {
-          spreadsheetId: siapMeetingSheetId,
-          operation: 'siap-meeting',
-          satker: user?.satker,
-          action: 'list',
-          payload: {},
-        },
+      const data = await invokeSiapMeetingAppsScript<SiapMeetingListResponse>({
+        spreadsheetId: siapMeetingSheetId,
+        action: 'list',
+        payload: {},
       });
-      if (error) throw error;
       if (!data) throw new Error('Apps Script tidak mengembalikan daftar Siap Meeting.');
       if (data.error) throw new Error(data.error);
       if (!Array.isArray(data.meetings)) throw new Error('Daftar Siap Meeting tidak memiliki format yang valid.');
@@ -253,17 +242,17 @@ const DownloadDokumen = () => {
 
   const sheetIds = {
     daftarhadir_sheet_id: satkerConfig?.daftarhadir_sheet_id || "1STp5KR6OJBGuyvp-ohkrhS_QEoTREaaA59W7AkQ4Nak",
-    dokpengadaan_sheet_id: satkerConfig?.dokpengadaan_sheet_id || "1WMAggLC15LYEXfZRtkr4aEOc7l7pHsj2XH0JVLqaMiE",
-    kak_sheet_id: satkerConfig?.kak_sheet_id || "1FoRGchGACEq4E7Xh0XgvNTNI4VhTR5pIDGb9rwFY6cc",
+    dokpengadaan_sheet_id: satkerConfig?.dokpengadaan_sheet_id || "1Paf4pvIXyJnCGcl21XunXIGdSafhN-0Apz9aE3bOXhg",
+    kak_sheet_id: satkerConfig?.kak_sheet_id || "1B2EBK1JY92us3IycEJNxDla3gxJu_GjeQsz_ef8YJdc",
     kuiperjadin_sheet_id: satkerConfig?.kuiperjadin_sheet_id || "10Rc_YT8xv_gOnuuRWAQyVEkxfgTOWiTH5lQt3guNAa0",
-    kuitranport_sheet_id: satkerConfig?.kuitranport_sheet_id || "1_FRKSUzW12r5xGRA15fJrTjRRu7ma6omC00jNIgrKXc",
-    lembur_sheet_id: satkerConfig?.lembur_sheet_id || "1baYH5dM7cAaMCRQY63YkzgqLIsb_-67Tyixno2zZEjE",
-    spjhonor_sheet_id: satkerConfig?.spjhonor_sheet_id || "13okXNIK6L-ZaIYWqu7qSZNmTW3ENgt7H3gk4BbqrTPs",
-    sk_sheet_id: satkerConfig?.sk_sheet_id || "1v591kPdTuYOldaz3tbqoQYnS3QYubt-qb1OrotBkhlc",
-    super_sheet_id: satkerConfig?.super_sheet_id || "1hy6xHWIcCcgfSHe-jWhIoDNR991PDI-2DmOFvX1UeIs",
-    tandaterima_sheet_id: satkerConfig?.tandaterima_sheet_id || "1REwVfh5DNiY2UM1g-hjvSMcz-bUglMuHlDFnaEQkbgU",
-    spjtranslok_sheet_id: satkerConfig?.spjtranslok_sheet_id || "1muy4_6suFJy4dt5M79eVxuAn8gJVooZdOkYVO5zTzGY",
-    uh_sheet_id: satkerConfig?.uh_sheet_id || "19lo2kuC9BKccQSXvIp4rjlJiytwPR2lX8xzTl4p_vys"
+    kuitranport_sheet_id: satkerConfig?.kuitranport_sheet_id || "1K0tEfeN45iwyq8yOqaCyZc1p3CLnAotQ6Iuu5NFilkI",
+    lembur_sheet_id: satkerConfig?.lembur_sheet_id || "1gOIlK84nhv9Hwy_3HGyR7JwD-CXEZ-iXaM5imTgtT3o",
+    spjhonor_sheet_id: satkerConfig?.spjhonor_sheet_id || "1rsHaC6FPCJd-VHWmV3AGGJTxDSB03xOw8jqFqzBtHXM",
+    sk_sheet_id: satkerConfig?.sk_sheet_id || "11gtkh70Qg1ggvDNl1uXtjlh051eJ3KLe4YkCODr6TPo",
+    super_sheet_id: satkerConfig?.super_sheet_id || "1rGIK4xt2CiKyfuJaZe0rhyz57j_8iFDlzwRBbXnW4xo",
+    tandaterima_sheet_id: satkerConfig?.tandaterima_sheet_id || "1TbViG1lxButPEZ9rgU0aWBXWYN_8fyj3DRUqDyXawx8",
+    spjtranslok_sheet_id: satkerConfig?.spjtranslok_sheet_id || "1n6b-fTij3TPpCIQRRbcqRO-CpgvpCIavvDM7Xn3Q5vc",
+    uh_sheet_id: satkerConfig?.uh_sheet_id || "1-cJGkEqcBDzQ1n8RgdxByEHRk3ZG9Iax8YDhwi3kPIg"
   };
 
   // Data for each table with sheet IDs - sorted alphabetically
@@ -272,6 +261,7 @@ const DownloadDokumen = () => {
     title: "BAPP, BAST, dan BAP Pengadaan",
     sheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
     sheetName: BAPP_BAST_BAP_SHEET_NAME,
+    module: "bapp",
     searchFields: ["Nomor BAPP", "Nomor BAST", "Nomor BAP", "Paket Pengadaan", "Nama Penyedia", "Dibuat Oleh"],
     columns: [{
       key: "Nomor BAPP",
@@ -344,6 +334,7 @@ const DownloadDokumen = () => {
     title: "Daftar Hadir",
     sheetId: sheetIds.daftarhadir_sheet_id,
     sheetName: "DaftarHadir",
+    module: "daftarhadir",
     searchFields: ["Jenis", "Nama Kegiatan", "Pembuat Daftar"],
     columns: [{
       key: "Id",
@@ -367,6 +358,7 @@ const DownloadDokumen = () => {
     title: "Dokumen Pengadaan",
     sheetId: sheetIds.dokpengadaan_sheet_id,
     sheetName: "OlahDokumenPengadaan",
+    module: "dokpengadaan",
     searchFields: ["Nama Paket Pengadaan", "Kode Kegiatan", "Penyedia Barang/Jasa"],
     columns: [{
       key: "Id",
@@ -390,6 +382,7 @@ const DownloadDokumen = () => {
     title: "Kerangka Acuan Kerja",
     sheetId: sheetIds.kak_sheet_id,
     sheetName: "KerangkaAcuanKerja",
+    module: "kak",
     searchFields: ["Jenis Kerangka Acuan Kerja", "Nama Kegiatan-1", "Nama Pembuat Daftar"],
     columns: [{
       key: "Id",
@@ -413,6 +406,7 @@ const DownloadDokumen = () => {
     title: "Kuitansi Perjalanan Dinas",
     sheetId: sheetIds.kuiperjadin_sheet_id,
     sheetName: "KuitansiPerjalananDinas",
+    module: "kuiperjadin",
     searchFields: ["Pelaksana Perjalanan Dinas", "Tujuan Pelaksanaan Perjalanan Dinas", "Jenis Perjalanan Dinas", "Pembuat Daftar", "Username Pembuat"],
     columns: [{
       key: "Id",
@@ -442,6 +436,7 @@ const DownloadDokumen = () => {
     title: "Kuitansi Transport Lokal",
     sheetId: sheetIds.kuitranport_sheet_id,
     sheetName: "KuitansiTransportLokal",
+    module: "kuitranport",
     searchFields: ["Tujuan", "Pembuat daftar"],
     columns: [{
       key: "Id",
@@ -488,6 +483,7 @@ const DownloadDokumen = () => {
     title: "Lembur & Laporan",
     sheetId: sheetIds.lembur_sheet_id,
     sheetName: "Lembur",
+    module: "lembur",
     searchFields: ["Kegiatan", "Pembuat daftar"],
     columns: [{
       key: "Id",
@@ -534,6 +530,7 @@ const DownloadDokumen = () => {
     title: "SPJ Honor",
     sheetId: sheetIds.spjhonor_sheet_id,
     sheetName: "SPJHonor",
+    module: "spjhonor",
     searchFields: ["Nama Kegiatan", "Jenis", "Detil", "Pembuat Daftar"],
     columns: [{
       key: "Id",
@@ -560,6 +557,7 @@ const DownloadDokumen = () => {
     title: "Surat Keputusan",
     sheetId: sheetIds.sk_sheet_id,
     sheetName: "SuratKeputusan",
+    module: "sk",
     searchFields: ["no_sk", "tentang", "Pembuat daftar"],
     columns: [{
       key: "Id",
@@ -583,6 +581,7 @@ const DownloadDokumen = () => {
     title: "Surat Pernyataan",
     sheetId: sheetIds.super_sheet_id,
     sheetName: "SuratPernyataan",
+    module: "super",
     searchFields: ["Jenis Surat Pernyataan", "kegiatan", "Organik", "Mitra Statistik", "Pembuat daftar"],
     columns: [{
       key: "Id",
@@ -612,6 +611,7 @@ const DownloadDokumen = () => {
     title: "Tanda Terima",
     sheetId: sheetIds.tandaterima_sheet_id,
     sheetName: "TandaTerima",
+    module: "tandaterima",
     searchFields: ["Nama Kegiatan", "Detail Kegiatan", "Pembuat Daftar"],
     columns: [{
       key: "Id",
@@ -635,6 +635,7 @@ const DownloadDokumen = () => {
     title: "Transport Lokal",
     sheetId: sheetIds.spjtranslok_sheet_id,
     sheetName: "TransportLokal",
+    module: "spjtranslok",
     searchFields: ["Nama Kegiatan", "Detil", "Pembuat Daftar"],
     columns: [{
       key: "Id",
@@ -658,6 +659,7 @@ const DownloadDokumen = () => {
     title: "Uang Harian dan Transport Lokal",
     sheetId: sheetIds.uh_sheet_id,
     sheetName: "UangHarianTransport",
+    module: "uh",
     searchFields: ["Nama Kegiatan", "Detil", "Jenis", "Pembuat Daftar"],
     columns: [{
       key: "Id",
@@ -698,6 +700,7 @@ const DownloadDokumen = () => {
   } = useDocumentData({
     sheetId: activeDocument.sheetId,
     sheetName: activeDocument.sheetName,
+    module: activeDocument.module,
     refetchInterval: activeDocument.id === 'bapp-bast-bap' ? 60000 : false,
   });
 

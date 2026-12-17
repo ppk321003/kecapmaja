@@ -11,6 +11,7 @@
 
 import { supabase } from '@/integrations/supabase/client';
 import { invokeSitatanAppsScript } from '@/lib/sitatan-apps-script';
+import type { EDocumentSheetModule } from '@/lib/e-dokumen-sheets';
 
 export interface ReadSheetOptions {
   spreadsheetId: string;
@@ -25,7 +26,7 @@ export interface ReadSheetOptions {
   /** Sesi bertanda tangan Apps Script untuk spreadsheet Sitatan yang dibatasi aksesnya */
   sessionToken?: string;
   /** Tandai pembacaan registry Sitatan agar Apps Script memvalidasi Satker */
-  module?: 'sitatan';
+  module?: EDocumentSheetModule | 'sitatan';
 }
 
 const columnLettersToIndex = (letters: string): number => {
@@ -149,7 +150,7 @@ async function readViaGviz(options: ReadSheetOptions): Promise<string[][]> {
  * pembacaan langsung gagal (misalnya sheet tidak publik).
  */
 export async function readSheetValues(options: ReadSheetOptions): Promise<{ values: string[][] }> {
-  if (options.module === 'sitatan' && !options.sessionToken) {
+  if (options.module && !options.sessionToken) {
     throw new Error('Sesi Sitatan tidak tersedia. Keluar lalu masuk kembali.');
   }
 

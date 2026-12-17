@@ -17,10 +17,10 @@ import { Form, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Layout } from "@/components/Layout";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { useOrganikBPS, useMitraStatistik } from "@/hooks/use-database";
 import { cn } from "@/lib/utils";
+import { readEDocumentSheetValues, writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 // Type untuk Kegiatan Item
 type KegiatanItem = {
@@ -697,17 +697,11 @@ const useMasterKegiatan = () => {
     const fetchMasterData = async () => {
       setIsLoading(true);
       try {
-        const { data, error } = await supabase.functions.invoke("google-sheets", {
-          body: {
-            spreadsheetId: MASTER_SPREADSHEET_ID,
-            operation: "read",
-            range: "Sheet1!A:F"
-          }
+        const { values } = await readEDocumentSheetValues({
+          spreadsheetId: MASTER_SPREADSHEET_ID,
+          module: "edokumen-master",
+          range: "Sheet1!A:F",
         });
-
-        if (error) throw error;
-
-        const values = data?.values || [];
         
         if (values.length <= 1) {
           setMasterData([]);
@@ -745,16 +739,14 @@ const useSubmitSKToSheets = (targetSheetId: string = DEFAULT_TARGET_SPREADSHEET_
   const submitData = async (data: any[]) => {
     setIsSubmitting(true);
     try {
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "append",
-          range: `${SHEET_NAME}!A:P`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "sk",
+        operation: "append",
+        range: `${SHEET_NAME}!A:P`,
+        values: [data],
       });
 
-      if (error) throw error;
       return result;
     } catch (error) {
       throw error;
@@ -768,7 +760,7 @@ const useSubmitSKToSheets = (targetSheetId: string = DEFAULT_TARGET_SPREADSHEET_
 
 // Nomor urut berikutnya (terpusat, selalu melanjutkan data yang sudah ada)
 const getNextSequenceNumber = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_ID): Promise<number> => {
-  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A' });
+  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A', module: 'sk' });
 };
 
 // Generate ID surat keputusan (sk-yymmNNN) — selalu lanjut dari ID tertinggi
@@ -778,6 +770,7 @@ const generateSKId = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_ID): P
     sheetName: SHEET_NAME,
     prefix: monthlyPrefix('sk'),
     column: 'B',
+    module: 'sk',
   });
 };
 

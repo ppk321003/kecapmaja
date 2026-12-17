@@ -12,7 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAuth } from '@/contexts/AuthContext';
 import { useOrganikBPS } from '@/hooks/use-database';
 import { useToast } from '@/hooks/use-toast';
-import { supabase } from '@/integrations/supabase/client';
+import { readEDocumentSheetValues, writeEDocumentSheetValues } from '@/lib/e-dokumen-sheets';
+import { getStoredSitatanSessionToken, invokeSitatanAppsScript } from '@/lib/sitatan-apps-script';
 import {
   BAPP_BAST_BAP_HEADERS,
   BAPP_BAST_BAP_SHEET_NAME,
@@ -137,30 +138,24 @@ function validateForm(form: BappBastBapFormData, productTotal: number): string |
 }
 
 async function ensureSheetHeaders(): Promise<void> {
-  const { data, error } = await supabase.functions.invoke<{ values?: string[][] }>('google-sheets', {
-    body: {
-      operation: 'read',
-      spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-      range: `${BAPP_BAST_BAP_SHEET_NAME}!A1:AK1`,
-    },
+  const { values } = await readEDocumentSheetValues({
+    module: 'bapp',
+    spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
+    range: `${BAPP_BAST_BAP_SHEET_NAME}!A1:AK1`,
   });
-  if (error) throw error;
 
-  const currentHeaders = [...(data?.values?.[0] ?? [])];
+  const currentHeaders = [...(values?.[0] ?? [])];
   while (currentHeaders.length > 0 && !String(currentHeaders[currentHeaders.length - 1] ?? '').trim()) {
     currentHeaders.pop();
   }
   if (currentHeaders.length === 0 || currentHeaders.every((value) => !String(value ?? '').trim())) {
-    const { error: writeError } = await supabase.functions.invoke('google-sheets', {
-      body: {
-        operation: 'update',
-        spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-        range: `${BAPP_BAST_BAP_SHEET_NAME}!A1:AK1`,
-        valueInputOption: 'RAW',
-        values: [[...BAPP_BAST_BAP_HEADERS]],
-      },
+    await writeEDocumentSheetValues({
+      operation: 'update',
+      module: 'bapp',
+      spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
+      range: `${BAPP_BAST_BAP_SHEET_NAME}!A1:AK1`,
+      values: [[...BAPP_BAST_BAP_HEADERS]],
     });
-    if (writeError) throw writeError;
     return;
   }
 
@@ -173,16 +168,13 @@ async function ensureSheetHeaders(): Promise<void> {
     return legacyHeaders;
   };
   const updateHeaders = async (range: string, values: string[]) => {
-    const { error: updateError } = await supabase.functions.invoke('google-sheets', {
-      body: {
-        operation: 'update',
-        spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-        range,
-        valueInputOption: 'RAW',
-        values: [values],
-      },
+    await writeEDocumentSheetValues({
+      operation: 'update',
+      module: 'bapp',
+      spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
+      range,
+      values: [values],
     });
-    if (updateError) throw updateError;
   };
 
   const headersWithoutLink = BAPP_BAST_BAP_HEADERS.slice(0, -1);
@@ -219,15 +211,13 @@ async function ensureSheetHeaders(): Promise<void> {
 
 async function reserveDocumentNumber(documentType: 'BAPP' | 'BAST' | 'BAP', date: string): Promise<string> {
   const year = Number(date.slice(0, 4));
-  const { data, error } = await supabase.functions.invoke<{ serial: number }>('google-sheets', {
-    body: {
-      operation: 'bapp-bast-bap-reserve-number',
-      spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-      documentType,
-      year,
-    },
+  const data = await invokeSitatanAppsScript<{ serial: number }>({
+    operation: 'bapp-bast-bap-reserve-number',
+    spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
+    sessionToken: getStoredSitatanSessionToken(),
+    documentType,
+    year,
   });
-  if (error) throw error;
   if (!Number.isSafeInteger(data?.serial) || data.serial < 1) {
     throw new Error(`Nomor ${documentType} tidak berhasil diperoleh.`);
   }
@@ -380,15 +370,11 @@ export default function BappBastBap() {
       const totals = calculateBappBastBapTotals(form);
       const row = buildSheetRow(form, numbers, totals, user?.username ?? '', editMetadata ?? undefined);
       if (editRecord) {
-        const { data: sheetData, error: readError } = await supabase.functions.invoke<{ values?: unknown[][] }>('google-sheets', {
-          body: {
-            operation: 'read',
-            spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-            range: `${BAPP_BAST_BAP_SHEET_NAME}!A:AK`,
-          },
+        const { values: sheetRows } = await readEDocumentSheetValues({
+          module: 'bapp',
+          spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
+          range: `${BAPP_BAST_BAP_SHEET_NAME}!A:AK`,
         });
-        if (readError) throw readError;
-        const sheetRows = sheetData?.values ?? [];
         const rowIndex = sheetRows.findIndex((values, index) =>
           index > 0 && String(values[0] ?? '').trim() === editMetadata?.id,
         );
@@ -397,16 +383,13 @@ export default function BappBastBap() {
         }
 
         const sheetRowNumber = rowIndex + 1;
-        const { error: updateError } = await supabase.functions.invoke('google-sheets', {
-          body: {
-            operation: 'update',
-            spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-            range: `${BAPP_BAST_BAP_SHEET_NAME}!A${sheetRowNumber}:AK${sheetRowNumber}`,
-            valueInputOption: 'RAW',
-            values: [row],
-          },
+        await writeEDocumentSheetValues({
+          operation: 'update',
+          module: 'bapp',
+          spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
+          range: `${BAPP_BAST_BAP_SHEET_NAME}!A${sheetRowNumber}:AK${sheetRowNumber}`,
+          values: [row],
         });
-        if (updateError) throw updateError;
 
         await queryClient.invalidateQueries({
           queryKey: ['document-data', BAPP_BAST_BAP_SPREADSHEET_ID, BAPP_BAST_BAP_SHEET_NAME],
@@ -419,16 +402,13 @@ export default function BappBastBap() {
         return;
       }
 
-      const { error: saveError } = await supabase.functions.invoke('google-sheets', {
-        body: {
-          operation: 'append',
-          spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
-          range: `${BAPP_BAST_BAP_SHEET_NAME}!A:AK`,
-          valueInputOption: 'RAW',
-          values: [row],
-        },
+      await writeEDocumentSheetValues({
+        operation: 'append',
+        module: 'bapp',
+        spreadsheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
+        range: `${BAPP_BAST_BAP_SHEET_NAME}!A:AK`,
+        values: [row],
       });
-      if (saveError) throw saveError;
 
       toast({
         title: 'Data berhasil disimpan',

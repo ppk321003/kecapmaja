@@ -23,12 +23,12 @@ import { KegiatanSelect } from "@/components/KegiatanSelect";
 import { KROSelect } from "@/components/KROSelect";
 import { ROSelect } from "@/components/ROSelect";
 import { AkunSelect } from "@/components/AkunSelect";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
 import { findOptionIdByName, getDocumentEditState, includeStoredOptions, parseSheetDate, resolveDatabaseCodeByName, sheetRowRange } from "@/lib/e-dokumen-edit";
+import { readEDocumentSheetValues, writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 // Interface for kecamatan details
 interface KecamatanDetail {
@@ -100,31 +100,25 @@ const CREATOR_HEADERS = ["Pembuat Daftar", "Username Pembuat"] as const;
 const getTargetSheetId = (dynamicId: string | null) => dynamicId || DEFAULT_TARGET_SPREADSHEET_ID;
 
 const ensureCreatorHeaders = async (targetSheetId: string): Promise<void> => {
-  const { data, error } = await supabase.functions.invoke<{ values?: string[][] }>("google-sheets", {
-    body: {
-      spreadsheetId: targetSheetId,
-      operation: "read",
-      range: "KuitansiPerjalananDinas!BB1:BC1",
-    },
+  const { values } = await readEDocumentSheetValues({
+    spreadsheetId: targetSheetId,
+    module: "kuiperjadin",
+    range: "KuitansiPerjalananDinas!BB1:BC1",
   });
-  if (error) throw error;
 
-  const currentHeaders = data?.values?.[0] ?? [];
+  const currentHeaders = values?.[0] ?? [];
   if (CREATOR_HEADERS.every((header, index) => currentHeaders[index] === header)) return;
   if (currentHeaders.some((header) => String(header ?? "").trim())) {
     throw new Error("Kolom metadata pembuat Kuitansi Perjalanan Dinas sudah digunakan dengan header lain.");
   }
 
-  const { error: writeError } = await supabase.functions.invoke("google-sheets", {
-    body: {
-      spreadsheetId: targetSheetId,
-      operation: "update",
-      range: "KuitansiPerjalananDinas!BB1:BC1",
-      valueInputOption: "RAW",
-      values: [CREATOR_HEADERS],
-    },
+  await writeEDocumentSheetValues({
+    spreadsheetId: targetSheetId,
+    module: "kuiperjadin",
+    operation: "update",
+    range: "KuitansiPerjalananDinas!BB1:BC1",
+    values: [CREATOR_HEADERS],
   });
-  if (writeError) throw writeError;
 };
 
 // Custom hook untuk submit data
@@ -136,21 +130,15 @@ const useSubmitKuitansiToSheets = (targetSheetId: string) => {
     try {
       console.log('📤 Submitting kuitansi data to sheets:', data);
       
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: rowNumber ? "update" : "append",
-          range: rowNumber
-            ? sheetRowRange("KuitansiPerjalananDinas", rowNumber, data.length)
-            : "KuitansiPerjalananDinas!A:BC",
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "kuiperjadin",
+        operation: rowNumber ? "update" : "append",
+        range: rowNumber
+          ? sheetRowRange("KuitansiPerjalananDinas", rowNumber, data.length)
+          : "KuitansiPerjalananDinas!A:BC",
+        values: [data],
       });
-
-      if (error) {
-        console.error('❌ Error submitting kuitansi:', error);
-        throw error;
-      }
 
       console.log('✅ Kuitansi submission successful:', result);
       return result;
@@ -182,6 +170,7 @@ const getNextSequenceNumber = async (targetId: string = DEFAULT_TARGET_SPREADSHE
     spreadsheetId: targetId,
     sheetName: 'KuitansiPerjalananDinas',
     column: 'A',
+    module: 'kuiperjadin',
   });
 };
 
@@ -192,6 +181,7 @@ const generateKuitansiId = async (targetId: string = DEFAULT_TARGET_SPREADSHEET_
     sheetName: 'KuitansiPerjalananDinas',
     prefix: monthlyPrefix('kui'),
     column: 'B',
+    module: 'kuiperjadin',
   });
 };
 

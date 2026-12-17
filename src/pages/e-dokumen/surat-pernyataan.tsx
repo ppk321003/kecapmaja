@@ -20,8 +20,8 @@ import { format } from "date-fns";
 import { id } from "date-fns/locale";
 import { cn } from "@/lib/utils";
 import { useOrganikBPS, useMitraStatistik } from "@/hooks/use-database";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 // Constants
 const DEFAULT_TARGET_SPREADSHEET_ID = "1rGIK4xt2CiKyfuJaZe0rhyz57j_8iFDlzwRBbXnW4xo";
@@ -80,29 +80,6 @@ const CONTOH_KEGIATAN = [
   "Rapat Evaluasi Pendataan Susenas Maret 2025"
 ];
 
-// Custom Hooks
-const useSheetData = () => {
-  const fetchSheetData = useCallback(async (spreadsheetId: string, range: string) => {
-    try {
-      const { data, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId,
-          operation: "read",
-          range
-        }
-      });
-
-      if (error) throw error;
-      return data?.values || [];
-    } catch (error) {
-      console.error(`Error fetching sheet data from ${range}:`, error);
-      throw error;
-    }
-  }, []);
-
-  return { fetchSheetData };
-};
-
 // Helper functions
 const formatTanggalIndonesia = (date: Date | null): string => {
   if (!date) return "";
@@ -128,14 +105,12 @@ const SuratPernyataan = () => {
   const { data: organikList = [] } = useOrganikBPS();
   const { data: mitraList = [] } = useMitraStatistik();
 
-  // Define hooks with access to CONSTANTS
-  const { fetchSheetData } = useSheetData();
-
   const getNextSequenceNumber = useCallback(async (): Promise<number> => {
     return getNextSequenceNumberFromSheet({
       spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
       sheetName: CONSTANTS.SHEET_NAMES.SURAT_PERNYATAAN,
       column: 'A',
+      module: 'super',
     });
   }, [CONSTANTS]);
 
@@ -145,22 +120,21 @@ const SuratPernyataan = () => {
       sheetName: CONSTANTS.SHEET_NAMES.SURAT_PERNYATAAN,
       prefix: monthlyPrefix('super'),
       column: 'B',
+      module: 'super',
     });
   }, [CONSTANTS]);
 
   const submitData = useCallback(async (data: any[]) => {
     setIsSubmitting(true);
     try {
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
-          operation: "append",
-          range: `${CONSTANTS.SHEET_NAMES.SURAT_PERNYATAAN}!A:H`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
+        module: "super",
+        operation: "append",
+        range: `${CONSTANTS.SHEET_NAMES.SURAT_PERNYATAAN}!A:H`,
+        values: [data],
       });
 
-      if (error) throw error;
       return result;
     } catch (error) {
       console.error('Submission error:', error);

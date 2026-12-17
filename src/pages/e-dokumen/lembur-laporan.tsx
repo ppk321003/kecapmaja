@@ -19,8 +19,8 @@ import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { useOrganikBPS } from "@/hooks/use-database";
 import { PersonMultiSelect, PersonSingleSelect, Person } from "@/components/PersonMultiSelect";
-import { supabase } from "@/integrations/supabase/client";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
 const formSchema = z.object({
   nomorSuratTugasLembur: z.string().min(1, "Nomor surat tugas harus diisi").max(50, "Maksimal 50 karakter"),
@@ -87,19 +87,13 @@ const useSubmitLemburToSheets = (targetSheetId: string) => {
     try {
       console.log('📤 Submitting lembur data to sheets:', data);
       
-      const { data: result, error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: targetSheetId,
-          operation: "append",
-          range: `${SHEET_NAME}!A:J`,
-          values: [data]
-        }
+      const result = await writeEDocumentSheetValues({
+        spreadsheetId: targetSheetId,
+        module: "lembur",
+        operation: "append",
+        range: `${SHEET_NAME}!A:J`,
+        values: [data],
       });
-
-      if (error) {
-        console.error('❌ Error submitting lembur:', error);
-        throw error;
-      }
 
       console.log('✅ Lembur submission successful:', result);
       return result;
@@ -116,7 +110,7 @@ const useSubmitLemburToSheets = (targetSheetId: string) => {
 
 // Nomor urut berikutnya (kolom A)
 const getNextSequenceNumber = async (targetId: string): Promise<number> => {
-  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A' });
+  return getNextSequenceNumberFromSheet({ spreadsheetId: targetId, sheetName: SHEET_NAME, column: 'A', module: 'lembur' });
 };
 
 // Generate ID lembur (lmbr-yymmNNN) dari kolom B
@@ -126,6 +120,7 @@ const generateLemburId = async (targetId: string): Promise<string> => {
     sheetName: SHEET_NAME,
     prefix: monthlyPrefix('lmbr'),
     column: 'B',
+    module: 'lembur',
   });
 };
 

@@ -24,6 +24,7 @@ import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 import { useToast } from "@/hooks/use-toast";
 import { readSheetValues } from "@/lib/sheets-read";
+import { invokeSiapMeetingAppsScript } from "@/lib/e-dokumen-sheets";
 import { matchesAccountIdentity, normalizeIdentity } from "@/lib/master-organik";
 import { BAPP_BAST_BAP_SHEET_NAME, BAPP_BAST_BAP_SPREADSHEET_ID } from "@/lib/bapp-bast-bap";
 import { parseSitatanRows, SITATAN_TEMPLATE_TYPES } from "@/lib/sitatan";
@@ -31,7 +32,8 @@ import { downloadSitatanTemplate } from "@/lib/sitatan-template-download";
 import type { SitatanRecord } from "@/lib/sitatan";
 import { parseSKGeneratorRows, SK_SHEET_NAME, SK_SPREADSHEET_ID } from "@/lib/sitatan-sk";
 import type { SKGeneratorRecord } from "@/lib/sitatan-sk";
-import { supabase } from "@/integrations/supabase/client";
+import { getStoredSitatanSessionToken } from "@/lib/sitatan-apps-script";
+import type { EDocumentSheetModule } from "@/lib/e-dokumen-sheets";
 
 interface DocumentEntry {
   id: string;
@@ -52,6 +54,7 @@ interface DocumentSource {
   title: string;
   sheetId: string;
   sheetName: string;
+  module?: EDocumentSheetModule;
   creatorHeaders: string[];
   titleHeaders: string[];
   dateHeaders: string[];
@@ -263,6 +266,7 @@ function buildDocumentSources(
       title: "BAPP, BAST, dan BAP Pengadaan",
       sheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
       sheetName: BAPP_BAST_BAP_SHEET_NAME,
+      module: "bapp",
       creatorHeaders: ["Dibuat Oleh"],
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Waktu Dibuat"],
@@ -273,6 +277,7 @@ function buildDocumentSources(
       title: "Daftar Hadir",
       sheetId: configuredOr3210Fallback("daftarhadir", "11a8c8cBJrgqS4ZKKvClvq_6DYsFI8R22Aka1NTxYkF0"),
       sheetName: "DaftarHadir",
+      module: "daftarhadir",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Mulai"],
@@ -284,6 +289,7 @@ function buildDocumentSources(
       title: "Dokumen Pengadaan",
       sheetId: configuredOr3210Fallback("dokpengadaan", "1Paf4pvIXyJnCGcl21XunXIGdSafhN-0Apz9aE3bOXhg"),
       sheetName: "OlahDokumenPengadaan",
+      module: "dokpengadaan",
       creatorHeaders: ["PPK", "PBJ"],
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Mulai Pelaksanaan"],
@@ -293,8 +299,9 @@ function buildDocumentSources(
     {
       id: "kak",
       title: "Kerangka Acuan Kerja",
-      sheetId: configuredOr3210Fallback("kak", "1FoRGchGACEq4E7Xh0XgvNTNI4VhTR5pIDGb9rwFY6cc"),
+      sheetId: configuredOr3210Fallback("kak", "1B2EBK1JY92us3IycEJNxDla3gxJu_GjeQsz_ef8YJdc"),
       sheetName: "KerangkaAcuanKerja",
+      module: "kak",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Pengajuan KAK"],
@@ -306,6 +313,7 @@ function buildDocumentSources(
       title: "Kuitansi Perjalanan Dinas",
       sheetId: configuredOr3210Fallback("kuiperjadin", "10Rc_YT8xv_gOnuuRWAQyVEkxfgTOWiTH5lQt3guNAa0"),
       sheetName: "KuitansiPerjalananDinas",
+      module: "kuiperjadin",
       creatorHeaders: ["Pelaksana Perjalanan Dinas", ...CREATOR_HEADERS],
       titleHeaders: ["Tujuan Pelaksanaan Perjalanan Dinas", ...TITLE_HEADERS],
       dateHeaders: ["Tanggal Berangkat"],
@@ -315,8 +323,9 @@ function buildDocumentSources(
     {
       id: "kuitansi-transport-lokal",
       title: "Kuitansi Transport Lokal",
-      sheetId: configuredOr3210Fallback("kuitranport", "1_FRKSUzW12r5xGRA15fJrTjRRu7ma6omC00jNIgrKXc"),
+      sheetId: configuredOr3210Fallback("kuitranport", "1K0tEfeN45iwyq8yOqaCyZc1p3CLnAotQ6Iuu5NFilkI"),
       sheetName: "KuitansiTransportLokal",
+      module: "kuitranport",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Pengajuan"],
@@ -325,8 +334,9 @@ function buildDocumentSources(
     {
       id: "lembur-laporan",
       title: "Lembur & Laporan",
-      sheetId: configuredOr3210Fallback("lembur", "1baYH5dM7cAaMCRQY63YkzgqLIsb_-67Tyixno2zZEjE"),
+      sheetId: configuredOr3210Fallback("lembur", "1gOIlK84nhv9Hwy_3HGyR7JwD-CXEZ-iXaM5imTgtT3o"),
       sheetName: "Lembur",
+      module: "lembur",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Pelaksanaan"],
@@ -335,8 +345,9 @@ function buildDocumentSources(
     {
       id: "spj-honor",
       title: "SPJ Honor",
-      sheetId: configuredOr3210Fallback("spjhonor", "13okXNIK6L-ZaIYWqu7qSZNmTW3ENgt7H3gk4BbqrTPs"),
+      sheetId: configuredOr3210Fallback("spjhonor", "1rsHaC6FPCJd-VHWmV3AGGJTxDSB03xOw8jqFqzBtHXM"),
       sheetName: "SPJHonor",
+      module: "spjhonor",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal (SPJ)", "Tanggal SPJ"],
@@ -345,8 +356,9 @@ function buildDocumentSources(
     {
       id: "surat-keputusan",
       title: "Surat Keputusan",
-      sheetId: configuredOr3210Fallback("sk", "1v591kPdTuYOldaz3tbqoQYnS3QYubt-qb1OrotBkhlc"),
+      sheetId: configuredOr3210Fallback("sk", "11gtkh70Qg1ggvDNl1uXtjlh051eJ3KLe4YkCODr6TPo"),
       sheetName: "SuratKeputusan",
+      module: "sk",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Surat Keputusan", "Tanggal SK"],
@@ -355,8 +367,9 @@ function buildDocumentSources(
     {
       id: "surat-pernyataan",
       title: "Surat Pernyataan",
-      sheetId: configuredOr3210Fallback("super", "1hy6xHWIcCcgfSHe-jWhIoDNR991PDI-2DmOFvX1UeIs"),
+      sheetId: configuredOr3210Fallback("super", "1rGIK4xt2CiKyfuJaZe0rhyz57j_8iFDlzwRBbXnW4xo"),
       sheetName: "SuratPernyataan",
+      module: "super",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Surat Pernyataan", "tanggal"],
@@ -365,8 +378,9 @@ function buildDocumentSources(
     {
       id: "tanda-terima",
       title: "Tanda Terima",
-      sheetId: configuredOr3210Fallback("tandaterima", "1REwVfh5DNiY2UM1g-hjvSMcz-bUglMuHlDFnaEQkbgU"),
+      sheetId: configuredOr3210Fallback("tandaterima", "1TbViG1lxButPEZ9rgU0aWBXWYN_8fyj3DRUqDyXawx8"),
       sheetName: "TandaTerima",
+      module: "tandaterima",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal Pembuatan Daftar"],
@@ -375,8 +389,9 @@ function buildDocumentSources(
     {
       id: "transport-lokal",
       title: "Transport Lokal",
-      sheetId: configuredOr3210Fallback("spjtranslok", "1muy4_6suFJy4dt5M79eVxuAn8gJVooZdOkYVO5zTzGY"),
+      sheetId: configuredOr3210Fallback("spjtranslok", "1n6b-fTij3TPpCIQRRbcqRO-CpgvpCIavvDM7Xn3Q5vc"),
       sheetName: "TransportLokal",
+      module: "spjtranslok",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal SPJ", "Tanggal"],
@@ -385,8 +400,9 @@ function buildDocumentSources(
     {
       id: "uang-harian-transport",
       title: "Uang Harian dan Transport Lokal",
-      sheetId: configuredOr3210Fallback("uh", "19lo2kuC9BKccQSXvIp4rjlJiytwPR2lX8xzTl4p_vys"),
+      sheetId: configuredOr3210Fallback("uh", "1-cJGkEqcBDzQ1n8RgdxByEHRk3ZG9Iax8YDhwi3kPIg"),
       sheetName: "UangHarianTransport",
+      module: "uh",
       creatorHeaders: CREATOR_HEADERS,
       titleHeaders: TITLE_HEADERS,
       dateHeaders: ["Tanggal (SPJ)", "Tanggal SPJ"],
@@ -452,6 +468,13 @@ export default function Dokumenku() {
         const { values } = await readSheetValues({
           spreadsheetId: source.sheetId,
           range: source.sheetName,
+          ...(source.module
+            ? {
+                module: source.module,
+                sessionToken: getStoredSitatanSessionToken(),
+                noFallback: true,
+              }
+            : {}),
         });
         return mapSheetRowsToDocuments(values, source, user?.username ?? "", masterProfile?.name ?? "");
       },
@@ -545,19 +568,11 @@ export default function Dokumenku() {
     queryKey: ["dokumenku-siap-meeting", siapMeetingSheetId, user?.satker, user?.username, masterProfile?.name],
     enabled: Boolean(siapMeetingSheetId && user?.satker && user?.username),
     queryFn: async (): Promise<DocumentEntry[]> => {
-      const { data, error } = await supabase.functions.invoke<{ error?: string; meetings?: SiapMeeting[] }>(
-        "google-sheets",
-        {
-          body: {
-            spreadsheetId: siapMeetingSheetId,
-            operation: "siap-meeting",
-            satker: user?.satker,
-            action: "list",
-            payload: {},
-          },
-        },
-      );
-      if (error) throw error;
+      const data = await invokeSiapMeetingAppsScript<{ error?: string; meetings?: SiapMeeting[] }>({
+        spreadsheetId: siapMeetingSheetId,
+        action: "list",
+        payload: {},
+      });
       if (data?.error) throw new Error(data.error);
       if (!Array.isArray(data?.meetings)) {
         throw new Error("Daftar Siap Meeting tidak memiliki format yang valid.");

@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
+import { readEDocumentSheetValues, writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 import { Badge } from "@/components/ui/badge";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { isSpkDeleted } from "@/lib/spk-bast-audit";
@@ -127,31 +127,27 @@ export default function GenerateSPJHonorMitra() {
         "Rekapitulasi"
       ];
 
-      let sheetData = null;
-      let error = null;
+      let sheetData: { values: string[][] } | null = null;
+      let lastError: unknown = null;
 
       for (const range of rangesToTry) {
         console.log(`🔍 Mencoba range: ${range}`);
-        const result = await supabase.functions.invoke("google-sheets", {
-          body: {
+        try {
+          sheetData = await readEDocumentSheetValues({
             spreadsheetId: dynamicSheetId,
-            operation: "read",
-            range: range
-          }
-        });
-
-        if (!result.error && result.data?.values) {
-          sheetData = result.data;
+            module: "entrikegiatan",
+            range,
+          });
           console.log(`✅ Berhasil dengan range: ${range}`);
           break;
-        } else {
-          error = result.error;
-          console.log(`❌ Gagal dengan range: ${range}`, result.error);
+        } catch (error) {
+          lastError = error;
+          console.log(`❌ Gagal dengan range: ${range}`, error);
         }
       }
 
       if (!sheetData) {
-        throw error || new Error('Tidak ada data ditemukan di spreadsheet');
+        throw lastError instanceof Error ? lastError : new Error('Tidak ada data ditemukan di spreadsheet');
       }
 
       const rows = sheetData.values || [];
@@ -378,21 +374,19 @@ export default function GenerateSPJHonorMitra() {
           for (const range of rangeOptions) {
             try {
               console.log(`  Trying range: ${range}`);
-              const spjResult = await supabase.functions.invoke("google-sheets", {
-                body: {
+              const spjValues = await readEDocumentSheetValues({
                   spreadsheetId: generateSPJSheetId,
-                  operation: "read",
-                  range: range
-                }
+                  module: "generatespj",
+                  range,
               });
               
-              if (!spjResult.data?.error && spjResult.data?.values && Array.isArray(spjResult.data.values)) {
-                spjSheetData = spjResult.data;
+              if (spjValues?.values && Array.isArray(spjValues.values)) {
+                spjSheetData = spjValues;
                 console.log(`  ✅ Success dengan range: ${range}, rows: ${spjSheetData.values.length}`);
                 break;
               } else {
                 console.log(`  ❌ Gagal dengan range: ${range}`);
-                lastError = spjResult.data?.error;
+                lastError = new Error(`Sheet tidak mengembalikan data untuk rentang ${range}`);
               }
             } catch (rangeError) {
               console.log(`  ❌ Error trying range ${range}:`, rangeError);
@@ -614,18 +608,16 @@ export default function GenerateSPJHonorMitra() {
     let xxx = '001';
     if (generateSPJSheetId) {
       try {
-        const result = await supabase.functions.invoke("google-sheets", {
-          body: {
+        const result = await readEDocumentSheetValues({
             spreadsheetId: generateSPJSheetId,
-            operation: "read",
-            range: "generateSPJ"
-          }
+            module: "generatespj",
+            range: "generateSPJ",
         });
         
-        if (result.data?.values && Array.isArray(result.data.values)) {
+        if (result.values && Array.isArray(result.values)) {
           // Filter IDs untuk bulan/tahun ini
           const prefix = `genSPJ-${yy}${mm}`;
-          const matchingIds = result.data.values
+          const matchingIds = result.values
             .map((row: any[]) => row[0]?.toString() || '')
             .filter((id: string) => id.startsWith(prefix));
           
@@ -718,20 +710,18 @@ export default function GenerateSPJHonorMitra() {
       
       try {
         console.log('🔍 Mencari record existing dengan nama kegiatan + bulan yang sama...');
-        const checkResult = await supabase.functions.invoke("google-sheets", {
-          body: {
+        const checkResult = await readEDocumentSheetValues({
             spreadsheetId: generateSPJSheetId,
-            operation: "read",
-            range: "generateSPJ"
-          }
+            module: "generatespj",
+            range: "generateSPJ",
         });
         
-        if (checkResult.data?.values && Array.isArray(checkResult.data.values)) {
+        if (checkResult.values && Array.isArray(checkResult.values)) {
           // Find row yang cocok: sama bulan/tahun (dari ID prefix) + sama nama kegiatan
           const idPrefix = `genSPJ-${item.tahun?.slice(-2)}${String(["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"].indexOf(item.bulan || '') + 1).padStart(2, '0')}`;
           
-          for (let i = 1; i < checkResult.data.values.length; i++) {
-            const row = checkResult.data.values[i];
+          for (let i = 1; i < checkResult.values.length; i++) {
+            const row = checkResult.values[i];
             const rowId = row[0]?.toString() || '';
             const rowNamaKegiatan = row[1]?.toString() || '';
             
@@ -748,35 +738,29 @@ export default function GenerateSPJHonorMitra() {
         // Continue dengan append jika ada error
       }
 
-      // Write ke Google Sheets via Supabase function
+      // Write the generated SPJ record to the owner-run Apps Script sheet.
       let result;
       
       if (existingRowIndex !== null) {
         // Update existing row - gunakan recordDataForUpdate dengan range A:Z agar kolom N-Z ter-clear
         console.log(`📝 Updating existing row ${existingRowIndex}...`);
-        result = await supabase.functions.invoke("google-sheets", {
-          body: {
+        result = await writeEDocumentSheetValues({
             spreadsheetId: generateSPJSheetId,
+            module: "generatespj",
             operation: "update",
             range: `generateSPJ!A${existingRowIndex}:Z${existingRowIndex}`,
-            values: recordDataForUpdate
-          }
+            values: recordDataForUpdate,
         });
       } else {
         // Append new row - gunakan recordData yang normal (13 kolom)
         console.log('📝 No existing record found, appending new row...');
-        result = await supabase.functions.invoke("google-sheets", {
-          body: {
+        result = await writeEDocumentSheetValues({
             spreadsheetId: generateSPJSheetId,
+            module: "generatespj",
             operation: "append",
-            range: "generateSPJ",
-            values: recordData
-          }
+            range: "generateSPJ!A:Z",
+            values: recordData,
         });
-      }
-
-      if (result.error) {
-        throw result.error;
       }
 
       console.log('✅ Data berhasil ditulis ke generateSPJ sheet');
