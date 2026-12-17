@@ -1,7 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { readSheetValues } from '@/lib/sheets-read';
-import { createMitra2027AppsScriptBridge } from '@/lib/mitra-2027-apps-script';
+import {
+  createMitra2027AppsScriptBridge,
+  createSensusKbliAppsScriptBridge,
+} from '@/lib/apps-script-bridge';
+import { SENSUS_KBLI_APPS_SCRIPT_URL } from '@/lib/sensus-kbli-apps-script';
 
 interface User {
   username: string;
@@ -13,6 +17,7 @@ interface User {
   bankDokumenSessionToken?: string;
   bankDokumenSessionError?: string;
   mitra2027SessionToken?: string;
+  sensusKbliSessionToken?: string;
 }
 
 interface AuthContextType {
@@ -179,6 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         let bankDokumenSessionToken: string | undefined;
         let bankDokumenSessionError: string | undefined;
         let mitra2027SessionToken: string | undefined;
+        let sensusKbliSessionToken: string | undefined;
         if (foundUser.satker) {
           try {
             const { data, error } = await supabase.functions.invoke('google-sheets', {
@@ -264,6 +270,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        if (foundUser.satker === '3210' && SENSUS_KBLI_APPS_SCRIPT_URL) {
+          let bridge: ReturnType<typeof createSensusKbliAppsScriptBridge> | null = null;
+          try {
+            bridge = createSensusKbliAppsScriptBridge(SENSUS_KBLI_APPS_SCRIPT_URL);
+            await bridge.ready;
+            const result = await bridge.invoke<unknown>('authenticate', {
+              username: foundUser.username,
+              password,
+            });
+            if (
+              typeof result !== 'object'
+              || result === null
+              || !('sessionToken' in result)
+              || typeof result.sessionToken !== 'string'
+              || !result.sessionToken
+            ) {
+              throw new Error('Apps Script tidak memberikan sesi Kalkulator KBLI yang valid.');
+            }
+            sensusKbliSessionToken = result.sessionToken;
+          } catch (sessionError) {
+            console.warn('[AuthContext.login] Tidak dapat membuat sesi Kalkulator KBLI:', sessionError);
+          } finally {
+            bridge?.dispose();
+          }
+        }
+
         console.log('[AuthContext.login] User found:', {
           username: foundUser.username,
           role: foundUser.role,
@@ -280,6 +312,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           bankDokumenSessionToken,
           bankDokumenSessionError,
           mitra2027SessionToken,
+          sensusKbliSessionToken,
         });
 
         const loginTimestamp = new Date().toISOString();

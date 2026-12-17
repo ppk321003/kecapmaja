@@ -11,12 +11,11 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
-import { DEFAULT_MASTER_ORGANIK_SHEET_ID } from "@/hooks/use-master-organik-profile";
-import { readSheetValues } from "@/lib/sheets-read";
-import { normalizeIdentity, usernameFromEmail } from "@/lib/master-organik";
-import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
-import { fetchMasterOrganikNames } from "@/services/masterOrganikService";
-import { supabase } from "@/integrations/supabase/client";
+import {
+  normalizeIdentity,
+  usernameFromEmail,
+} from "@/lib/master-organik";
+import { invokeSensusKbliAppsScript } from "@/lib/sensus-kbli-apps-script";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,7 +28,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const SPREADSHEET_ID = "1hWGq4d762YKO2nD9j9I-Ohub7yJbSFMIA3y0H_WWgvM";
 const SHEET_NAME = "Sheet1";
-const SHEET_RANGE = `'${SHEET_NAME}'!A1:AA`;
 const EXPECTED_FINAL_HEADERS = ["KBLI Final", "Judul KBLI Final"] as const;
 const VERIFIED_PREFIX = "Terverifikasi - ";
 const KBLI_SECTION_RANGES = [
@@ -116,32 +114,38 @@ const shuffleRecords = (records: KbliRecord[]): KbliRecord[] => {
   return shuffled;
 };
 
-const fetchKbliSheet = async (): Promise<KbliSheetData> => {
-  const { values } = await readSheetValues({
-    spreadsheetId: SPREADSHEET_ID,
-    range: SHEET_RANGE,
-    preferSupabase: true,
-  });
+const fetchKbliSheet = async (sessionToken: string): Promise<KbliSheetData> => {
+  const data = await invokeSensusKbliAppsScript<{
+    headers: string[];
+    rows: Array<{ rowNumber: number; values: string[] }>;
+  }>("read", { sessionToken });
+  if (!Array.isArray(data.headers) || !Array.isArray(data.rows)) {
+    throw new Error("Apps Script mengembalikan format data Kalkulator KBLI yang tidak valid.");
+  }
 
-  const headers = values[0] ?? [];
-  const records = values.slice(1).map((row, index): KbliRecord => ({
-    rowNumber: index + 2,
-    assignmentId: cellText(row, 0),
-    businessName: cellText(row, 2),
-    commercialName: cellText(row, 3),
-    originalCategory: cellText(row, 6),
-    staffKbliCode: cellText(row, 7),
-    staffKbliTitle: cellText(row, 8),
-    mainActivity: cellText(row, 11),
-    product: cellText(row, 12),
-    suggestions: Array.from({ length: 5 }, (_, suggestionIndex) => ({
-      code: cellText(row, 13 + suggestionIndex * 2),
-      title: cellText(row, 14 + suggestionIndex * 2),
-    })),
-    verificationStatus: cellText(row, 24),
-    finalKbliCode: cellText(row, 25),
-    finalKbliTitle: cellText(row, 26),
-  })).filter((record) =>
+  const records = data.rows.map(({ rowNumber, values }): KbliRecord => {
+    if (!Number.isInteger(rowNumber) || rowNumber < 2 || !Array.isArray(values)) {
+      throw new Error("Apps Script mengembalikan nomor baris Kalkulator KBLI yang tidak valid.");
+    }
+    return {
+      rowNumber,
+      assignmentId: cellText(values, 0),
+      businessName: cellText(values, 2),
+      commercialName: cellText(values, 3),
+      originalCategory: cellText(values, 6),
+      staffKbliCode: cellText(values, 7),
+      staffKbliTitle: cellText(values, 8),
+      mainActivity: cellText(values, 11),
+      product: cellText(values, 12),
+      suggestions: Array.from({ length: 5 }, (_, suggestionIndex) => ({
+        code: cellText(values, 13 + suggestionIndex * 2),
+        title: cellText(values, 14 + suggestionIndex * 2),
+      })),
+      verificationStatus: cellText(values, 24),
+      finalKbliCode: cellText(values, 25),
+      finalKbliTitle: cellText(values, 26),
+    };
+  }).filter((record) =>
     record.assignmentId
     || record.businessName
     || record.commercialName
@@ -149,7 +153,7 @@ const fetchKbliSheet = async (): Promise<KbliSheetData> => {
     || record.mainActivity
   );
 
-  return { headers, records };
+  return { headers: data.headers, records };
 };
 
 const getFinalSelection = (
@@ -173,7 +177,6 @@ const getFinalSelection = (
 export default function KalkulatorKBLI() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const satkerContext = useSatkerConfigContext();
   const [activeTab, setActiveTab] = useState("calculator");
   const [selectedRowNumber, setSelectedRowNumber] = useState<number | null>(null);
   const [choice, setChoice] = useState("keep");
@@ -184,20 +187,40 @@ export default function KalkulatorKBLI() {
   const [isRenamingHeaders, setIsRenamingHeaders] = useState(false);
 
   const sheetQuery = useQuery({
-    queryKey: ["kbli-review-sheet", SPREADSHEET_ID, SHEET_NAME],
-    queryFn: fetchKbliSheet,
+    queryKey: ["kbli-review-sheet", SPREADSHEET_ID, SHEET_NAME, user?.username],
+    queryFn: () => {
+      if (!user?.sensusKbliSessionToken) {
+        throw new Error("Sesi Apps Script Kalkulator KBLI tidak tersedia. Silakan masuk kembali.");
+      }
+      return fetchKbliSheet(user.sensusKbliSessionToken);
+    },
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
   const sheetData = sheetQuery.data;
   const records = useMemo(() => sheetData?.records ?? [], [sheetData?.records]);
-  const masterOrganikSheetId = satkerContext?.getUserSatkerSheetId("masterorganik")
-    || (user?.satker === "3210" ? DEFAULT_MASTER_ORGANIK_SHEET_ID : "");
   const masterOrganikNamesQuery = useQuery({
-    queryKey: ["kbli-verifier-master-organik", masterOrganikSheetId],
-    enabled: Boolean(masterOrganikSheetId),
-    queryFn: () => fetchMasterOrganikNames(masterOrganikSheetId),
+    queryKey: ["kbli-verifier-master-organik", user?.satker, user?.username],
+    enabled: Boolean(user?.sensusKbliSessionToken),
+    queryFn: async () => {
+      const sessionToken = user?.sensusKbliSessionToken;
+      if (!sessionToken) {
+        throw new Error("Sesi Apps Script Kalkulator KBLI tidak tersedia. Silakan masuk kembali.");
+      }
+      const result = await invokeSensusKbliAppsScript<{
+        entries: Array<{ username: string; name: string }>;
+      }>("readMasterOrganik", { sessionToken });
+      if (!Array.isArray(result.entries)) {
+        throw new Error("Apps Script mengembalikan data Master Organik yang tidak valid.");
+      }
+      return new Map(result.entries.flatMap((entry) =>
+        typeof entry?.username === "string" && entry.username
+          && typeof entry.name === "string" && entry.name
+          ? [[normalizeIdentity(entry.username), entry.name] as const]
+          : [],
+      ));
+    },
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
@@ -223,7 +246,8 @@ export default function KalkulatorKBLI() {
     && finalSelection.title
     && !isVerified(selectedRecord.verificationStatus)
     && headersAreCurrent
-    && user?.username,
+    && user?.username
+    && user?.sensusKbliSessionToken,
   );
 
   const selectRecord = (record: KbliRecord) => {
@@ -264,15 +288,12 @@ export default function KalkulatorKBLI() {
   const renameFinalHeaders = async () => {
     setIsRenamingHeaders(true);
     try {
-      const { error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: SPREADSHEET_ID,
-          operation: "update",
-          range: `'${SHEET_NAME}'!Z1:AA1`,
-          values: [[...EXPECTED_FINAL_HEADERS]],
-        },
+      if (!user?.sensusKbliSessionToken) {
+        throw new Error("Sesi Apps Script tidak tersedia. Silakan masuk kembali.");
+      }
+      await invokeSensusKbliAppsScript("updateHeaders", {
+        sessionToken: user.sensusKbliSessionToken,
       });
-      if (error) throw error;
       toast({
         title: "Header berhasil diperbarui",
         description: "Kolom Z dan AA sekarang sesuai dengan hasil verifikasi KBLI.",
@@ -306,6 +327,14 @@ export default function KalkulatorKBLI() {
       });
       return;
     }
+    if (!user.sensusKbliSessionToken) {
+      toast({
+        title: "Sesi Apps Script tidak tersedia",
+        description: "Silakan masuk kembali sebelum menyimpan verifikasi.",
+        variant: "destructive",
+      });
+      return;
+    }
     if (!finalSelection.code || !finalSelection.title) {
       toast({
         title: "Kode dan judul KBLI wajib diisi",
@@ -317,30 +346,12 @@ export default function KalkulatorKBLI() {
 
     setIsSaving(true);
     try {
-      const latestStatus = await readSheetValues({
-        spreadsheetId: SPREADSHEET_ID,
-        range: `'${SHEET_NAME}'!Y${selectedRecord.rowNumber}:Y${selectedRecord.rowNumber}`,
-        preferSupabase: true,
+      await invokeSensusKbliAppsScript("update", {
+        sessionToken: user.sensusKbliSessionToken,
+        rowNumber: selectedRecord.rowNumber,
+        finalKbliCode: finalSelection.code,
+        finalKbliTitle: finalSelection.title,
       });
-      if (isVerified(latestStatus.values[0]?.[0] ?? "")) {
-        setSelectedRowNumber(null);
-        await sheetQuery.refetch();
-        throw new Error("Data ini sudah diverifikasi. Daftar terbaru telah dimuat.");
-      }
-
-      const { error } = await supabase.functions.invoke("google-sheets", {
-        body: {
-          spreadsheetId: SPREADSHEET_ID,
-          operation: "update",
-          range: `'${SHEET_NAME}'!Y${selectedRecord.rowNumber}:AA${selectedRecord.rowNumber}`,
-          values: [[
-            `${VERIFIED_PREFIX}${user.username}`,
-            finalSelection.code,
-            finalSelection.title,
-          ]],
-        },
-      });
-      if (error) throw error;
 
       const savedRowNumber = selectedRecord.rowNumber;
       setSelectedRowNumber(null);

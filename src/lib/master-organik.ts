@@ -22,6 +22,34 @@ export function usernameFromEmail(value: unknown): string {
   return separator > 0 ? email.slice(0, separator) : "";
 }
 
+export function buildMasterOrganikNames(
+  nameValues: string[][],
+  emailValues: string[][],
+): Map<string, string> {
+  if (normalizeIdentity(nameValues[0]?.[0]) !== "nama") {
+    throw new Error("Header Nama tidak ditemukan pada kolom D Master Organik.");
+  }
+  if (normalizeIdentity(emailValues[0]?.[0]) !== "email") {
+    throw new Error("Header Email tidak ditemukan pada kolom W Master Organik.");
+  }
+
+  const candidates = new Map<string, Map<string, string>>();
+  emailValues.slice(1).forEach((row, index) => {
+    const username = usernameFromEmail(row[0]);
+    const name = String(nameValues[index + 1]?.[0] ?? "").trim();
+    if (!username || !name) return;
+    const names = candidates.get(username) ?? new Map<string, string>();
+    names.set(normalizeIdentity(name), name);
+    candidates.set(username, names);
+  });
+
+  return new Map(
+    [...candidates.entries()].flatMap(([username, names]) =>
+      names.size === 1 ? [[username, [...names.values()][0]] as const] : [],
+    ),
+  );
+}
+
 export function matchesAccountIdentity(value: unknown, username: string): boolean {
   const identity = normalizeIdentity(value);
   const account = normalizeIdentity(username);

@@ -1,4 +1,14 @@
-export type Mitra2027BridgeAction = "authenticate" | "read" | "update";
+export type AppsScriptBridgeAction =
+  | "authenticate"
+  | "read"
+  | "update"
+  | "updateHeaders"
+  | "readMasterOrganik";
+
+export type Mitra2027BridgeAction = Extract<
+  AppsScriptBridgeAction,
+  "authenticate" | "read" | "update"
+>;
 
 type BridgePendingRequest = {
   resolve: (value: unknown) => void;
@@ -11,6 +21,12 @@ const BRIDGE_SOURCE = "mitra2027-apps-script";
 const READY_TIMEOUT_MS = 20_000;
 const INIT_RETRY_INTERVAL_MS = 250;
 const REQUEST_TIMEOUT_MS = 45_000;
+
+interface BridgeProtocol {
+  parentSource: string;
+  bridgeSource: string;
+  serviceName: string;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -27,12 +43,12 @@ const isGoogleAppsScriptOrigin = (origin: string): boolean => {
   }
 };
 
-export function createMitra2027AppsScriptBridge(url: string) {
+function createAppsScriptBridge(url: string, protocol: BridgeProtocol) {
   let deploymentUrl: URL;
   try {
     deploymentUrl = new URL(url);
   } catch {
-    throw new Error("URL Apps Script Mitra 2027 tidak valid.");
+    throw new Error(`URL Apps Script ${protocol.serviceName} tidak valid.`);
   }
 
   if (
@@ -40,11 +56,13 @@ export function createMitra2027AppsScriptBridge(url: string) {
     || deploymentUrl.hostname !== "script.google.com"
     || !/^\/macros\/s\/[^/]+\/exec$/.test(deploymentUrl.pathname)
   ) {
-    throw new Error("Gunakan URL deployment Apps Script Web App yang berakhiran /exec.");
+    throw new Error(
+      `Gunakan URL deployment Apps Script ${protocol.serviceName} yang berakhiran /exec.`,
+    );
   }
 
   const iframe = document.createElement("iframe");
-  iframe.title = "Mitra 2027 Google Sheets bridge";
+  iframe.title = `Google Sheets bridge ${protocol.serviceName}`;
   iframe.setAttribute("aria-hidden", "true");
   iframe.tabIndex = -1;
   iframe.style.position = "fixed";
@@ -72,7 +90,7 @@ export function createMitra2027AppsScriptBridge(url: string) {
   const onMessage = (event: MessageEvent<unknown>) => {
     const sourceFrame = Array.from(bridgeFrames).find((frame) => frame === event.source);
     if (!sourceFrame || !isGoogleAppsScriptOrigin(event.origin)) return;
-    if (!isRecord(event.data) || event.data.source !== BRIDGE_SOURCE) return;
+    if (!isRecord(event.data) || event.data.source !== protocol.bridgeSource) return;
 
     if (event.data.type === "ready") {
       if (bridgeFrame || readyTimedOut) return;
@@ -119,7 +137,7 @@ export function createMitra2027AppsScriptBridge(url: string) {
     if (disposed || bridgeFrame || readyTimedOut) return;
     for (const frame of getBridgeFrames()) {
       bridgeFrames.add(frame);
-      frame.postMessage({ source: PARENT_SOURCE, type: "init" }, "*");
+      frame.postMessage({ source: protocol.parentSource, type: "init" }, "*");
     }
     initRetryTimeoutId = window.setTimeout(sendInit, INIT_RETRY_INTERVAL_MS);
   };
@@ -145,7 +163,7 @@ export function createMitra2027AppsScriptBridge(url: string) {
   return {
     ready,
 
-    async invoke<T>(action: Mitra2027BridgeAction, payload: Record<string, unknown>): Promise<T> {
+    async invoke<T>(action: AppsScriptBridgeAction, payload: Record<string, unknown>): Promise<T> {
       await ready;
       const targetFrame = bridgeFrame;
       const targetOrigin = bridgeOrigin;
@@ -167,7 +185,7 @@ export function createMitra2027AppsScriptBridge(url: string) {
         });
 
         targetFrame.postMessage({
-          source: PARENT_SOURCE,
+          source: protocol.parentSource,
           type: "request",
           requestId,
           action,
@@ -195,4 +213,20 @@ export function createMitra2027AppsScriptBridge(url: string) {
       pendingRequests.clear();
     },
   };
+}
+
+export function createMitra2027AppsScriptBridge(url: string) {
+  return createAppsScriptBridge(url, {
+    parentSource: PARENT_SOURCE,
+    bridgeSource: BRIDGE_SOURCE,
+    serviceName: "Mitra 2027",
+  });
+}
+
+export function createSensusKbliAppsScriptBridge(url: string) {
+  return createAppsScriptBridge(url, {
+    parentSource: "kecapmaja-sensus-kbli",
+    bridgeSource: "sensus-kbli-apps-script",
+    serviceName: "Sensus KBLI",
+  });
 }
