@@ -73,7 +73,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   palasah: 19,
   dawuan: 19,
   bantarujeg: 19,
-  jatitujuh: 15,
+  jatitujuh: 16,
   kadipaten: 20,
   lemahsugih: 24,
   maja: 25,
@@ -94,10 +94,17 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   sukahaji: 20,
 };
 
+const IDEAL_LIMIT_BY_KECAMATAN: Record<string, number> = {
+  jatitujuh: 17,
+};
+
 const getIdealTarget = (kecamatan: string): number =>
   IDEAL_TARGET_BY_KECAMATAN[normalizeKey(kecamatan)] || 0;
 
 const getIdealLimit = (kecamatan: string): number => {
+  const key = normalizeKey(kecamatan);
+  const fixedLimit = IDEAL_LIMIT_BY_KECAMATAN[key];
+  if (fixedLimit !== undefined) return fixedLimit;
   const ideal = getIdealTarget(kecamatan);
   return ideal > 0 ? Math.round(ideal * 1.1) : 0;
 };
