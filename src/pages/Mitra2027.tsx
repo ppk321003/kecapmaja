@@ -67,7 +67,7 @@ const POSISI_BARU_OPTIONS = [
 // Target penawaran Mitra 2027. Batas penerimaan adalah Ideal ditambah cadangan 10%.
 const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   argapura: 18,
-  banjaran: 10,
+  banjaran: 11,
   kasokandel: 20,
   sindang: 10,
   palasah: 19,
@@ -84,10 +84,10 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   kertajati: 16,
   sindangwangi: 14,
   cikijing: 26,
-  leuwimunding: 22,
+  leuwimunding: 21,
   rajagaluh: 21,
-  sumberjaya: 25,
-  cigasong: 14,
+  sumberjaya: 24,
+  cigasong: 15,
   malausma: 17,
   talaga: 30,
   majalengka: 44,
