@@ -73,7 +73,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   palasah: 19,
   dawuan: 19,
   bantarujeg: 19,
-  jatitujuh: 16,
+  jatitujuh: 15,
   kadipaten: 20,
   lemahsugih: 24,
   maja: 25,
@@ -390,11 +390,11 @@ export default function Mitra2027() {
         acc.tidakDitawarkan += it.tidakDitawarkan;
         acc.belum += it.belum;
         acc.ideal += it.ideal;
+        acc.batas += it.batas;
         return acc;
       },
       { total: 0, ditawarkan: 0, tidakDitawarkan: 0, belum: 0, ideal: 0, batas: 0 }
     );
-    totals.batas = Math.round(totals.ideal * 1.1);
     return { list, totals };
   }, [rows]);
 
@@ -463,11 +463,12 @@ export default function Mitra2027() {
       (acc, item) => {
         acc.ideal += item.ideal;
         acc.ditawarkan += item.ditawarkan;
+        acc.batas += item.batas;
         return acc;
       },
-      { ideal: 0, ditawarkan: 0 }
+      { ideal: 0, ditawarkan: 0, batas: 0 }
     );
-    return { ...targetTotals, batas: Math.round(targetTotals.ideal * 1.1) };
+    return targetTotals;
   }, [monitoring.list, filterKec, myKecamatanKeys]);
 
   const filteredRows = useMemo(() => {
