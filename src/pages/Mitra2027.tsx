@@ -55,7 +55,7 @@ const COL = {
 const INVITATION_COLUMNS = [
   "ID Undangan",
   "Nama Lengkap",
-  "Email",
+  "Kecamatan",
   "Formasi Posisi",
   "Status Undangan",
   "Batas Respon",
@@ -291,6 +291,7 @@ export default function Mitra2027() {
   const [monSortKey, setMonSortKey] = useState<MonSortKey>("label");
   const [monSortDir, setMonSortDir] = useState<SortDir>("asc");
   const [invitationSearch, setInvitationSearch] = useState("");
+  const [invitationKecamatanFilter, setInvitationKecamatanFilter] = useState("all");
   const [invitationStatusFilter, setInvitationStatusFilter] = useState("all");
   const [invitationPage, setInvitationPage] = useState(1);
   const [invitationPageSize, setInvitationPageSize] = useState(10);
@@ -635,6 +636,15 @@ export default function Mitra2027() {
   }, [page, safePage]);
 
   const invitationStatusIndex = invitations?.headers.indexOf("Status Undangan") ?? -1;
+  const invitationKecamatanIndex = invitations?.headers.indexOf("Kecamatan") ?? -1;
+  const invitationKecamatanOptions = useMemo(() => {
+    if (!invitations || invitationKecamatanIndex < 0) return [];
+    return Array.from(new Set(invitations.rows
+      .map((row) => (row.values[invitationKecamatanIndex] || "").trim())
+      .filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, "id"));
+  }, [invitations, invitationKecamatanIndex]);
+
   const invitationStatusOptions = useMemo(() => {
     if (!invitations || invitationStatusIndex < 0) return [];
     return Array.from(new Set(invitations.rows
@@ -664,6 +674,10 @@ export default function Mitra2027() {
         ? (row.values[invitationStatusIndex] || "").trim()
         : "";
       if (invitationStatusFilter !== "all" && status !== invitationStatusFilter) return false;
+      const kecamatan = invitationKecamatanIndex >= 0
+        ? (row.values[invitationKecamatanIndex] || "").trim()
+        : "";
+      if (invitationKecamatanFilter !== "all" && kecamatan !== invitationKecamatanFilter) return false;
       if (!query) return true;
 
       const searchValues = INVITATION_COLUMNS
@@ -672,7 +686,14 @@ export default function Mitra2027() {
         .map((index) => row.values[index] || "");
       return searchValues.join(" ").toLocaleLowerCase("id").includes(query);
     });
-  }, [invitations, invitationSearch, invitationStatusFilter, invitationStatusIndex]);
+  }, [
+    invitations,
+    invitationSearch,
+    invitationKecamatanFilter,
+    invitationKecamatanIndex,
+    invitationStatusFilter,
+    invitationStatusIndex,
+  ]);
 
   const invitationTotalPages = Math.max(1, Math.ceil(filteredInvitations.length / invitationPageSize));
   const safeInvitationPage = Math.min(invitationPage, invitationTotalPages);
@@ -690,7 +711,7 @@ export default function Mitra2027() {
 
   useEffect(() => {
     setInvitationPage(1);
-  }, [invitationSearch, invitationStatusFilter, invitationPageSize]);
+  }, [invitationSearch, invitationKecamatanFilter, invitationStatusFilter, invitationPageSize]);
 
   useEffect(() => {
     if (invitationPage !== safeInvitationPage) setInvitationPage(safeInvitationPage);
@@ -1073,10 +1094,21 @@ export default function Mitra2027() {
                       <Input
                         value={invitationSearch}
                         onChange={(event) => setInvitationSearch(event.target.value)}
-                        placeholder="Cari ID, nama, email, posisi, atau status..."
+                        placeholder="Cari ID, nama, kecamatan, posisi, atau status..."
                         className="pl-9"
                       />
                     </div>
+                    <Select value={invitationKecamatanFilter} onValueChange={setInvitationKecamatanFilter}>
+                      <SelectTrigger className="w-full md:w-56">
+                        <SelectValue placeholder="Semua kecamatan" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Semua kecamatan</SelectItem>
+                        {invitationKecamatanOptions.map((kecamatan) => (
+                          <SelectItem key={kecamatan} value={kecamatan}>{kecamatan}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <Select value={invitationStatusFilter} onValueChange={setInvitationStatusFilter}>
                       <SelectTrigger className="w-full md:w-64">
                         <SelectValue placeholder="Semua status undangan" />

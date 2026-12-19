@@ -21,7 +21,7 @@ Autentikasi endpoint dibatasi lima percobaan gagal per username dalam 15 menit. 
 
 ## Tab Undangan
 
-Tab `Undangan` membaca tabel pada sheet `Undangan`, termasuk status, batas respon, waktu keputusan, tujuan pindah, referensi transfer, dan keterangan. Waktu pembaruan ditampilkan dari nilai di sebelah label `Waktu Ekspor` pada ringkasan sheet. Untuk PJ Kecamatan, email kandidat dicocokkan dengan `GABUNG-2026`; nama digunakan untuk membedakan jika email muncul di beberapa kecamatan. Undangan hanya ditampilkan jika kecamatan hasil pencocokan termasuk wilayah yang diizinkan. PPK Satker 3210 dapat melihat seluruh daftar.
+Tab `Undangan` membaca tabel pada sheet `Undangan` berdasarkan nama header, sehingga urutan kolom dapat berubah. Header `Kecamatan` wajib tersedia. Tabel menampilkan No, ID Undangan, Nama Lengkap, Kecamatan, Formasi Posisi, Status Undangan, Batas Respon, dan Waktu Keputusan; tersedia filter kecamatan dan status. Email tetap dibaca untuk otorisasi PJ Kecamatan, tetapi tidak ditampilkan. Waktu pembaruan ditampilkan dari nilai di sebelah label `Waktu Ekspor` pada ringkasan sheet. Untuk PJ Kecamatan, email kandidat dicocokkan dengan `GABUNG-2026`; nama digunakan untuk membedakan jika email muncul di beberapa kecamatan. Undangan hanya ditampilkan jika kecamatan hasil pencocokan termasuk wilayah yang diizinkan. PPK Satker 3210 dapat melihat seluruh daftar.
 
 Setelah mengubah Apps Script untuk menambahkan pembacaan sheet Undangan, buat versi deployment baru dan terapkan pada Web App aktif agar tab menerima data.
 

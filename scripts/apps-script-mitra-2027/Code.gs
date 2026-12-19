@@ -121,6 +121,7 @@ function getMitra2027Invitations_(user, candidateRows) {
     'ID Undangan',
     'Nama Lengkap',
     'Email',
+    'Kecamatan',
     'Formasi Posisi',
     'Status Undangan',
     'Batas Respon',
