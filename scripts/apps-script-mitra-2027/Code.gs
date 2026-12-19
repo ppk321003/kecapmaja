@@ -1,6 +1,7 @@
 const MITRA2027_SPREADSHEET_ID = '15txzji3eK-gxqqP9RPwvaQuEcF9ve4xtkMukfaAAlig';
 const MITRA2027_SHEET_NAME = 'GABUNG-2026';
 const MITRA2027_ELIGIBLE_SHEET_NAME = 'Eligible';
+const MITRA2027_INVITATIONS_SHEET_NAME = 'Undangan';
 const MITRA2027_USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
 const MITRA2027_COLUMN_COUNT = 51;
 const MITRA2027_STATUS_COLUMN = 49;
@@ -53,11 +54,20 @@ function mitra2027Read(request) {
 
   const eligibleNames = getMitra2027EligibleNames_();
   const lastRow = sheet.getLastRow();
+  const values = lastRow > 0
+    ? sheet.getRange(1, 1, lastRow, MITRA2027_COLUMN_COUNT).getDisplayValues()
+    : [];
+  const invitations = getMitra2027Invitations_(user, values.slice(1));
   if (lastRow < 1) {
-    return { headers: [], rows: [], eligibleRowNumbers: [], unmatchedEligible: [] };
+    return {
+      headers: [],
+      rows: [],
+      eligibleRowNumbers: [],
+      unmatchedEligible: [],
+      invitations,
+    };
   }
 
-  const values = sheet.getRange(1, 1, lastRow, MITRA2027_COLUMN_COUNT).getDisplayValues();
   const headers = values[0];
   const rows = [];
   const eligibleRowNumbers = [];
@@ -88,7 +98,90 @@ function mitra2027Read(request) {
       desa: record.displayDesa,
     }));
 
-  return { headers, rows, eligibleRowNumbers, unmatchedEligible };
+  return { headers, rows, eligibleRowNumbers, unmatchedEligible, invitations };
+}
+
+function getMitra2027Invitations_(user, candidateRows) {
+  const sheet = SpreadsheetApp.openById(MITRA2027_SPREADSHEET_ID)
+    .getSheetByName(MITRA2027_INVITATIONS_SHEET_NAME);
+  if (!sheet) throw new Error('Sheet Undangan tidak ditemukan.');
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 1) return { headers: [], rows: [], updatedAt: '' };
+
+  const columnCount = Math.max(sheet.getLastColumn(), 15);
+  const values = sheet.getRange(1, 1, lastRow, columnCount).getDisplayValues();
+  const headerIndex = values.slice(0, 12).findIndex((row) =>
+    row.some((cell) => String(cell || '').trim() === 'ID Undangan'));
+  if (headerIndex < 0) throw new Error('Header tabel tidak ditemukan pada sheet Undangan.');
+
+  const headers = values[headerIndex].map((cell) => String(cell || '').trim());
+  const requiredHeaders = [
+    'No',
+    'ID Undangan',
+    'Nama Lengkap',
+    'Email',
+    'Formasi Posisi',
+    'Status Undangan',
+    'Batas Respon',
+    'Waktu Keputusan',
+    'Tujuan Pindah',
+    'Referensi Transfer',
+    'Keterangan/Alasan',
+  ];
+  if (requiredHeaders.some((header) => !headers.includes(header))) {
+    throw new Error('Struktur kolom sheet Undangan berubah. Periksa kembali header tabel.');
+  }
+
+  const emailIndex = headers.indexOf('Email');
+  const nameIndex = headers.indexOf('Nama Lengkap');
+  const candidatesByEmail = new Map();
+  if (user.allowedKecamatan !== null) {
+    candidateRows.forEach((row) => {
+      const email = normalizeMitra2027Email_(row[21]);
+      const name = normalizeMitra2027Name_(row[0]);
+      if (!email || !name) return;
+
+      if (!candidatesByEmail.has(email)) candidatesByEmail.set(email, []);
+      candidatesByEmail.get(email).push({
+        name,
+        kecamatan: normalizeMitra2027Kecamatan_(row[7]),
+      });
+    });
+  }
+
+  const allowedKecamatan = user.allowedKecamatan === null
+    ? null
+    : new Set(user.allowedKecamatan);
+  const rows = [];
+  for (let index = headerIndex + 1; index < values.length; index += 1) {
+    const row = values[index];
+    if (!row.some((cell) => String(cell || '').trim())) continue;
+
+    if (allowedKecamatan !== null) {
+      const email = normalizeMitra2027Email_(row[emailIndex]);
+      const name = normalizeMitra2027Name_(row[nameIndex]);
+      const emailMatches = candidatesByEmail.get(email) || [];
+      if (!email || !emailMatches.length) continue;
+
+      const locations = new Set(emailMatches.map((candidate) => candidate.kecamatan));
+      const authorizedMatches = locations.size === 1
+        ? emailMatches
+        : emailMatches.filter((candidate) => candidate.name === name);
+      if (!authorizedMatches.length
+        || authorizedMatches.some((candidate) => !allowedKecamatan.has(candidate.kecamatan))) continue;
+    }
+
+    rows.push({ rowNumber: index + 1, values: row });
+  }
+
+  const updatedAtRow = values.slice(0, headerIndex).find((row) =>
+    String(row[0] || '').trim().toLowerCase() === 'waktu ekspor');
+  return {
+    headers,
+    rows,
+    updatedAt: updatedAtRow ? String(updatedAtRow[1] || '').trim() : '',
+  };
 }
 
 function mitra2027Update(request) {

@@ -19,6 +19,12 @@ Mitra 2027 menggunakan Apps Script Web App untuk membaca dan memperbarui Google 
 
 Autentikasi endpoint dibatasi lima percobaan gagal per username dalam 15 menit. Apps Script membatasi data PJ ke kecamatan sesuai role di sheet `user`; PPK Satker 3210 dapat melihat seluruh data. Perubahan status hanya menulis kolom AW:AY pada nomor baris sumber yang dikirim saat data dimuat.
 
+## Tab Undangan
+
+Tab `Undangan` membaca tabel pada sheet `Undangan`, termasuk status, batas respon, waktu keputusan, tujuan pindah, referensi transfer, dan keterangan. Waktu pembaruan ditampilkan dari nilai di sebelah label `Waktu Ekspor` pada ringkasan sheet. Untuk PJ Kecamatan, email kandidat dicocokkan dengan `GABUNG-2026`; nama digunakan untuk membedakan jika email muncul di beberapa kecamatan. Undangan hanya ditampilkan jika kecamatan hasil pencocokan termasuk wilayah yang diizinkan. PPK Satker 3210 dapat melihat seluruh daftar.
+
+Setelah mengubah Apps Script untuk menambahkan pembacaan sheet Undangan, buat versi deployment baru dan terapkan pada Web App aktif agar tab menerima data.
+
 ## Filter eligible
 
 Sheet `GABUNG-2026` berfungsi sebagai sumber detail data. Tab Penawaran Mitra 2027 menampilkan seluruh baris dan memberi label `Eligible` atau `Tidak Eligible`, sehingga PJ dapat meninjau serta mengoreksi status penawaran lama.

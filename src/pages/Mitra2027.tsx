@@ -52,6 +52,19 @@ const COL = {
   posisiBaru: colIdx("AY"),
 };
 
+const INVITATION_COLUMNS = [
+  "ID Undangan",
+  "Nama Lengkap",
+  "Email",
+  "Formasi Posisi",
+  "Status Undangan",
+  "Batas Respon",
+  "Waktu Keputusan",
+  "Tujuan Pindah",
+  "Referensi Transfer",
+  "Keterangan/Alasan",
+] as const;
+
 const AKSI_OPTIONS = [
   { value: "belum", label: "Belum" },
   { value: "Ditawarkan", label: "Ditawarkan" },
@@ -161,6 +174,11 @@ interface Mitra2027ReadResult {
   headers: string[];
   rows: Array<{ rowNumber: number; values: string[] }>;
   eligibleRowNumbers?: number[];
+  invitations?: {
+    headers: string[];
+    rows: Array<{ rowNumber: number; values: string[] }>;
+    updatedAt: string;
+  };
   unmatchedEligible?: Array<{
     rowNumber: number;
     name: string;
@@ -179,26 +197,44 @@ interface Mitra2027UpdateResult {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isMitra2027ReadResult = (value: unknown): value is Mitra2027ReadResult => {
-  if (!isRecord(value) || !Array.isArray(value.headers) || !Array.isArray(value.rows)) return false;
-  if (value.eligibleRowNumbers !== undefined && !Array.isArray(value.eligibleRowNumbers)) return false;
-  if (value.unmatchedEligible !== undefined && !Array.isArray(value.unmatchedEligible)) return false;
-  return value.headers.every((header) => typeof header === "string")
-    && (value.eligibleRowNumbers === undefined
-      || value.eligibleRowNumbers.every((rowNumber) => typeof rowNumber === "number"
-        && Number.isInteger(rowNumber)))
-    && (value.unmatchedEligible === undefined
-      || value.unmatchedEligible.every((record) => isRecord(record)
-        && typeof record.rowNumber === "number"
-        && Number.isInteger(record.rowNumber)
-        && typeof record.name === "string"
-        && typeof record.kecamatan === "string"
-        && typeof record.desa === "string"))
-    && value.rows.every((row) => isRecord(row)
+const isMitra2027InvitationData = (value: unknown): value is NonNullable<Mitra2027ReadResult["invitations"]> => {
+  if (!isRecord(value)) return false;
+  const { headers, rows, updatedAt } = value;
+  return Array.isArray(headers)
+    && headers.every((header: unknown) => typeof header === "string")
+    && Array.isArray(rows)
+    && rows.every((row: unknown) => isRecord(row)
       && typeof row.rowNumber === "number"
       && Number.isInteger(row.rowNumber)
       && Array.isArray(row.values)
-      && row.values.every((cell) => typeof cell === "string"));
+      && row.values.every((cell: unknown) => typeof cell === "string"))
+    && typeof updatedAt === "string";
+};
+
+const isMitra2027ReadResult = (value: unknown): value is Mitra2027ReadResult => {
+  if (!isRecord(value)) return false;
+  const { headers, rows, eligibleRowNumbers, unmatchedEligible, invitations } = value;
+  return Array.isArray(headers)
+    && headers.every((header: unknown) => typeof header === "string")
+    && Array.isArray(rows)
+    && rows.every((row: unknown) => isRecord(row)
+      && typeof row.rowNumber === "number"
+      && Number.isInteger(row.rowNumber)
+      && Array.isArray(row.values)
+      && row.values.every((cell: unknown) => typeof cell === "string"))
+    && (eligibleRowNumbers === undefined
+      || (Array.isArray(eligibleRowNumbers)
+        && eligibleRowNumbers.every((rowNumber: unknown) => typeof rowNumber === "number"
+          && Number.isInteger(rowNumber))))
+    && (unmatchedEligible === undefined
+      || (Array.isArray(unmatchedEligible)
+        && unmatchedEligible.every((record: unknown) => isRecord(record)
+          && typeof record.rowNumber === "number"
+          && Number.isInteger(record.rowNumber)
+          && typeof record.name === "string"
+          && typeof record.kecamatan === "string"
+          && typeof record.desa === "string")))
+    && (invitations === undefined || isMitra2027InvitationData(invitations));
 };
 
 const isMitra2027UpdateResult = (value: unknown): value is Mitra2027UpdateResult =>
@@ -232,6 +268,7 @@ export default function Mitra2027() {
   const { user } = useAuth();
   const bridgeRef = useRef<ReturnType<typeof createMitra2027AppsScriptBridge> | null>(null);
   const [rows, setRows] = useState<RowWithMeta[]>([]);
+  const [invitations, setInvitations] = useState<NonNullable<Mitra2027ReadResult["invitations"]> | null>(null);
   const [unmatchedEligible, setUnmatchedEligible] = useState<NonNullable<Mitra2027ReadResult["unmatchedEligible"]>>([]);
   const [headers, setHeaders] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -256,6 +293,10 @@ export default function Mitra2027() {
   } | null>(null);
   const [monSortKey, setMonSortKey] = useState<MonSortKey>("label");
   const [monSortDir, setMonSortDir] = useState<SortDir>("asc");
+  const [invitationSearch, setInvitationSearch] = useState("");
+  const [invitationStatusFilter, setInvitationStatusFilter] = useState("all");
+  const [invitationPage, setInvitationPage] = useState(1);
+  const [invitationPageSize, setInvitationPageSize] = useState(10);
 
   const userRole = user?.role || "";
   const canEditAny = useMemo(() => {
@@ -275,6 +316,7 @@ export default function Mitra2027() {
       if (!isMitra2027ReadResult(data)) {
         throw new Error("Apps Script mengembalikan format data Mitra 2027 yang tidak valid.");
       }
+      setInvitations(data.invitations || null);
       if (data.headers.length === 0) {
         setHeaders([]);
         setRows([]);
@@ -595,6 +637,55 @@ export default function Mitra2027() {
     if (page !== safePage) setPage(safePage);
   }, [page, safePage]);
 
+  const invitationStatusIndex = invitations?.headers.indexOf("Status Undangan") ?? -1;
+  const invitationStatusOptions = useMemo(() => {
+    if (!invitations || invitationStatusIndex < 0) return [];
+    return Array.from(new Set(invitations.rows
+      .map((row) => (row.values[invitationStatusIndex] || "").trim())
+      .filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, "id"));
+  }, [invitations, invitationStatusIndex]);
+
+  const filteredInvitations = useMemo(() => {
+    if (!invitations) return [];
+    const query = invitationSearch.trim().toLocaleLowerCase("id");
+    return invitations.rows.filter((row) => {
+      const status = invitationStatusIndex >= 0
+        ? (row.values[invitationStatusIndex] || "").trim()
+        : "";
+      if (invitationStatusFilter !== "all" && status !== invitationStatusFilter) return false;
+      if (!query) return true;
+
+      const searchValues = INVITATION_COLUMNS
+        .map((header) => invitations.headers.indexOf(header))
+        .filter((index) => index >= 0)
+        .map((index) => row.values[index] || "");
+      return searchValues.join(" ").toLocaleLowerCase("id").includes(query);
+    });
+  }, [invitations, invitationSearch, invitationStatusFilter, invitationStatusIndex]);
+
+  const invitationTotalPages = Math.max(1, Math.ceil(filteredInvitations.length / invitationPageSize));
+  const safeInvitationPage = Math.min(invitationPage, invitationTotalPages);
+  const invitationPageStart = filteredInvitations.length === 0
+    ? 0
+    : (safeInvitationPage - 1) * invitationPageSize + 1;
+  const invitationPageEnd = Math.min(filteredInvitations.length, safeInvitationPage * invitationPageSize);
+  const pagedInvitations = useMemo(
+    () => filteredInvitations.slice(
+      (safeInvitationPage - 1) * invitationPageSize,
+      safeInvitationPage * invitationPageSize,
+    ),
+    [filteredInvitations, safeInvitationPage, invitationPageSize],
+  );
+
+  useEffect(() => {
+    setInvitationPage(1);
+  }, [invitationSearch, invitationStatusFilter, invitationPageSize]);
+
+  useEffect(() => {
+    if (invitationPage !== safeInvitationPage) setInvitationPage(safeInvitationPage);
+  }, [invitationPage, safeInvitationPage]);
+
   const updateAksiPJ = async (
     row: RowWithMeta,
     newValue: "belum" | "Ditawarkan" | "Tidak Ditawarkan",
@@ -741,6 +832,7 @@ export default function Mitra2027() {
         <TabsList>
           <TabsTrigger value="penawaran">Penawaran</TabsTrigger>
           <TabsTrigger value="monitoring">Monitoring</TabsTrigger>
+          <TabsTrigger value="undangan">Undangan</TabsTrigger>
         </TabsList>
 
         <TabsContent value="monitoring" className="space-y-4">
@@ -921,6 +1013,166 @@ export default function Mitra2027() {
                   </TableBody>
                 </Table>
               </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="undangan" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Daftar Undangan</CardTitle>
+              <CardDescription>
+                Riwayat undangan dibaca dari sheet Undangan. Data PJ Kecamatan dibatasi ke wilayahnya
+                berdasarkan email kandidat di GABUNG-2026; nama membantu jika email cocok di beberapa kecamatan.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {!invitations ? (
+                <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                  Data Undangan belum tersedia dari Apps Script. Terapkan deployment Apps Script terbaru
+                  untuk membaca sheet Undangan.
+                </div>
+              ) : (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border bg-slate-50 p-3">
+                      <div className="text-xs text-slate-500">Undangan terlihat</div>
+                      <div className="text-xl font-semibold tabular-nums">{invitations.rows.length}</div>
+                    </div>
+                    <div className="rounded-lg border bg-slate-50 p-3">
+                      <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                        <Clock className="h-3.5 w-3.5" /> Waktu pembaruan sheet
+                      </div>
+                      <div className="mt-1 text-sm font-semibold">
+                        {invitations.updatedAt || "Tidak tercantum di sheet"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-3 md:flex-row">
+                    <div className="relative flex-1">
+                      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <Input
+                        value={invitationSearch}
+                        onChange={(event) => setInvitationSearch(event.target.value)}
+                        placeholder="Cari ID, nama, email, posisi, atau status..."
+                        className="pl-9"
+                      />
+                    </div>
+                    <Select value={invitationStatusFilter} onValueChange={setInvitationStatusFilter}>
+                      <SelectTrigger className="w-full md:w-64">
+                        <SelectValue placeholder="Semua status undangan" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Semua status undangan</SelectItem>
+                        {invitationStatusOptions.map((status) => (
+                          <SelectItem key={status} value={status}>{status}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex flex-col gap-2 text-sm text-slate-600 md:flex-row md:items-center md:justify-between">
+                    <div>
+                      Menampilkan <strong>{invitationPageStart}-{invitationPageEnd}</strong> dari{" "}
+                      <strong>{filteredInvitations.length}</strong> undangan
+                      {filteredInvitations.length !== invitations.rows.length
+                        && <> (difilter dari <strong>{invitations.rows.length}</strong> total)</>}.
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span>Baris per halaman:</span>
+                      <Select
+                        value={String(invitationPageSize)}
+                        onValueChange={(value) => setInvitationPageSize(Number(value))}
+                      >
+                        <SelectTrigger className="h-8 w-[80px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="10">10</SelectItem>
+                          <SelectItem value="20">20</SelectItem>
+                          <SelectItem value="50">50</SelectItem>
+                          <SelectItem value="100">100</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="border-b border-slate-200 bg-slate-100 hover:bg-slate-100">
+                          <TableHead className="whitespace-nowrap px-4 py-3 text-center font-semibold text-slate-700">No</TableHead>
+                          {INVITATION_COLUMNS.map((column) => (
+                            <TableHead key={column} className="whitespace-nowrap px-4 py-3 font-semibold text-slate-700">
+                              {column}
+                            </TableHead>
+                          ))}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {loading ? (
+                          <TableRow>
+                            <TableCell colSpan={INVITATION_COLUMNS.length + 1} className="py-10 text-center text-slate-500">
+                              Memuat data undangan...
+                            </TableCell>
+                          </TableRow>
+                        ) : pagedInvitations.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={INVITATION_COLUMNS.length + 1} className="py-10 text-center text-slate-500">
+                              Tidak ada data undangan yang sesuai.
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          pagedInvitations.map((row) => {
+                            return (
+                              <TableRow key={row.rowNumber} className="align-top">
+                                <TableCell className="px-4 py-3 text-center tabular-nums">
+                                  {row.values[invitations.headers.indexOf("No")] || "-"}
+                                </TableCell>
+                                {INVITATION_COLUMNS.map((column) => {
+                                  const value = row.values[invitations.headers.indexOf(column)] || "";
+                                  return (
+                                    <TableCell key={column} className="max-w-[280px] px-4 py-3">
+                                      {column === "Status Undangan" && value
+                                        ? <Badge variant="outline" className="whitespace-nowrap">{value}</Badge>
+                                        : <span className="whitespace-pre-wrap">{value || "-"}</span>}
+                                    </TableCell>
+                                  );
+                                })}
+                              </TableRow>
+                            );
+                          })
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                    <div className="text-sm text-slate-600">
+                      Halaman <strong>{safeInvitationPage}</strong> dari <strong>{invitationTotalPages}</strong>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setInvitationPage((current) => Math.max(1, current - 1))}
+                        disabled={safeInvitationPage <= 1 || loading}
+                      >
+                        <ChevronLeft className="mr-1 h-4 w-4" /> Sebelumnya
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setInvitationPage((current) => Math.min(invitationTotalPages, current + 1))}
+                        disabled={safeInvitationPage >= invitationTotalPages || loading}
+                      >
+                        Berikutnya <ChevronRight className="ml-1 h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
