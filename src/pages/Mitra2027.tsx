@@ -96,6 +96,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
 
 const IDEAL_LIMIT_BY_KECAMATAN: Record<string, number> = {
   jatitujuh: 17,
+  cigasong: 16,
 };
 
 const getIdealTarget = (kecamatan: string): number =>
