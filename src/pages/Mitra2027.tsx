@@ -60,9 +60,6 @@ const INVITATION_COLUMNS = [
   "Status Undangan",
   "Batas Respon",
   "Waktu Keputusan",
-  "Tujuan Pindah",
-  "Referensi Transfer",
-  "Keterangan/Alasan",
 ] as const;
 
 const AKSI_OPTIONS = [
@@ -646,6 +643,19 @@ export default function Mitra2027() {
       .sort((a, b) => a.localeCompare(b, "id"));
   }, [invitations, invitationStatusIndex]);
 
+  const invitationStatusCounts = useMemo(() => {
+    if (!invitations || invitationStatusIndex < 0) return { accepted: 0, pending: 0 };
+    return invitations.rows.reduce(
+      (counts, row) => {
+        const status = (row.values[invitationStatusIndex] || "").trim().toLocaleUpperCase("id");
+        if (status === "DITERIMA (LOLOS)") counts.accepted += 1;
+        if (status === "MENUNGGU RESPON") counts.pending += 1;
+        return counts;
+      },
+      { accepted: 0, pending: 0 },
+    );
+  }, [invitations, invitationStatusIndex]);
+
   const filteredInvitations = useMemo(() => {
     if (!invitations) return [];
     const query = invitationSearch.trim().toLocaleLowerCase("id");
@@ -1036,8 +1046,16 @@ export default function Mitra2027() {
                 <>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="rounded-lg border bg-slate-50 p-3">
-                      <div className="text-xs text-slate-500">Undangan terlihat</div>
+                      <div className="text-xs text-slate-500">Undangan diberikan</div>
                       <div className="text-xl font-semibold tabular-nums">{invitations.rows.length}</div>
+                    </div>
+                    <div className="rounded-lg border bg-slate-50 p-3">
+                      <div className="text-xs text-slate-500">Undangan diterima</div>
+                      <div className="text-xl font-semibold tabular-nums">{invitationStatusCounts.accepted}</div>
+                    </div>
+                    <div className="rounded-lg border bg-slate-50 p-3">
+                      <div className="text-xs text-slate-500">Undangan menunggu</div>
+                      <div className="text-xl font-semibold tabular-nums">{invitationStatusCounts.pending}</div>
                     </div>
                     <div className="rounded-lg border bg-slate-50 p-3">
                       <div className="flex items-center gap-1.5 text-xs text-slate-500">
