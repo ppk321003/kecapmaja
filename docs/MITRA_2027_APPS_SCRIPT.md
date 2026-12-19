@@ -18,3 +18,13 @@ Mitra 2027 menggunakan Apps Script Web App untuk membaca dan memperbarui Google 
 6. Setelah mengubah `Code.gs` atau `Bridge.html`, buat versi deployment baru dan terapkan ke deployment Web App aktif. Menyimpan project saja tidak memperbarui versi yang sedang berjalan.
 
 Autentikasi endpoint dibatasi lima percobaan gagal per username dalam 15 menit. Apps Script membatasi data PJ ke kecamatan sesuai role di sheet `user`; PPK Satker 3210 dapat melihat seluruh data. Perubahan status hanya menulis kolom AW:AY pada nomor baris sumber yang dikirim saat data dimuat.
+
+## Filter eligible
+
+Sheet `GABUNG-2026` berfungsi sebagai sumber detail data. Tab Penawaran Mitra 2027 menampilkan seluruh baris dan memberi label `Eligible` atau `Tidak Eligible`, sehingga PJ dapat meninjau serta mengoreksi status penawaran lama.
+
+- Kecocokan utama memakai email (kolom V di `GABUNG-2026` dan kolom J di `Eligible`), setelah spasi tepi dihapus dan huruf diseragamkan.
+- Jika email tidak cocok, fallback memakai nama lengkap, kecamatan, dan desa.
+- Kode administrasi di depan nama desa, misalnya `(013)`, diabaikan saat fallback lokasi.
+- Baris Eligible yang belum cocok dengan data GABUNG-2026 ditampilkan terpisah sebagai `Perlu cek manual`, beserta nama, lokasi, dan nomor baris Eligible; baris tersebut tidak otomatis dianggap eligible.
+- Proses validasi dilakukan di Apps Script pada saat menyimpan status `Ditawarkan`, sehingga daftar Eligible tetap menjadi allowlist meskipun browser dipanggil langsung.

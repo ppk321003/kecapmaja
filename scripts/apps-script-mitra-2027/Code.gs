@@ -1,5 +1,6 @@
 const MITRA2027_SPREADSHEET_ID = '15txzji3eK-gxqqP9RPwvaQuEcF9ve4xtkMukfaAAlig';
 const MITRA2027_SHEET_NAME = 'GABUNG-2026';
+const MITRA2027_ELIGIBLE_SHEET_NAME = 'Eligible';
 const MITRA2027_USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
 const MITRA2027_COLUMN_COUNT = 51;
 const MITRA2027_STATUS_COLUMN = 49;
@@ -50,12 +51,17 @@ function mitra2027Read(request) {
     .getSheetByName(MITRA2027_SHEET_NAME);
   if (!sheet) throw new Error('Sheet GABUNG-2026 tidak ditemukan.');
 
+  const eligibleNames = getMitra2027EligibleNames_();
   const lastRow = sheet.getLastRow();
-  if (lastRow < 1) return { headers: [], rows: [] };
+  if (lastRow < 1) {
+    return { headers: [], rows: [], eligibleRowNumbers: [], unmatchedEligible: [] };
+  }
 
   const values = sheet.getRange(1, 1, lastRow, MITRA2027_COLUMN_COUNT).getDisplayValues();
   const headers = values[0];
   const rows = [];
+  const eligibleRowNumbers = [];
+  const matchedEligibleRowNumbers = new Set();
 
   for (let index = 1; index < values.length; index += 1) {
     const row = values[index];
@@ -63,10 +69,26 @@ function mitra2027Read(request) {
       && !user.allowedKecamatan.includes(normalizeMitra2027Kecamatan_(row[7]))) {
       continue;
     }
+    const matchedEligibleRecords = getMitra2027EligibleMatches_(row, eligibleNames);
+    if (matchedEligibleRecords.length > 0) {
+      eligibleRowNumbers.push(index + 1);
+      matchedEligibleRecords.forEach((record) => matchedEligibleRowNumbers.add(record.rowNumber));
+    }
     rows.push({ rowNumber: index + 1, values: row });
   }
 
-  return { headers, rows };
+  const unmatchedEligible = eligibleNames.records
+    .filter((record) => !matchedEligibleRowNumbers.has(record.rowNumber)
+      && (user.allowedKecamatan === null
+        || user.allowedKecamatan.includes(record.kecamatan)))
+    .map((record) => ({
+      rowNumber: record.rowNumber,
+      name: record.displayName,
+      kecamatan: record.displayKecamatan,
+      desa: record.displayDesa,
+    }));
+
+  return { headers, rows, eligibleRowNumbers, unmatchedEligible };
 }
 
 function mitra2027Update(request) {
@@ -100,6 +122,12 @@ function mitra2027Update(request) {
       throw new Error('Anda tidak memiliki kewenangan mengubah data kecamatan ini.');
     }
 
+    const rowValues = sheet.getRange(rowNumber, 1, 1, MITRA2027_COLUMN_COUNT).getDisplayValues()[0];
+    const eligibleNames = getMitra2027EligibleNames_();
+    if (status === 'Ditawarkan' && !isMitra2027EligibleRow_(rowValues, eligibleNames)) {
+      throw new Error('Mitra tidak termasuk dalam daftar Eligible.');
+    }
+
     const waktuAksi = status
       ? `${user.role} - ${Utilities.formatDate(new Date(), 'Asia/Jakarta', 'HH:mm; dd/MM/yyyy')} WIB`
       : '';
@@ -111,6 +139,91 @@ function mitra2027Update(request) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function getMitra2027EligibleNames_() {
+  const sheet = SpreadsheetApp.openById(MITRA2027_SPREADSHEET_ID)
+    .getSheetByName(MITRA2027_ELIGIBLE_SHEET_NAME);
+  if (!sheet) throw new Error('Sheet Eligible tidak ditemukan.');
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return { names: {}, emails: {}, locations: {}, records: [] };
+
+  const values = sheet.getRange(2, 1, lastRow - 1, 16).getDisplayValues();
+  const names = {};
+  const emails = {};
+  const locations = {};
+  const records = [];
+
+  values.forEach((row, index) => {
+    const name = normalizeMitra2027Name_(row[2]);
+    if (!name) return;
+
+    const email = normalizeMitra2027Email_(row[9]);
+    const kecamatan = normalizeMitra2027Kecamatan_(row[6]);
+    const desa = normalizeMitra2027Desa_(row[7]);
+    const record = {
+      rowNumber: index + 2,
+      name,
+      email,
+      kecamatan,
+      desa,
+      displayName: String(row[2] || '').trim(),
+      displayKecamatan: String(row[6] || '').trim(),
+      displayDesa: String(row[7] || '').trim(),
+    };
+    records.push(record);
+    names[name] = true;
+    if (email) {
+      if (!emails[email]) emails[email] = [];
+      emails[email].push(record);
+    }
+
+    if (kecamatan && desa) {
+      const key = `${name}|${kecamatan}|${desa}`;
+      if (!locations[key]) locations[key] = [];
+      locations[key].push(record);
+    }
+  });
+
+  return { names, emails, locations, records };
+}
+
+function getMitra2027EligibleMatches_(row, eligible) {
+  const email = normalizeMitra2027Email_(row[21]);
+  if (email && eligible.emails[email]) return eligible.emails[email];
+
+  const name = normalizeMitra2027Name_(row[0]);
+  if (!name || !eligible.names[name]) return [];
+
+  const kecamatan = normalizeMitra2027Kecamatan_(row[7]);
+  const desa = normalizeMitra2027Desa_(row[8]);
+  return kecamatan && desa
+    ? eligible.locations[`${name}|${kecamatan}|${desa}`] || []
+    : [];
+}
+
+function isMitra2027EligibleRow_(row, eligible) {
+  return getMitra2027EligibleMatches_(row, eligible).length > 0;
+}
+
+function normalizeMitra2027Name_(value) {
+  return normalizeMitra2027Text_(value).replace(/\s+/g, ' ').toUpperCase();
+}
+
+function normalizeMitra2027Email_(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function normalizeMitra2027Text_(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeMitra2027Desa_(value) {
+  return normalizeMitra2027Text_(value).replace(/^\(\d+\)\s*/, '');
 }
 
 function requireMitra2027User_(request) {

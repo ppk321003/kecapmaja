@@ -25,7 +25,7 @@ const WhatsAppIcon = ({ className = "h-4 w-4" }: { className?: string }) => (
 );
 
 type Row = string[];
-type RowWithMeta = Row & { __sheetRowNum: number };
+type RowWithMeta = Row & { __sheetRowNum: number; __eligible: boolean };
 
 const APPS_SCRIPT_URL = String(import.meta.env.VITE_MITRA_2027_APPS_SCRIPT_URL || "").trim();
 
@@ -160,6 +160,13 @@ type MonSortKey = "label" | "total" | "ditawarkan" | "tidakDitawarkan" | "belum"
 interface Mitra2027ReadResult {
   headers: string[];
   rows: Array<{ rowNumber: number; values: string[] }>;
+  eligibleRowNumbers?: number[];
+  unmatchedEligible?: Array<{
+    rowNumber: number;
+    name: string;
+    kecamatan: string;
+    desa: string;
+  }>;
 }
 
 interface Mitra2027UpdateResult {
@@ -174,7 +181,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isMitra2027ReadResult = (value: unknown): value is Mitra2027ReadResult => {
   if (!isRecord(value) || !Array.isArray(value.headers) || !Array.isArray(value.rows)) return false;
+  if (value.eligibleRowNumbers !== undefined && !Array.isArray(value.eligibleRowNumbers)) return false;
+  if (value.unmatchedEligible !== undefined && !Array.isArray(value.unmatchedEligible)) return false;
   return value.headers.every((header) => typeof header === "string")
+    && (value.eligibleRowNumbers === undefined
+      || value.eligibleRowNumbers.every((rowNumber) => typeof rowNumber === "number"
+        && Number.isInteger(rowNumber)))
+    && (value.unmatchedEligible === undefined
+      || value.unmatchedEligible.every((record) => isRecord(record)
+        && typeof record.rowNumber === "number"
+        && Number.isInteger(record.rowNumber)
+        && typeof record.name === "string"
+        && typeof record.kecamatan === "string"
+        && typeof record.desa === "string"))
     && value.rows.every((row) => isRecord(row)
       && typeof row.rowNumber === "number"
       && Number.isInteger(row.rowNumber)
@@ -213,12 +232,14 @@ export default function Mitra2027() {
   const { user } = useAuth();
   const bridgeRef = useRef<ReturnType<typeof createMitra2027AppsScriptBridge> | null>(null);
   const [rows, setRows] = useState<RowWithMeta[]>([]);
+  const [unmatchedEligible, setUnmatchedEligible] = useState<NonNullable<Mitra2027ReadResult["unmatchedEligible"]>>([]);
   const [headers, setHeaders] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [filterKec, setFilterKec] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [filterEligible, setFilterEligible] = useState<"all" | "eligible" | "notEligible">("all");
   const [filterPendidikan, setFilterPendidikan] = useState<string>("all");
   const [detailRow, setDetailRow] = useState<RowWithMeta | null>(null);
   const [savingRow, setSavingRow] = useState<number | null>(null);
@@ -257,16 +278,22 @@ export default function Mitra2027() {
       if (data.headers.length === 0) {
         setHeaders([]);
         setRows([]);
+        setUnmatchedEligible(data.unmatchedEligible || []);
         return;
       }
       const hdr = data.headers.map((h) => String(h ?? ""));
+      const eligibleRowNumbers = data.eligibleRowNumbers
+        ? new Set(data.eligibleRowNumbers)
+        : null;
       const dataRows = data.rows.map(({ rowNumber, values }) => {
         const arr = values.map((c) => String(c ?? "")) as RowWithMeta;
         arr.__sheetRowNum = rowNumber;
+        arr.__eligible = eligibleRowNumbers ? eligibleRowNumbers.has(rowNumber) : true;
         return arr as RowWithMeta;
       });
       setHeaders(hdr);
       setRows(dataRows);
+      setUnmatchedEligible(data.unmatchedEligible || []);
     } catch (e: unknown) {
       console.error("Gagal memuat data Mitra 2027:", e);
       setError(e instanceof Error ? e.message : "Gagal memuat data dari Google Sheets.");
@@ -368,6 +395,7 @@ export default function Mitra2027() {
       }
     >();
     for (const r of rows) {
+      if (!r.__eligible) continue;
       const rawKec = (r[COL.alamatKecamatan] || "").trim();
       const key = normalizeKey(rawKec) || "(tanpa kecamatan)";
       const label = normalizeKecamatanName(rawKec) || "(Tanpa Kecamatan)";
@@ -497,6 +525,8 @@ export default function Mitra2027() {
 
       const pendidikan = (r[COL.pendidikan] || "").trim();
       if (filterPendidikan !== "all" && pendidikan !== filterPendidikan) return false;
+      if (filterEligible === "eligible" && !r.__eligible) return false;
+      if (filterEligible === "notEligible" && r.__eligible) return false;
 
       if (!q) return true;
       const hay = [
@@ -546,11 +576,11 @@ export default function Mitra2027() {
       if (va > vb) return 1 * dir;
       return 0;
     });
-  }, [rows, search, filterKec, filterStatus, filterPendidikan, myKecamatanKeys, sortKey, sortDir]);
+  }, [rows, search, filterKec, filterStatus, filterPendidikan, filterEligible, myKecamatanKeys, sortKey, sortDir]);
 
   useEffect(() => {
     setPage(1);
-  }, [search, filterKec, filterStatus, filterPendidikan, pageSize, sortKey, sortDir]);
+  }, [search, filterKec, filterStatus, filterPendidikan, filterEligible, pageSize, sortKey, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -573,6 +603,10 @@ export default function Mitra2027() {
     const kecRaw = row[COL.alamatKecamatan] || "";
     if (!canUserEditKecamatan(userRole, kecRaw)) {
       window.alert("Anda tidak memiliki kewenangan mengubah data kecamatan ini.");
+      return;
+    }
+    if (newValue === "Ditawarkan" && !row.__eligible) {
+      window.alert("Mitra ini tidak termasuk dalam daftar Eligible dan tidak dapat ditawarkan.");
       return;
     }
     const sheetRow = row.__sheetRowNum;
@@ -902,6 +936,30 @@ export default function Mitra2027() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {unmatchedEligible.length > 0 && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="border-amber-400 bg-amber-100 text-amber-900">
+                      Perlu cek manual: {unmatchedEligible.length}
+                    </Badge>
+                    <span className="text-sm">
+                      Nama di sheet Eligible belum cocok dengan baris GABUNG-2026 dan tidak otomatis dianggap eligible.
+                    </span>
+                  </div>
+                  <details className="mt-3 text-sm">
+                    <summary className="cursor-pointer font-medium">Tampilkan daftar nama dan lokasi</summary>
+                    <ul className="mt-2 max-h-60 space-y-1 overflow-y-auto">
+                      {unmatchedEligible.map((record) => (
+                        <li key={record.rowNumber} className="flex flex-wrap gap-x-2">
+                          <span className="font-medium">{record.name || "(Nama kosong)"}</span>
+                          <span>{formatAlamat(record.kecamatan, record.desa) || "(Lokasi kosong)"}</span>
+                          <span className="text-amber-800">Baris Eligible {record.rowNumber}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </div>
+              )}
               {penawaranTarget.ideal > 0 && (
                 (() => {
                   const offered = penawaranTarget.ditawarkan;
@@ -1016,6 +1074,16 @@ export default function Mitra2027() {
                       ))}
                     </SelectContent>
                   </Select>
+                  <Select value={filterEligible} onValueChange={(value) => setFilterEligible(value as "all" | "eligible" | "notEligible")}>
+                    <SelectTrigger className="w-full md:w-48">
+                      <SelectValue placeholder="Semua Eligible" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Semua Eligible</SelectItem>
+                      <SelectItem value="eligible">Eligible</SelectItem>
+                      <SelectItem value="notEligible">Tidak Eligible</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-slate-600">Filter cepat:</span>
@@ -1118,7 +1186,18 @@ export default function Mitra2027() {
                             <TableCell className="text-center text-slate-600 font-medium">{pageStart + idx}</TableCell>
                             <TableCell className="py-3">
                               <div className="leading-snug">
-                                <div className="font-medium text-slate-900">{r[COL.nama] || "-"}</div>
+                                <div className="flex items-center gap-2">
+                                  <div className="font-medium text-slate-900">{r[COL.nama] || "-"}</div>
+                                  {r.__eligible ? (
+                                    <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-700">
+                                      Eligible
+                                    </Badge>
+                                  ) : (
+                                    <Badge variant="outline" className="border-slate-300 bg-slate-100 text-slate-600">
+                                      Tidak Eligible
+                                    </Badge>
+                                  )}
+                                </div>
                                 <div className="text-xs text-slate-500 mt-0.5">{(r[COL.sobatId] || "").trim() || "-"}</div>
                               </div>
                             </TableCell>
