@@ -21,6 +21,8 @@ export interface ReadSheetOptions {
   unformatted?: boolean;
   /** Matikan fallback ke Supabase bila pembacaan langsung gagal */
   noFallback?: boolean;
+  /** Sertakan label kolom dari header Google Visualization pada hasil langsung */
+  includeGvizHeaders?: boolean;
   /** Dahulukan Sheets API melalui Supabase untuk metadata/header yang tidak tersedia di gviz */
   preferSupabase?: boolean;
   /** Sesi bertanda tangan Apps Script untuk spreadsheet Sitatan yang dibatasi aksesnya */
@@ -99,10 +101,14 @@ const trimTrailingEmptyRows = (rows: string[][]): string[][] => {
 };
 
 async function readViaGviz(options: ReadSheetOptions): Promise<string[][]> {
-  const { spreadsheetId, range, unformatted = false } = options;
+  const { spreadsheetId, range, unformatted = false, includeGvizHeaders = false } = options;
   const { sheetName, startCol, endCol, startRow, endRow } = parseRange(range);
 
-  const params = new URLSearchParams({ tqx: 'out:json', headers: '0', tq: 'select *' });
+  const params = new URLSearchParams({
+    tqx: 'out:json',
+    headers: includeGvizHeaders ? '1' : '0',
+    tq: 'select *',
+  });
   if (sheetName) params.set('sheet', sheetName);
 
   const url = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?${params.toString()}`;
@@ -128,6 +134,11 @@ async function readViaGviz(options: ReadSheetOptions): Promise<string[][]> {
     for (let i = 0; i < colCount; i += 1) out.push(cellToString(cells[i], unformatted));
     return out;
   });
+  if (includeGvizHeaders) {
+    rows.unshift(
+      (parsed?.table?.cols ?? []).map((column: { label?: string }) => column.label || ''),
+    );
+  }
 
   if (startRow || endRow) {
     const from = startRow ? startRow - 1 : 0;

@@ -222,47 +222,16 @@ export default function AkiToBendahara() {
   const fetchDataFromSheets = async () => {
     try {
       setIsLoading(true);
-      console.log('🔄 Memulai fetch data dari Google Sheets...');
-
-      // Coba beberapa range yang mungkin
-      const rangesToTry = [
-        "All-In!A:ZZ",     // Range spesifik worksheet All-In
-        "A:Z",             // Range umum worksheet pertama
-        "Sheet1!A:ZZ",     // Range worksheet Sheet1
-        "All-In"           // Nama worksheet saja
-      ];
-      let sheetData = null;
-      let error = null;
-
-      // Coba setiap range sampai berhasil (dibaca langsung dari Google Sheets)
-      for (const range of rangesToTry) {
-        console.log(`🔍 Mencoba range: ${range}`);
-        try {
-          const result = await readSheetValues({
-            spreadsheetId: dynamicSheetId,
-            range,
-            preferSupabase: true,
-          });
-          if (result.values) {
-            sheetData = result;
-            console.log(`✅ Berhasil dengan range: ${range}`);
-            break;
-          }
-        } catch (err) {
-          error = err;
-          console.log(`❌ Gagal dengan range: ${range}`, err);
-        }
-      }
-      if (!sheetData) {
-        throw error || new Error('Tidak ada data ditemukan di spreadsheet dengan range yang dicoba');
-      }
-      const rows = sheetData.values || [];
-      console.log('📊 Data mentah dari Google Sheets:', rows);
+      const { values: rows } = await readSheetValues({
+        spreadsheetId: dynamicSheetId,
+        range: "All-In!A:ZZ",
+        noFallback: true,
+        includeGvizHeaders: true,
+      });
       if (rows.length === 0) {
         throw new Error('Tidak ada data ditemukan di spreadsheet');
       }
 
-      // Debug: Tampilkan headers untuk memastikan struktur
       console.log('📋 Headers:', rows[0]);
       console.log('📈 Jumlah baris data:', rows.length - 1);
 
@@ -272,8 +241,6 @@ export default function AkiToBendahara() {
       const processedData: DataRow[] = dataRows
         .filter((row: any[]) => row && row.length > 0) // Filter baris kosong
         .map((row: any[], index: number) => {
-          console.log(`📝 Processing row ${index}:`, row);
-
           // Cari index kolom secara dinamis berdasarkan header
           const getColumnIndex = (possibleHeaders: string[], fallbackIndex: number) => {
             for (const header of possibleHeaders) {
@@ -320,11 +287,9 @@ export default function AkiToBendahara() {
               rowData[kegiatanName] = 0;
             }
           });
-          console.log(`✅ Processed row ${index}:`, rowData);
           return rowData;
         });
 
-      console.log('🎉 Data berhasil diproses:', processedData);
       if (!hasInitializedDefaultPeriod.current) {
         const baseColumns = ['no', 'bulan', 'tahun', 'namaPetugas', 'namaBank', 'noRekening'];
         const hasPositiveActivity = (item: DataRow) => Object.entries(item).some(([key, value]) =>
