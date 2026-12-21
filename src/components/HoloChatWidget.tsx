@@ -83,11 +83,7 @@ export function HoloChatWidget() {
 
   if (!open) {
     return (
-      <div className="fixed bottom-5 right-5 z-[70] flex items-end gap-3">
-        <div className="hidden rounded-lg border bg-card px-3 py-2 text-xs shadow-lg sm:block">
-          <span className="block font-semibold text-foreground">Asisten Kecap Maja</span>
-          <span className="text-muted-foreground">Klik untuk chat</span>
-        </div>
+      <div className="fixed bottom-5 right-5 z-[70]">
         <Button
           type="button"
           size="icon"
