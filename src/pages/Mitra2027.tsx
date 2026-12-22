@@ -138,6 +138,9 @@ const normalizeKey = (value: string): string =>
 const isInvitationAccepted = (status: string): boolean =>
   status.trim().toLocaleUpperCase("id") === INVITATION_STATUS.accepted;
 
+const getInvitationProgressCount = (canceled: number, accepted: number): number =>
+  canceled + accepted;
+
 const normalizeRoleKey = (value: string): string =>
   value.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -767,7 +770,7 @@ export default function Mitra2027() {
           case "accepted": return item.accepted;
           case "rejected": return item.rejected;
           case "pending": return item.pending;
-          case "progress": return pct(item.accepted, item.total);
+          case "progress": return pct(getInvitationProgressCount(item.canceled, item.accepted), item.total);
         }
       };
       const difference = (value(a) - value(b)) * direction;
@@ -1183,7 +1186,7 @@ export default function Mitra2027() {
                 <Users className="h-4 w-4" /> Monitoring Penerimaan Undangan per Kecamatan
               </CardTitle>
               <CardDescription className="text-xs leading-tight">
-                Progres penerimaan dihitung dari status <strong>DITERIMA (LOLOS)</strong>.
+                Progres = <strong>DIBATALKAN SATKER + DITERIMA (LOLOS)</strong>, dibanding total undangan.
                 Status undangan lainnya dirinci pada kolom masing-masing.
               </CardDescription>
             </CardHeader>
@@ -1219,14 +1222,23 @@ export default function Mitra2027() {
                     <div className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1.5">
                       <div className="text-[10px] leading-tight text-blue-700">Progres Penerimaan</div>
                       <div className="text-lg font-semibold leading-tight tabular-nums text-blue-800">
-                        {pct(invitationMonitoring.totals.accepted, invitationMonitoring.totals.total)}%
+                        {pct(
+                          getInvitationProgressCount(
+                            invitationMonitoring.totals.canceled,
+                            invitationMonitoring.totals.accepted,
+                          ),
+                          invitationMonitoring.totals.total,
+                        )}%
                       </div>
                       <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-200">
                         <div
                           className="h-full rounded-full bg-green-500 transition-all"
                           style={{
                             width: `${Math.min(100, pct(
-                              invitationMonitoring.totals.accepted,
+                              getInvitationProgressCount(
+                                invitationMonitoring.totals.canceled,
+                                invitationMonitoring.totals.accepted,
+                              ),
                               invitationMonitoring.totals.total,
                             ))}%`,
                           }}
@@ -1279,7 +1291,8 @@ export default function Mitra2027() {
                         ) : (
                           <>
                             {sortedInvitationMonitoringList.map((item, index) => {
-                              const percent = pct(item.accepted, item.total);
+                              const progressCount = getInvitationProgressCount(item.canceled, item.accepted);
+                              const percent = pct(progressCount, item.total);
                               return (
                                 <TableRow key={item.key}>
                                   <TableCell className="px-1 py-1 text-center tabular-nums text-slate-600">{index + 1}</TableCell>
@@ -1296,10 +1309,10 @@ export default function Mitra2027() {
                                       <div
                                         className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200"
                                         role="progressbar"
-                                        aria-label={`Penerimaan undangan Kecamatan ${item.label}`}
+                                        aria-label={`Undangan diproses di Kecamatan ${item.label}`}
                                         aria-valuemin={0}
                                         aria-valuemax={item.total}
-                                        aria-valuenow={item.accepted}
+                                        aria-valuenow={progressCount}
                                       >
                                         <div
                                           className="h-full rounded-full bg-green-500 transition-all"
@@ -1333,8 +1346,14 @@ export default function Mitra2027() {
                                 {invitationMonitoring.totals.pending}
                               </TableCell>
                               <TableCell className="px-2 py-1 text-xs text-slate-700">
-                                {pct(invitationMonitoring.totals.accepted, invitationMonitoring.totals.total)}%
-                                {" diterima"}
+                                {pct(
+                                  getInvitationProgressCount(
+                                    invitationMonitoring.totals.canceled,
+                                    invitationMonitoring.totals.accepted,
+                                  ),
+                                  invitationMonitoring.totals.total,
+                                )}%
+                                {" selesai diproses"}
                               </TableCell>
                             </TableRow>
                           </>
