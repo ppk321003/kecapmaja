@@ -1,5 +1,5 @@
 /**
- * Service untuk Manajemen Pulsa via Google Sheets
+ * Pulsa reads use the signed Apps Script session; mutations remain on Supabase.
  *
  * Header Sheet1 (A:M):
  * No | Bulan | Tahun | Kegiatan | Organik | Mitra | Nominal | Status | Keterangan | Tgl Input | Disetujui Oleh | Tgl Approval | Nomor Telepon
@@ -16,6 +16,7 @@
  */
 
 import { supabase } from '@/integrations/supabase/client';
+import { getStoredSitatanSessionToken, invokeSitatanAppsScript } from '@/lib/sitatan-apps-script';
 
 export interface PulsaData {
   bulan: number;
@@ -101,68 +102,76 @@ function normalizePerPerson(arr: string[], total: number, fill: string): string[
   return out;
 }
 
+function isStringRows(value: unknown): value is string[][] {
+  return Array.isArray(value)
+    && value.every((row: unknown) =>
+      Array.isArray(row) && row.every((cell: unknown) => typeof cell === 'string'));
+}
+
+async function readPulsaSheetRange(spreadsheetId: string, range: string): Promise<string[][]> {
+  if (!spreadsheetId) throw new Error('Sheet ID pulsa belum dikonfigurasi untuk satker ini.');
+
+  const result = await invokeSitatanAppsScript<{ values?: unknown }>({
+    operation: 'read',
+    spreadsheetId,
+    range,
+    module: 'pulsa',
+    sessionToken: getStoredSitatanSessionToken(),
+  });
+  if (!result || !isStringRows(result.values)) {
+    throw new Error('Apps Script tidak mengembalikan data sheet pulsa yang valid.');
+  }
+  return result.values;
+}
+
 /**
  * Read all pulsa data from Sheet1
  */
 export async function readPulsaData(spreadsheetId: string): Promise<PulsaRow[]> {
-  try {
-    const { data, error } = await supabase.functions.invoke('google-sheets', {
-      body: {
-        spreadsheetId,
-        operation: 'read',
-        range: 'Sheet1!A:M',
-      },
+  const rows = await readPulsaSheetRange(spreadsheetId, 'Sheet1!A:M');
+  if (rows.length <= 1) return [];
+
+  return rows.slice(1)
+    .map((row, index) => ({ row, rowIndex: index + 2 }))
+    .filter(({ row }) => row.length > 0 && String(row[0] || '').trim() !== '')
+    .map(({ row, rowIndex }) => {
+      const organikRaw = String(row[4] || '').trim();
+      const mitraRaw = String(row[5] || '').trim();
+      const statusRaw = String(row[7] || 'pending_ppk').trim();
+      const approverRaw = String(row[10] || '').trim();
+      const tglApprovalRaw = String(row[11] || '').trim();
+
+      const organikList = splitPipe(organikRaw).filter(Boolean);
+      const mitraList = splitPipe(mitraRaw).filter(Boolean);
+      const totalPeople = organikList.length + mitraList.length;
+
+      const statusList = normalizePerPerson(splitPipe(statusRaw), totalPeople, 'pending_ppk');
+      const disetujuiOlehList = normalizePerPerson(splitPipe(approverRaw), totalPeople, '');
+      const tglApprovalList = normalizePerPerson(splitPipe(tglApprovalRaw), totalPeople, '');
+      const noHpList = normalizePerPerson(splitPipe(String(row[12] || '').trim()), totalPeople, '');
+
+      return {
+        no: parseIdNumber(row[0]) || rowIndex - 1,
+        bulan: parseIdNumber(row[1]),
+        tahun: parseIdNumber(row[2]),
+        kegiatan: String(row[3] || '').trim(),
+        organik: organikRaw,
+        mitra: mitraRaw,
+        organikList,
+        mitraList,
+        nominal: parseIdNumber(row[6]),
+        status: statusRaw,
+        statusList,
+        keterangan: String(row[8] || '').trim(),
+        tglInput: String(row[9] || '').trim(),
+        disetujuiOleh: approverRaw,
+        disetujuiOlehList,
+        tglApproval: tglApprovalRaw,
+        tglApprovalList,
+        noHpList,
+        rowIndex,
+      };
     });
-
-    if (error) throw error;
-
-    const rows = data?.values || [];
-    if (rows.length <= 1) return [];
-
-    return rows.slice(1)
-      .filter((row: string[]) => row.length > 0 && String(row[0] || '').trim() !== '')
-      .map((row: string[], idx: number) => {
-        const organikRaw = String(row[4] || '').trim();
-        const mitraRaw = String(row[5] || '').trim();
-        const statusRaw = String(row[7] || 'pending_ppk').trim();
-        const approverRaw = String(row[10] || '').trim();
-        const tglApprovalRaw = String(row[11] || '').trim();
-
-        const organikList = splitPipe(organikRaw).filter(Boolean);
-        const mitraList = splitPipe(mitraRaw).filter(Boolean);
-        const totalPeople = organikList.length + mitraList.length;
-
-        const statusList = normalizePerPerson(splitPipe(statusRaw), totalPeople, 'pending_ppk');
-        const disetujuiOlehList = normalizePerPerson(splitPipe(approverRaw), totalPeople, '');
-        const tglApprovalList = normalizePerPerson(splitPipe(tglApprovalRaw), totalPeople, '');
-        const noHpList = normalizePerPerson(splitPipe(String(row[12] || '').trim()), totalPeople, '');
-
-        return {
-          no: parseIdNumber(row[0]) || idx + 1,
-          bulan: parseIdNumber(row[1]),
-          tahun: parseIdNumber(row[2]),
-          kegiatan: String(row[3] || '').trim(),
-          organik: organikRaw,
-          mitra: mitraRaw,
-          organikList,
-          mitraList,
-          nominal: parseIdNumber(row[6]),
-          status: statusRaw,
-          statusList,
-          keterangan: String(row[8] || '').trim(),
-          tglInput: String(row[9] || '').trim(),
-          disetujuiOleh: approverRaw,
-          disetujuiOlehList,
-          tglApproval: tglApprovalRaw,
-          tglApprovalList,
-          noHpList,
-          rowIndex: idx + 2,
-        };
-      });
-  } catch (error) {
-    console.error('Error reading pulsa data:', error);
-    return [];
-  }
 }
 
 /**
@@ -319,16 +328,10 @@ export async function updatePersonPhoneInRow(
       return { success: false, message: 'Sheet ID pulsa belum dikonfigurasi' };
     }
 
-    const { data, error: readError } = await supabase.functions.invoke('google-sheets', {
-      body: {
-        spreadsheetId,
-        operation: 'read',
-        range: `Sheet1!A${rowIndex}:M${rowIndex}`,
-      },
-    });
-    if (readError) throw readError;
-
-    const row = (data?.values || [])[0];
+    const row = (await readPulsaSheetRange(
+      spreadsheetId,
+      `Sheet1!A${rowIndex}:M${rowIndex}`,
+    ))[0];
     if (!row) {
       return { success: false, message: `Row ${rowIndex} tidak ditemukan` };
     }
@@ -389,16 +392,10 @@ export async function updatePersonStatusInRow(
     }
 
     // 1. Read current row to get existing arrays
-    const { data, error: readErr } = await supabase.functions.invoke('google-sheets', {
-      body: {
-        spreadsheetId,
-        operation: 'read',
-        range: `Sheet1!A${rowIndex}:L${rowIndex}`,
-      },
-    });
-    if (readErr) throw readErr;
-
-    const row = (data?.values || [])[0];
+    const row = (await readPulsaSheetRange(
+      spreadsheetId,
+      `Sheet1!A${rowIndex}:L${rowIndex}`,
+    ))[0];
     if (!row) {
       return { success: false, message: `Row ${rowIndex} tidak ditemukan` };
     }

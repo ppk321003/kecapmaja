@@ -61,3 +61,10 @@ supabase functions deploy google-sheets
 ```
 
 After deployment, users should sign out and back in once to receive a Sitatan session. The session signing key is read from the Supabase Edge Function environment; it is never sent to the browser.
+
+## Pulsa read access
+
+The Manajemen Pulsa page reads `Sheet1!A:M` through the signed Sitatan Apps Script session. The `pulsa` module is read-only and allows only the spreadsheet ID configured for the current user's Satker in `satker_config!AB` (`pulsa_id`). Adding, editing, deleting, and approving pulsa continue through their existing Supabase Edge Function operations.
+
+After updating `scripts/apps-script-sitatan/Code.gs`, deploy a new version to the existing Sitatan Apps Script Web App. Keep the spreadsheet private; the browser does not use public Google Sheets access for pulsa data.
+The Web App URL remains configured through `VITE_SITATAN_APPS_SCRIPT_URL`. Users should sign out and back in after deployment if their saved session does not include a valid Sitatan token.

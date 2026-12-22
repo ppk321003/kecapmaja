@@ -6,6 +6,7 @@ const BAPP_BAST_BAP_SPREADSHEET_ID = '1eIXs4Y7X9rMf_3dngJCkVrcWIvnWDI_fazXX_i85F
 const BAPP_BAST_BAP_SHEET_NAME = 'Sheet1';
 const EDOCUMENT_MASTER_ORGANIK_SPREADSHEET_ID = '1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM';
 const BAPP_BAST_BAP_NUMBER_COLUMNS = { BAPP: 4, BAST: 6, BAP: 8 };
+const SITATAN_PULSA_CONFIG_COLUMN = 27;
 const EDOCUMENT_CONFIG_COLUMNS = {
   entrikegiatan: 4,
   daftarhadir: 8,
@@ -170,8 +171,11 @@ function authenticateSitatan_(request) {
     satker,
   };
   const config = getSitatanConfig_(satker);
-  if (!config.sitatanSpreadsheetId) {
-    throw new Error('Satker belum memiliki ID Sitatan pada konfigurasi.');
+  if (
+    !config.sitatanSpreadsheetId
+    && (!config.pulsaSpreadsheetId || !config.pulsaConfigHeaderValid)
+  ) {
+    throw new Error('Satker belum memiliki spreadsheet Sitatan atau Pulsa pada konfigurasi.');
   }
 
   CacheService.getScriptCache().remove(rateLimitKey);
@@ -485,6 +489,17 @@ function authorizeSitatanSpreadsheet_(spreadsheetId, module, user, accessType) {
   const isSitatanSheet = spreadsheetId === config.sitatanSpreadsheetId;
   const isSKSheet = Boolean(config.skSpreadsheetId) && spreadsheetId === config.skSpreadsheetId;
   const isSKMasterSheet = spreadsheetId === SITATAN_SK_MASTER_SPREADSHEET_ID;
+  if (module === 'pulsa') {
+    if (
+      accessType !== 'read'
+      || !config.pulsaSpreadsheetId
+      || !config.pulsaConfigHeaderValid
+      || spreadsheetId !== config.pulsaSpreadsheetId
+    ) {
+      throw new Error('Spreadsheet pulsa tidak diizinkan untuk sesi Satker ini.');
+    }
+    return { config, isSitatanSheet: false, isSKSheet: false, isSKMasterSheet: false };
+  }
   const isEDocumentMasterRead = module === 'edokumen-master'
     && accessType === 'read'
     && (
@@ -535,7 +550,14 @@ function getSitatanConfig_(satker) {
   const cached = cache.get(cacheKey);
   if (cached) {
     try {
-      return JSON.parse(cached);
+      const cachedConfig = JSON.parse(cached);
+      if (
+        Object.prototype.hasOwnProperty.call(cachedConfig, 'pulsaSpreadsheetId')
+        && Object.prototype.hasOwnProperty.call(cachedConfig, 'pulsaConfigHeaderValid')
+      ) {
+        return cachedConfig;
+      }
+      cache.remove(cacheKey);
     } catch (error) {
       cache.remove(cacheKey);
     }
@@ -558,6 +580,9 @@ function getSitatanConfig_(satker) {
   const row = matchingRows[0];
   const config = {
     sitatanSpreadsheetId: extractSpreadsheetId_(row[32]),
+    pulsaSpreadsheetId: extractSpreadsheetId_(row[SITATAN_PULSA_CONFIG_COLUMN]),
+    pulsaConfigHeaderValid:
+      String(rows[0][SITATAN_PULSA_CONFIG_COLUMN] || '').trim().toLowerCase() === 'pulsa_id',
     skSpreadsheetId: extractSpreadsheetId_(row[15])
       || (satker === '3210' ? SITATAN_SK_SPREADSHEET_FALLBACK_ID : ''),
     configRowNumber: rows.findIndex((configRow) => configRow === row) + 1,
@@ -729,8 +754,11 @@ function requireSitatanUser_(token) {
     throw new Error('Pengguna sesi tidak lagi terdaftar untuk Satker ini. Silakan masuk kembali.');
   }
   const config = getSitatanConfig_(session.satker);
-  if (!config.sitatanSpreadsheetId) {
-    throw new Error('Satker belum memiliki ID Sitatan pada konfigurasi.');
+  if (
+    !config.sitatanSpreadsheetId
+    && (!config.pulsaSpreadsheetId || !config.pulsaConfigHeaderValid)
+  ) {
+    throw new Error('Satker belum memiliki spreadsheet Sitatan atau Pulsa pada konfigurasi.');
   }
   return {
     username: String(userRow[0] || '').trim(),

@@ -81,6 +81,7 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
 
   const [rawRows, setRawRows] = useState<PulsaRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [editingPhoneKey, setEditingPhoneKey] = useState<string | null>(null);
   const [phoneDraft, setPhoneDraft] = useState('');
@@ -100,16 +101,21 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
 
   const fetchItems = useCallback(async () => {
     if (!pulsaSheetId) {
+      setRawRows([]);
+      setLoadError(null);
       setLoading(false);
       return;
     }
     setLoading(true);
+    setLoadError(null);
     try {
       const allData = await readPulsaData(pulsaSheetId);
       const filtered = allData.filter(r => r.bulan === bulan && r.tahun === tahun);
       setRawRows(filtered);
     } catch (error) {
       console.error('Error fetching pulsa:', error);
+      setRawRows([]);
+      setLoadError(error instanceof Error ? error.message : 'Gagal membaca data pulsa dari Apps Script.');
     } finally {
       setLoading(false);
     }
@@ -500,7 +506,11 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
           )}
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {loadError ? (
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              Gagal membaca sheet pulsa melalui Apps Script: {loadError}
+            </div>
+          ) : loading ? (
             <div className="flex justify-center py-8">
               <Loader2 className="w-6 h-6 animate-spin" />
             </div>

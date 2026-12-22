@@ -38,6 +38,7 @@ export const LaporanPulsa: React.FC<LaporanPulsaProps> = ({ bulan, tahun }) => {
 
   const [rawRows, setRawRows] = useState<PulsaRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editModal, setEditModal] = useState<{ open: boolean; row: PulsaRow | null }>({ open: false, row: null });
   const [editForm, setEditForm] = useState({ organikIds: [] as string[], mitraIds: [] as string[], nominal: 0, keterangan: '', kegiatan: '' });
   const [editLoading, setEditLoading] = useState(false);
@@ -51,11 +52,21 @@ export const LaporanPulsa: React.FC<LaporanPulsaProps> = ({ bulan, tahun }) => {
   const [duplicateMessage, setDuplicateMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    if (!pulsaSheetId) { setLoading(false); return; }
+    if (!pulsaSheetId) {
+      setRawRows([]);
+      setLoadError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setLoadError(null);
     readPulsaData(pulsaSheetId)
       .then(all => setRawRows(all.filter(r => r.bulan === bulan && r.tahun === tahun)))
-      .catch(console.error)
+      .catch((error: unknown) => {
+        console.error('Gagal membaca laporan pulsa:', error);
+        setRawRows([]);
+        setLoadError(error instanceof Error ? error.message : 'Gagal membaca data pulsa dari Apps Script.');
+      })
       .finally(() => setLoading(false));
   }, [bulan, tahun, pulsaSheetId]);
 
@@ -440,6 +451,15 @@ export const LaporanPulsa: React.FC<LaporanPulsaProps> = ({ bulan, tahun }) => {
 
   return (
     <div className="space-y-4">
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            Gagal membaca sheet pulsa melalui Apps Script: {loadError}
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
