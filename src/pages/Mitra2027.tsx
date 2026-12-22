@@ -62,6 +62,13 @@ const INVITATION_COLUMNS = [
   "Waktu Keputusan",
 ] as const;
 
+const INVITATION_STATUS = {
+  canceled: "DIBATALKAN SATKER",
+  accepted: "DITERIMA (LOLOS)",
+  rejected: "DITOLAK KANDIDAT",
+  pending: "MENUNGGU RESPON",
+} as const;
+
 const AKSI_OPTIONS = [
   { value: "belum", label: "Belum" },
   { value: "Ditawarkan", label: "Ditawarkan" },
@@ -128,6 +135,9 @@ const normalizeKecamatanName = (raw: string): string => {
 const normalizeKey = (value: string): string =>
   normalizeKecamatanName(value).toLowerCase().replace(/\s+/g, " ").trim();
 
+const isInvitationAccepted = (status: string): boolean =>
+  status.trim().toLocaleUpperCase("id") === INVITATION_STATUS.accepted;
+
 const normalizeRoleKey = (value: string): string =>
   value.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -166,6 +176,14 @@ const statusLabel = (value: string): "Ditawarkan" | "Tidak Ditawarkan" | "Belum"
 type SortKey = "nama" | "alamat" | "umur" | "pendidikan";
 type SortDir = "asc" | "desc";
 type MonSortKey = "label" | "total" | "ditawarkan" | "tidakDitawarkan" | "belum" | "ideal" | "batas" | "progres";
+type InvitationMonitorSortKey =
+  | "label"
+  | "total"
+  | "canceled"
+  | "accepted"
+  | "rejected"
+  | "pending"
+  | "progress";
 
 interface Mitra2027ReadResult {
   headers: string[];
@@ -290,6 +308,9 @@ export default function Mitra2027() {
   } | null>(null);
   const [monSortKey, setMonSortKey] = useState<MonSortKey>("label");
   const [monSortDir, setMonSortDir] = useState<SortDir>("asc");
+  const [invitationMonitorSortKey, setInvitationMonitorSortKey] =
+    useState<InvitationMonitorSortKey>("progress");
+  const [invitationMonitorSortDir, setInvitationMonitorSortDir] = useState<SortDir>("desc");
   const [invitationSearch, setInvitationSearch] = useState("");
   const [invitationKecamatanFilter, setInvitationKecamatanFilter] = useState("all");
   const [invitationStatusFilter, setInvitationStatusFilter] = useState("all");
@@ -657,14 +678,120 @@ export default function Mitra2027() {
     if (!invitations || invitationStatusIndex < 0) return { accepted: 0, pending: 0 };
     return invitations.rows.reduce(
       (counts, row) => {
-        const status = (row.values[invitationStatusIndex] || "").trim().toLocaleUpperCase("id");
-        if (status === "DITERIMA (LOLOS)") counts.accepted += 1;
-        if (status === "MENUNGGU RESPON") counts.pending += 1;
+        const status = (row.values[invitationStatusIndex] || "").trim();
+        if (isInvitationAccepted(status)) counts.accepted += 1;
+        if (status.toLocaleUpperCase("id") === INVITATION_STATUS.pending) counts.pending += 1;
         return counts;
       },
       { accepted: 0, pending: 0 },
     );
   }, [invitations, invitationStatusIndex]);
+
+  const invitationMonitoring = useMemo(() => {
+    type KecamatanInvitationStats = {
+      key: string;
+      label: string;
+      total: number;
+      canceled: number;
+      accepted: number;
+      rejected: number;
+      pending: number;
+    };
+    const emptyTotals = {
+      total: 0,
+      canceled: 0,
+      accepted: 0,
+      rejected: 0,
+      pending: 0,
+    };
+    const map = new Map<string, KecamatanInvitationStats>();
+    if (!invitations || invitationKecamatanIndex < 0) {
+      return { list: [], totals: emptyTotals };
+    }
+
+    invitations.rows.forEach((row) => {
+      const rawKecamatan = (row.values[invitationKecamatanIndex] || "").trim();
+      const key = normalizeKey(rawKecamatan) || "(tanpa kecamatan)";
+      const label = normalizeKecamatanName(rawKecamatan) || "(Tanpa Kecamatan)";
+      if (!map.has(key)) {
+        map.set(key, { key, label, ...emptyTotals });
+      }
+
+      const item = map.get(key)!;
+      item.total += 1;
+      const status = (row.values[invitationStatusIndex] || "").trim().toLocaleUpperCase("id");
+      switch (status) {
+        case INVITATION_STATUS.canceled:
+          item.canceled += 1;
+          break;
+        case INVITATION_STATUS.accepted:
+          item.accepted += 1;
+          break;
+        case INVITATION_STATUS.rejected:
+          item.rejected += 1;
+          break;
+        case INVITATION_STATUS.pending:
+          item.pending += 1;
+          break;
+      }
+    });
+
+    const list = Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, "id"));
+    const totals = list.reduce(
+      (acc, item) => {
+        acc.total += item.total;
+        acc.canceled += item.canceled;
+        acc.accepted += item.accepted;
+        acc.rejected += item.rejected;
+        acc.pending += item.pending;
+        return acc;
+      },
+      { ...emptyTotals },
+    );
+    return { list, totals };
+  }, [invitations, invitationKecamatanIndex, invitationStatusIndex]);
+
+  const invitationMonitoringList = invitationMonitoring.list;
+  const sortedInvitationMonitoringList = useMemo(() => {
+    const direction = invitationMonitorSortDir === "asc" ? 1 : -1;
+    return [...invitationMonitoringList].sort((a, b) => {
+      if (invitationMonitorSortKey === "label") {
+        const labelOrder = a.label.localeCompare(b.label, "id", { sensitivity: "base" });
+        return direction * labelOrder || a.label.localeCompare(b.label, "id");
+      }
+
+      const value = (item: (typeof invitationMonitoringList)[number]) => {
+        switch (invitationMonitorSortKey) {
+          case "total": return item.total;
+          case "canceled": return item.canceled;
+          case "accepted": return item.accepted;
+          case "rejected": return item.rejected;
+          case "pending": return item.pending;
+          case "progress": return pct(item.accepted, item.total);
+        }
+      };
+      const difference = (value(a) - value(b)) * direction;
+      return difference || a.label.localeCompare(b.label, "id", { sensitivity: "base" });
+    });
+  }, [invitationMonitoringList, invitationMonitorSortDir, invitationMonitorSortKey]);
+
+  const toggleInvitationMonitorSort = (key: InvitationMonitorSortKey) => {
+    if (invitationMonitorSortKey === key) {
+      setInvitationMonitorSortDir((direction) => (direction === "asc" ? "desc" : "asc"));
+    } else {
+      setInvitationMonitorSortKey(key);
+      setInvitationMonitorSortDir(key === "label" ? "asc" : "desc");
+    }
+  };
+
+  const renderInvitationMonitorSortIcon = (key: InvitationMonitorSortKey) => {
+    if (invitationMonitorSortKey !== key) {
+      return <ArrowUpDown className="h-3 w-3 shrink-0 text-slate-400" />;
+    }
+    return invitationMonitorSortDir === "asc"
+      ? <ArrowUp className="h-3 w-3 shrink-0 text-slate-700" />
+      : <ArrowDown className="h-3 w-3 shrink-0 text-slate-700" />;
+  };
 
   const filteredInvitations = useMemo(() => {
     if (!invitations) return [];
@@ -860,13 +987,14 @@ export default function Mitra2027() {
       )}
 
       <Tabs defaultValue="penawaran" className="space-y-4">
-        <TabsList>
+        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
           <TabsTrigger value="penawaran">Penawaran</TabsTrigger>
-          <TabsTrigger value="monitoring">Monitoring</TabsTrigger>
+          <TabsTrigger value="monitoring-penawaran">Monitoring Penawaran</TabsTrigger>
           <TabsTrigger value="undangan">Undangan</TabsTrigger>
+          <TabsTrigger value="monitoring-undangan">Monitoring Undangan</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="monitoring" className="space-y-4">
+        <TabsContent value="monitoring-penawaran" className="space-y-4">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-lg">
@@ -1044,6 +1172,178 @@ export default function Mitra2027() {
                   </TableBody>
                 </Table>
               </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="monitoring-undangan" className="space-y-4">
+          <Card className="shadow-sm">
+            <CardHeader className="space-y-1 px-3 py-2.5">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Users className="h-4 w-4" /> Monitoring Penerimaan Undangan per Kecamatan
+              </CardTitle>
+              <CardDescription className="text-xs leading-tight">
+                Progres penerimaan dihitung dari status <strong>DITERIMA (LOLOS)</strong>.
+                Status undangan lainnya dirinci pada kolom masing-masing.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2.5 px-3 pb-3 pt-0">
+              {!invitations ? (
+                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                  Data Undangan belum tersedia dari Apps Script. Terapkan deployment Apps Script terbaru
+                  untuk membaca sheet Undangan.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="rounded-md border bg-slate-50 px-2 py-1.5">
+                      <div className="text-[10px] leading-tight text-slate-500">Total Undangan</div>
+                      <div className="text-lg font-semibold leading-tight tabular-nums">{invitationMonitoring.totals.total}</div>
+                    </div>
+                    <div className="rounded-md border border-green-200 bg-green-50 px-2 py-1.5">
+                      <div className="flex items-center gap-1 text-[10px] leading-tight text-green-700">
+                        <CheckCircle2 className="h-3 w-3" /> Sudah Diterima
+                      </div>
+                      <div className="text-lg font-semibold leading-tight tabular-nums text-green-800">
+                        {invitationMonitoring.totals.accepted}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5">
+                      <div className="flex items-center gap-1 text-[10px] leading-tight text-amber-700">
+                        <Clock className="h-3 w-3" /> Belum/Tidak Diterima
+                      </div>
+                      <div className="text-lg font-semibold leading-tight tabular-nums text-amber-800">
+                        {invitationMonitoring.totals.total - invitationMonitoring.totals.accepted}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1.5">
+                      <div className="text-[10px] leading-tight text-blue-700">Progres Penerimaan</div>
+                      <div className="text-lg font-semibold leading-tight tabular-nums text-blue-800">
+                        {pct(invitationMonitoring.totals.accepted, invitationMonitoring.totals.total)}%
+                      </div>
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-green-500 transition-all"
+                          style={{
+                            width: `${Math.min(100, pct(
+                              invitationMonitoring.totals.accepted,
+                              invitationMonitoring.totals.total,
+                            ))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-md border">
+                    <Table className="table-fixed text-xs">
+                      <TableHeader>
+                        <TableRow className="h-auto bg-slate-50 hover:bg-slate-50">
+                          <TableHead className="w-8 px-1 py-1 text-center text-[10px] leading-tight">No</TableHead>
+                          {([
+                            ["label", "Kecamatan", "w-[110px] text-left"],
+                            ["total", "Total", "w-[58px] text-right"],
+                            ["canceled", "DIBATALKAN SATKER", "w-[88px] text-right"],
+                            ["accepted", "DITERIMA (LOLOS)", "w-[88px] text-right"],
+                            ["rejected", "DITOLAK KANDIDAT", "w-[88px] text-right"],
+                            ["pending", "MENUNGGU RESPON", "w-[88px] text-right"],
+                            ["progress", "Progres Penerimaan", "w-[140px] text-left"],
+                          ] as const).map(([key, label, alignment]) => (
+                            <TableHead
+                              key={key}
+                              className={`${alignment} whitespace-normal px-1.5 py-1 text-[9px] leading-tight`}
+                              aria-sort={invitationMonitorSortKey === key
+                                ? invitationMonitorSortDir === "asc" ? "ascending" : "descending"
+                                : "none"}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => toggleInvitationMonitorSort(key)}
+                                className={`inline-flex w-full items-center gap-1 hover:text-slate-900 ${
+                                  alignment.includes("right") ? "justify-end" : "justify-start"
+                                }`}
+                              >
+                                <span>{label}</span> {renderInvitationMonitorSortIcon(key)}
+                              </button>
+                            </TableHead>
+                          ))}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {sortedInvitationMonitoringList.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={8} className="py-8 text-center text-slate-500">
+                              {loading ? "Memuat data..." : "Tidak ada data undangan."}
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          <>
+                            {sortedInvitationMonitoringList.map((item, index) => {
+                              const percent = pct(item.accepted, item.total);
+                              return (
+                                <TableRow key={item.key}>
+                                  <TableCell className="px-1 py-1 text-center tabular-nums text-slate-600">{index + 1}</TableCell>
+                                  <TableCell className="px-2 py-1 font-medium">{item.label}</TableCell>
+                                  <TableCell className="px-1.5 py-1 text-right tabular-nums">{item.total}</TableCell>
+                                  <TableCell className="px-1.5 py-1 text-right tabular-nums">{item.canceled}</TableCell>
+                                  <TableCell className="px-1.5 py-1 text-right font-medium tabular-nums text-green-700">
+                                    {item.accepted}
+                                  </TableCell>
+                                  <TableCell className="px-1.5 py-1 text-right tabular-nums">{item.rejected}</TableCell>
+                                  <TableCell className="px-1.5 py-1 text-right tabular-nums">{item.pending}</TableCell>
+                                  <TableCell className="px-2 py-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <div
+                                        className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200"
+                                        role="progressbar"
+                                        aria-label={`Penerimaan undangan Kecamatan ${item.label}`}
+                                        aria-valuemin={0}
+                                        aria-valuemax={item.total}
+                                        aria-valuenow={item.accepted}
+                                      >
+                                        <div
+                                          className="h-full rounded-full bg-green-500 transition-all"
+                                          style={{ width: `${percent}%` }}
+                                        />
+                                      </div>
+                                      <span className="w-12 text-right text-xs font-semibold tabular-nums text-slate-700">
+                                        {percent}%
+                                      </span>
+                                    </div>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                            <TableRow className="h-auto border-t border-slate-300 bg-slate-100/80 font-semibold">
+                              <TableCell />
+                              <TableCell className="px-2 py-1">Jumlah</TableCell>
+                              <TableCell className="px-1.5 py-1 text-right tabular-nums">
+                                {invitationMonitoring.totals.total}
+                              </TableCell>
+                              <TableCell className="px-1.5 py-1 text-right tabular-nums">
+                                {invitationMonitoring.totals.canceled}
+                              </TableCell>
+                              <TableCell className="px-1.5 py-1 text-right tabular-nums text-green-700">
+                                {invitationMonitoring.totals.accepted}
+                              </TableCell>
+                              <TableCell className="px-1.5 py-1 text-right tabular-nums">
+                                {invitationMonitoring.totals.rejected}
+                              </TableCell>
+                              <TableCell className="px-1.5 py-1 text-right tabular-nums">
+                                {invitationMonitoring.totals.pending}
+                              </TableCell>
+                              <TableCell className="px-2 py-1 text-xs text-slate-700">
+                                {pct(invitationMonitoring.totals.accepted, invitationMonitoring.totals.total)}%
+                                {" diterima"}
+                              </TableCell>
+                            </TableRow>
+                          </>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
