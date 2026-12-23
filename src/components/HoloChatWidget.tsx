@@ -55,10 +55,15 @@ export function HoloChatWidget() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, open]);
+
+  useEffect(() => {
+    if (open && !busy) inputRef.current?.focus();
+  }, [busy, open]);
 
   const sendMessage = async (text = input) => {
     const message = text.trim();
@@ -179,6 +184,7 @@ export function HoloChatWidget() {
         }}
       >
         <Input
+          ref={inputRef}
           value={input}
           onChange={(event) => setInput(event.target.value)}
           placeholder="Ketik pertanyaan Anda..."
