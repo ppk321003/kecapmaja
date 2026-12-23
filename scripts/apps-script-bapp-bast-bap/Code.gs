@@ -310,7 +310,6 @@ function createOrRecoverDocument_(record) {
 
     replaceLiteral_(body, '<<terbilang-<<jml-barang>>', record.placeholders['terbilang-jml-barang']);
     replaceLiteral_(body, '<<item>', '<<spesifikasi>>');
-    replaceLiteral_(body, '<harga-item>>', '<<harga-item>>');
     expandItemRows_(body, record.items);
     replacePaymentComponents_(body, record.placeholders);
 
@@ -369,6 +368,9 @@ function expandItemRows_(body, items) {
           const cell = itemRow.getCell(cellIndex);
           Object.keys(values).forEach((key) => {
             replaceLiteral_(cell, `<<${key}>>`, values[key]);
+            if (key === 'harga-item') {
+              replaceLiteral_(cell, '<harga-item>>', values[key]);
+            }
           });
         }
       }
