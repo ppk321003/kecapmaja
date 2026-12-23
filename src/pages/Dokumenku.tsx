@@ -565,13 +565,24 @@ export default function Dokumenku() {
   }, [sitatanSKQuery.data, sitatanRecords]);
 
   const siapMeetingSheetId = satkerContext?.getUserSatkerSheetId("siapmeeting") ?? "";
+  const needsSitatanSession = hasProtectedSources || Boolean(siapMeetingSheetId);
   const siapMeetingQuery = useQuery({
-    queryKey: ["dokumenku-siap-meeting", siapMeetingSheetId, user?.satker, user?.username, masterProfile?.name],
-    enabled: Boolean(siapMeetingSheetId && user?.satker && user?.username),
+    queryKey: [
+      "dokumenku-siap-meeting",
+      siapMeetingSheetId,
+      user?.satker,
+      user?.username,
+      Boolean(user?.sitatanToken),
+      masterProfile?.name,
+    ],
+    enabled: Boolean(siapMeetingSheetId && user?.satker && user?.username && user?.sitatanToken),
     queryFn: async (): Promise<DocumentEntry[]> => {
+      const sessionToken = user?.sitatanToken;
+      if (!sessionToken) throw new Error("Sesi Sitatan tidak tersedia.");
       const data = await invokeSiapMeetingAppsScript<{ error?: string; meetings?: SiapMeeting[] }>({
         spreadsheetId: siapMeetingSheetId,
         action: "list",
+        sessionToken,
         payload: {},
       });
       if (data?.error) throw new Error(data.error);
@@ -646,13 +657,13 @@ export default function Dokumenku() {
     || siapMeetingQuery.isLoading
     || sitatanQuery.isLoading
     || sitatanSKQuery.isLoading
-    || Boolean(user?.sitatanSessionPending && hasProtectedSources);
+    || Boolean(user?.sitatanSessionPending && needsSitatanSession);
   const errorSources = [
     ...failedSources,
     ...(siapMeetingQuery.isError ? ["Siap Meeting"] : []),
     ...(sitatanQuery.isError ? ["Sitatan"] : []),
     ...(sitatanSKQuery.isError ? ["Generator SK Sitatan"] : []),
-    ...(hasProtectedSources && !user?.sitatanToken && !user?.sitatanSessionPending
+    ...(needsSitatanSession && !user?.sitatanToken && !user?.sitatanSessionPending
       ? ["Sesi Sitatan"]
       : []),
     ...(profileError ? ["Master Organik"] : []),

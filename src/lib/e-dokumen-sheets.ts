@@ -51,12 +51,14 @@ export async function writeEDocumentSheetValues(
 export async function invokeSiapMeetingAppsScript<T>(request: {
   action: "list" | "save" | "delete" | "generate" | "ensure-database";
   spreadsheetId?: string;
+  sessionToken?: string;
   payload?: Record<string, unknown>;
 }): Promise<T> {
+  const { sessionToken, ...appsScriptRequest } = request;
   return invokeSitatanAppsScript({
     operation: "siap-meeting",
-    ...request,
-    sessionToken: getStoredSitatanSessionToken(),
+    ...appsScriptRequest,
+    sessionToken: sessionToken ?? getStoredSitatanSessionToken(),
   });
 }
 
