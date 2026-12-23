@@ -20,6 +20,9 @@ interface User {
   sitatanToken?: string;
   sitatanSessionError?: string;
   sitatanSessionPending?: boolean;
+  sitatanEdgeSessionToken?: string;
+  sitatanEdgeSessionError?: string;
+  sitatanEdgeSessionPending?: boolean;
   karierkuToken?: string;
   karierkuSessionError?: string;
   karierkuSessionPending?: boolean;
@@ -61,6 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       restoredUser.karierkuToken = undefined;
     }
     restoredUser.sitatanSessionPending = false;
+    restoredUser.sitatanEdgeSessionPending = false;
     restoredUser.karierkuSessionPending = false;
     restoredUser.bankDokumenSessionPending = false;
     restoredUser.mitra2027SessionPending = false;
@@ -234,6 +238,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         satker: foundUser.satker,
         spkFunction: foundUser.spkFunction,
         sitatanSessionPending: Boolean(foundUser.satker),
+        sitatanEdgeSessionPending: Boolean(foundUser.satker),
         karierkuSessionPending: Boolean(foundUser.satker),
         bankDokumenSessionPending: true,
         mitra2027SessionPending: shouldCreateMitraSession,
@@ -250,6 +255,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
 
       if (foundUser.satker) {
+        void (async () => {
+          try {
+            const { data, error } = await supabase.functions.invoke<{ sessionToken?: string }>(
+              'google-sheets',
+              {
+                body: {
+                  operation: 'sitatan-authenticate',
+                  username: foundUser.username,
+                  password,
+                  satker: foundUser.satker,
+                },
+              },
+            );
+            if (error) throw error;
+            if (typeof data?.sessionToken !== 'string' || !data.sessionToken) {
+              throw new Error('Layanan Siap Meeting tidak memberikan sesi yang valid.');
+            }
+            updateCurrentUser({
+              sitatanEdgeSessionToken: data.sessionToken,
+              sitatanEdgeSessionError: undefined,
+              sitatanEdgeSessionPending: false,
+            });
+          } catch (sessionError) {
+            console.warn('[AuthContext.login] Tidak dapat membuat sesi Siap Meeting:', sessionError);
+            updateCurrentUser({
+              sitatanEdgeSessionError: sessionError instanceof Error
+                ? sessionError.message
+                : 'Sesi Siap Meeting belum tersedia. Keluar lalu masuk kembali.',
+              sitatanEdgeSessionPending: false,
+            });
+          }
+        })();
+
         void (async () => {
           try {
             const data = await invokeSitatanAppsScript<{ sessionToken?: string }>({

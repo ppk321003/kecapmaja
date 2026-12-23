@@ -193,18 +193,21 @@ export default function SiapMeeting() {
       throw new Error("Kolom AH (siap_meeting) pada konfigurasi satker belum diisi.");
     }
     if (!user?.satker) throw new Error("Satker login tidak ditemukan.");
+    if (!user.sitatanEdgeSessionToken) throw new Error("Sesi Siap Meeting belum tersedia. Keluar lalu masuk kembali.");
     const data = await invokeSiapMeetingAppsScript<Record<string, any>>({
       spreadsheetId: databaseSheetId,
       action,
+      satker: user.satker,
+      sessionToken: user.sitatanEdgeSessionToken,
       payload,
     });
     if (!data) throw new Error("Apps Script tidak mengembalikan hasil.");
     if (data.error) throw new Error(data.error);
     return data;
-  }, [databaseSheetId, user?.satker]);
+  }, [databaseSheetId, user?.satker, user?.sitatanEdgeSessionToken]);
 
   useEffect(() => {
-    if (!satkerContext || !user?.satker || databaseSheetId) return;
+    if (!satkerContext || !user?.satker || !user?.sitatanEdgeSessionToken || databaseSheetId) return;
     let cancelled = false;
     void invoke("ensure-database", {})
       .then((data) => {
@@ -217,7 +220,7 @@ export default function SiapMeeting() {
         if (!cancelled) toast.error(error instanceof Error ? error.message : "Gagal menyiapkan database Siap Meeting.");
       });
     return () => { cancelled = true; };
-  }, [databaseSheetId, invoke, satkerContext, user?.satker]);
+  }, [databaseSheetId, invoke, satkerContext, user?.satker, user?.sitatanEdgeSessionToken]);
 
   const updateMeeting = (patch: Partial<Meeting>) => setMeeting((current) => ({ ...current, ...patch }));
   const updateMeetingName = (name: string) => {
@@ -311,7 +314,17 @@ export default function SiapMeeting() {
         </div>
       </header>
 
-      {!databaseSheetId && (
+      {!user?.sitatanEdgeSessionToken && (
+        <Card className="mb-6 border-destructive">
+          <CardContent className="pt-6 text-sm text-destructive">
+            {user?.sitatanEdgeSessionPending
+              ? "Sedang menyiapkan sesi Siap Meeting..."
+              : `${user?.sitatanEdgeSessionError || "Sesi Siap Meeting belum tersedia."} Keluar lalu masuk kembali untuk memperbarui sesi.`}
+          </CardContent>
+        </Card>
+      )}
+
+      {user?.sitatanEdgeSessionToken && !databaseSheetId && (
         <Card className="mb-6 border-destructive">
           <CardContent className="pt-6 text-sm text-destructive">
             Kolom AH (`siap_meeting`) pada konfigurasi satker belum diisi. Data meeting tidak dapat disimpan.
@@ -467,7 +480,7 @@ export default function SiapMeeting() {
             </CardContent>
           </Card>
           <div className="flex justify-end">
-            <Button type="button" disabled={busy || !databaseSheetId} onClick={saveMeeting}>
+            <Button type="button" disabled={busy || !databaseSheetId || !user?.sitatanEdgeSessionToken} onClick={saveMeeting}>
               <Save className="mr-2 h-4 w-4" />{busy ? "Menyimpan..." : "Simpan"}
             </Button>
           </div>

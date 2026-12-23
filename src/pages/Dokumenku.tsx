@@ -565,6 +565,7 @@ export default function Dokumenku() {
   }, [sitatanSKQuery.data, sitatanRecords]);
 
   const siapMeetingSheetId = satkerContext?.getUserSatkerSheetId("siapmeeting") ?? "";
+  const needsSiapMeetingSession = Boolean(siapMeetingSheetId);
   const needsSitatanSession = hasProtectedSources || Boolean(siapMeetingSheetId);
   const siapMeetingQuery = useQuery({
     queryKey: [
@@ -572,16 +573,23 @@ export default function Dokumenku() {
       siapMeetingSheetId,
       user?.satker,
       user?.username,
-      Boolean(user?.sitatanToken),
+      Boolean(user?.sitatanEdgeSessionToken),
       masterProfile?.name,
     ],
-    enabled: Boolean(siapMeetingSheetId && user?.satker && user?.username && user?.sitatanToken),
+    enabled: Boolean(
+      siapMeetingSheetId
+      && user?.satker
+      && user?.username
+      && user?.sitatanEdgeSessionToken,
+    ),
     queryFn: async (): Promise<DocumentEntry[]> => {
-      const sessionToken = user?.sitatanToken;
-      if (!sessionToken) throw new Error("Sesi Sitatan tidak tersedia.");
+      const sessionToken = user?.sitatanEdgeSessionToken;
+      const satker = user?.satker;
+      if (!sessionToken || !satker) throw new Error("Sesi Siap Meeting tidak tersedia.");
       const data = await invokeSiapMeetingAppsScript<{ error?: string; meetings?: SiapMeeting[] }>({
         spreadsheetId: siapMeetingSheetId,
         action: "list",
+        satker,
         sessionToken,
         payload: {},
       });
@@ -657,7 +665,8 @@ export default function Dokumenku() {
     || siapMeetingQuery.isLoading
     || sitatanQuery.isLoading
     || sitatanSKQuery.isLoading
-    || Boolean(user?.sitatanSessionPending && needsSitatanSession);
+    || Boolean(user?.sitatanSessionPending && needsSitatanSession)
+    || Boolean(user?.sitatanEdgeSessionPending && needsSiapMeetingSession);
   const errorSources = [
     ...failedSources,
     ...(siapMeetingQuery.isError ? ["Siap Meeting"] : []),
@@ -665,6 +674,11 @@ export default function Dokumenku() {
     ...(sitatanSKQuery.isError ? ["Generator SK Sitatan"] : []),
     ...(needsSitatanSession && !user?.sitatanToken && !user?.sitatanSessionPending
       ? ["Sesi Sitatan"]
+      : []),
+    ...(needsSiapMeetingSession
+      && !user?.sitatanEdgeSessionToken
+      && !user?.sitatanEdgeSessionPending
+      ? ["Sesi Siap Meeting"]
       : []),
     ...(profileError ? ["Master Organik"] : []),
   ];
@@ -793,6 +807,8 @@ export default function Dokumenku() {
             <CardContent className="py-10 text-center text-muted-foreground">
               {user?.sitatanSessionPending
                 ? "Menyiapkan sesi Sitatan dan memuat dokumen..."
+                : user?.sitatanEdgeSessionPending
+                  ? "Menyiapkan sesi Siap Meeting dan memuat dokumen..."
                 : "Memuat dokumen..."}
             </CardContent>
           </Card>

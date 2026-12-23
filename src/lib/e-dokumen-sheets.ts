@@ -1,3 +1,5 @@
+import { FunctionsHttpError } from "@supabase/supabase-js";
+import { supabase } from "@/integrations/supabase/client";
 import { getStoredSitatanSessionToken, invokeSitatanAppsScript } from "@/lib/sitatan-apps-script";
 
 export type EDocumentSheetModule =
@@ -50,16 +52,35 @@ export async function writeEDocumentSheetValues(
 
 export async function invokeSiapMeetingAppsScript<T>(request: {
   action: "list" | "save" | "delete" | "generate" | "ensure-database";
+  satker: string;
+  sessionToken: string;
   spreadsheetId?: string;
-  sessionToken?: string;
   payload?: Record<string, unknown>;
 }): Promise<T> {
-  const { sessionToken, ...appsScriptRequest } = request;
-  return invokeSitatanAppsScript({
-    operation: "siap-meeting",
-    ...appsScriptRequest,
-    sessionToken: sessionToken ?? getStoredSitatanSessionToken(),
+  const { sessionToken, ...meetingRequest } = request;
+  const { data, error } = await supabase.functions.invoke<T>("google-sheets", {
+    body: {
+      operation: "siap-meeting",
+      ...meetingRequest,
+      sessionToken,
+    },
   });
+  if (error instanceof FunctionsHttpError) {
+    const responseText = await error.context.text();
+    let responseError = "";
+    try {
+      const response = JSON.parse(responseText) as { error?: unknown };
+      if (typeof response.error === "string") responseError = response.error;
+    } catch {
+      responseError = "";
+    }
+    throw new Error(responseError || responseText || error.message);
+  }
+  if (error) throw error;
+
+  const response = data as { error?: unknown } | null;
+  if (response && typeof response.error === "string") throw new Error(response.error);
+  return data as T;
 }
 
 export async function fetchBappBastBapTemplate(): Promise<Blob> {

@@ -21,6 +21,7 @@ import {
 } from "@/lib/bapp-bast-bap";
 import { renderBappBastBapTemplate } from "@/lib/bapp-bast-bap-template";
 import { fetchBappBastBapTemplate, invokeSiapMeetingAppsScript } from "@/lib/e-dokumen-sheets";
+import type { EDocumentSheetModule } from "@/lib/e-dokumen-sheets";
 
 // Set Indonesian Timezone
 const indonesianOptions = {
@@ -223,12 +224,21 @@ const DownloadDokumen = () => {
   const satkerConfig = (satkerContext?.getUserSatkerConfig() || {}) as Record<string, any>;
   const siapMeetingSheetId = satkerContext?.getUserSatkerSheetId('siapmeeting') || '';
   const siapMeetingQuery = useQuery({
-    queryKey: ['download-siap-meeting', siapMeetingSheetId, user?.satker],
-    enabled: activeTab === 'siap-meeting' && Boolean(siapMeetingSheetId && user?.satker),
+    queryKey: ['download-siap-meeting', siapMeetingSheetId, user?.satker, Boolean(user?.sitatanEdgeSessionToken)],
+    enabled: activeTab === 'siap-meeting' && Boolean(
+      siapMeetingSheetId
+      && user?.satker
+      && user?.sitatanEdgeSessionToken,
+    ),
     queryFn: async () => {
+      const satker = user?.satker;
+      const sessionToken = user?.sitatanEdgeSessionToken;
+      if (!satker || !sessionToken) throw new Error('Sesi Siap Meeting tidak tersedia.');
       const data = await invokeSiapMeetingAppsScript<SiapMeetingListResponse>({
         spreadsheetId: siapMeetingSheetId,
         action: 'list',
+        satker,
+        sessionToken,
         payload: {},
       });
       if (!data) throw new Error('Apps Script tidak mengembalikan daftar Siap Meeting.');
@@ -256,7 +266,7 @@ const DownloadDokumen = () => {
   };
 
   // Data for each table with sheet IDs - sorted alphabetically
-  const documents = [{
+  const documents = ([{
     id: "bapp-bast-bap",
     title: "BAPP, BAST, dan BAP Pengadaan",
     sheetId: BAPP_BAST_BAP_SPREADSHEET_ID,
@@ -681,7 +691,8 @@ const DownloadDokumen = () => {
       header: "Link",
       render: renderLinkColumn
     }]
-  }].sort((a, b) => a.title.localeCompare(b.title));
+  }] satisfies Array<{ module: EDocumentSheetModule } & Record<string, unknown>>)
+    .sort((a, b) => a.title.localeCompare(b.title));
 
   // No action column: use documents as defined (keep Link column from original definitions)
   const documentsNoActions = documents.map(doc => ({
@@ -995,6 +1006,16 @@ const DownloadDokumen = () => {
           {!siapMeetingSheetId ? (
             <div className="text-center p-8">
               <p className="text-destructive">Database Siap Meeting belum dikonfigurasi untuk satker ini.</p>
+            </div>
+          ) : !user?.sitatanEdgeSessionToken ? (
+            <div className="text-center p-8">
+              <p className="text-destructive">
+                {user?.sitatanEdgeSessionPending
+                  ? 'Sedang menyiapkan sesi Siap Meeting...'
+                  : user?.sitatanEdgeSessionError
+                    ? `${user.sitatanEdgeSessionError} Silakan keluar lalu masuk kembali.`
+                    : 'Sesi Siap Meeting tidak tersedia. Silakan keluar lalu masuk kembali.'}
+              </p>
             </div>
           ) : siapMeetingQuery.isLoading ? (
             <div className="space-y-2">

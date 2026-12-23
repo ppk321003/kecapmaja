@@ -484,6 +484,8 @@ type SitatanSheetConfig = {
   bySatker: Map<string, string>;
   satkersBySheetId: Map<string, string[]>;
   masterOrganikBySatker: Map<string, string>;
+  siapMeetingBySatker: Map<string, string>;
+  configRowsBySatker: Map<string, number[]>;
 };
 
 let sitatanSheetConfigCache: { expiresAt: number; config: SitatanSheetConfig } | null = null;
@@ -493,7 +495,7 @@ async function getSitatanSheetConfig(accessToken: string): Promise<SitatanSheetC
     return sitatanSheetConfigCache.config;
   }
 
-  const range = encodeURIComponent('satker_config!A:AG');
+  const range = encodeURIComponent('satker_config!A:AH');
   const data = await fetchGoogleSheetsWithRetry(
     `https://sheets.googleapis.com/v4/spreadsheets/${MASTER_CONFIG_SPREADSHEET_ID}/values/${range}`,
     { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -508,15 +510,29 @@ async function getSitatanSheetConfig(accessToken: string): Promise<SitatanSheetC
   const bySatker = new Map<string, string>();
   const satkersBySheetId = new Map<string, string[]>();
   const masterOrganikBySatker = new Map<string, string>();
-  for (const row of rows.slice(1)) {
+  const siapMeetingBySatker = new Map<string, string>();
+  const configRowsBySatker = new Map<string, number[]>();
+  for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex];
     const satker = String(row[0] ?? '').trim();
     const rawSheetId = String(row[32] ?? '').trim();
     if (!satker) continue;
+    configRowsBySatker.set(
+      satker,
+      [...(configRowsBySatker.get(satker) ?? []), rowIndex + 1],
+    );
     const rawMasterOrganikId = String(row[6] ?? '').trim();
     if (rawMasterOrganikId) {
       masterOrganikBySatker.set(
         satker,
         rawMasterOrganikId.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1] ?? rawMasterOrganikId,
+      );
+    }
+    const rawSiapMeetingId = String(row[33] ?? '').trim();
+    if (rawSiapMeetingId) {
+      siapMeetingBySatker.set(
+        satker,
+        rawSiapMeetingId.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1] ?? rawSiapMeetingId,
       );
     }
     if (!rawSheetId) continue;
@@ -525,7 +541,13 @@ async function getSitatanSheetConfig(accessToken: string): Promise<SitatanSheetC
     satkersBySheetId.set(sheetId, [...(satkersBySheetId.get(sheetId) ?? []), satker]);
   }
 
-  const config = { bySatker, satkersBySheetId, masterOrganikBySatker };
+  const config = {
+    bySatker,
+    satkersBySheetId,
+    masterOrganikBySatker,
+    siapMeetingBySatker,
+    configRowsBySatker,
+  };
   sitatanSheetConfigCache = { expiresAt: Date.now() + SITATAN_CONFIG_CACHE_TTL_MS, config };
   return config;
 }
@@ -1228,6 +1250,20 @@ serve(async (req: Request) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
+      if (!['list', 'save', 'delete', 'generate', 'ensure-database'].includes(action)) {
+        return new Response(JSON.stringify({ error: 'Aksi Siap Meeting tidak dikenal.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const session = await verifySitatanSession(sessionToken || '');
+      if (!session || session.satker !== satker.trim()) {
+        return new Response(JSON.stringify({ error: 'Sesi login tidak valid untuk Satker ini. Silakan masuk kembali.' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
 
       const appsScriptUrl = Deno.env.get('SIAP_MEETING_APPS_SCRIPT_URL')?.trim() ?? '';
       const sharedToken = Deno.env.get('SIAP_MEETING_GAS_TOKEN') ?? '';
@@ -1241,6 +1277,35 @@ serve(async (req: Request) => {
       }
 
       try {
+        const accessToken = await getAccessToken();
+        const sitatanConfig = await getSitatanSheetConfig(accessToken);
+        const configRows = sitatanConfig.configRowsBySatker.get(session.satker) ?? [];
+        if (configRows.length !== 1) {
+          throw new Error('Konfigurasi Satker Siap Meeting tidak ditemukan atau tidak unik.');
+        }
+
+        const configuredSheetId = sitatanConfig.siapMeetingBySatker.get(session.satker) ?? '';
+        if (
+          action !== 'ensure-database'
+          && (!configuredSheetId || spreadsheetId !== configuredSheetId)
+        ) {
+          return new Response(JSON.stringify({ error: 'Spreadsheet Siap Meeting tidak diizinkan untuk Satker ini.' }), {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        if (
+          action === 'ensure-database'
+          && spreadsheetId
+          && configuredSheetId
+          && spreadsheetId !== configuredSheetId
+        ) {
+          return new Response(JSON.stringify({ error: 'Spreadsheet Siap Meeting tidak diizinkan untuk Satker ini.' }), {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
         const appsScriptResponse = await fetch(appsScriptUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1265,6 +1330,28 @@ serve(async (req: Request) => {
           throw new Error(typeof result?.error === 'string'
             ? result.error
             : 'Google Apps Script Siap Meeting tidak mengembalikan hasil.');
+        }
+        if (action === 'ensure-database') {
+          const createdSpreadsheetId = String(result.spreadsheetId ?? '').trim();
+          if (!/^[A-Za-z0-9_-]+$/.test(createdSpreadsheetId)) {
+            throw new Error('Apps Script Siap Meeting tidak mengembalikan ID spreadsheet yang valid.');
+          }
+          const configRow = configRows[0];
+          const configRange = encodeURIComponent(`satker_config!AH${configRow}`);
+          await fetchGoogleSheetsWithRetry(
+            `https://sheets.googleapis.com/v4/spreadsheets/${MASTER_CONFIG_SPREADSHEET_ID}/values/${configRange}?valueInputOption=RAW`,
+            {
+              method: 'PUT',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ values: [[createdSpreadsheetId]] }),
+            },
+            'Save Siap Meeting spreadsheet configuration',
+            3,
+          );
+          sitatanSheetConfigCache = null;
         }
         return new Response(JSON.stringify(result), {
           status: 200,
