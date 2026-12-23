@@ -116,7 +116,7 @@ export function HoloChatWidget() {
           size="icon"
           className="h-12 w-12 rounded-full shadow-xl"
           onClick={() => setOpen(true)}
-          aria-label="Buka Asisten Kecap Maja"
+          aria-label="Buka Si Kaja"
         >
           <Bot className="h-6 w-6" />
         </Button>
@@ -127,14 +127,14 @@ export function HoloChatWidget() {
   return (
     <section
       className="fixed bottom-5 right-5 z-[70] flex h-[520px] max-h-[calc(100vh-40px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border bg-card shadow-2xl"
-      aria-label="Chat Asisten Kecap Maja"
+      aria-label="Chat Si Kaja"
     >
       <header className="flex items-center gap-3 bg-primary px-4 py-3 text-primary-foreground">
         <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-foreground/15">
           <Bot className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">Asisten Kecap Maja</p>
+          <p className="font-semibold">Si Kaja</p>
           <p className="text-xs opacity-90">Asisten virtual aplikasi Kecap Maja</p>
         </div>
         <Button type="button" variant="ghost" size="icon" onClick={reset} disabled={busy} aria-label="Reset percakapan">
