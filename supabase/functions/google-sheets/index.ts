@@ -13,7 +13,7 @@ const corsHeaders = {
 
 interface SheetOperation {
   spreadsheetId: string;
-  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'karierku-authenticate' | 'karierku-pak-monthly' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc' | 'siap-meeting';
+  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'karierku-authenticate' | 'karierku-pak-monthly' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc' | 'sitatan-upcoming-birthdays' | 'siap-meeting';
   range?: string;
   values?: any[][];
   rowIndex?: number;
@@ -695,6 +695,33 @@ function getHeaderIndex(headers: unknown[], ...names: string[]): number {
   return names.map((name) => normalized.indexOf(name.toLowerCase())).find((index) => index >= 0) ?? -1;
 }
 
+function getJakartaDateParts(): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    day: 'numeric',
+    month: 'numeric',
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+  }).formatToParts(new Date());
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((item) => item.type === type)?.value);
+  return { year: part('year'), month: part('month'), day: part('day') };
+}
+
+function getBirthdayFromNip(value: unknown): { year: number; month: number; day: number } | null {
+  const birthDateText = String(value ?? '').replace(/\D/g, '').slice(0, 8);
+  if (!/^\d{8}$/.test(birthDateText)) return null;
+  const year = Number(birthDateText.slice(0, 4));
+  const month = Number(birthDateText.slice(4, 6));
+  const day = Number(birthDateText.slice(6, 8));
+  const birthDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    birthDate.getUTCFullYear() !== year
+    || birthDate.getUTCMonth() !== month - 1
+    || birthDate.getUTCDate() !== day
+  ) return null;
+  return { year, month, day };
+}
+
 function getSheetValue(headers: unknown[], row: unknown[], ...names: string[]): unknown {
   const index = getHeaderIndex(headers, ...names);
   return index < 0 ? '' : row[index] ?? '';
@@ -1236,6 +1263,7 @@ serve(async (req: Request) => {
     if (!spreadsheetId
       && operation !== 'sitatan-authenticate'
       && operation !== 'karierku-authenticate'
+      && operation !== 'sitatan-upcoming-birthdays'
       && !(operation === 'siap-meeting' && action === 'ensure-database')) {
       return new Response(JSON.stringify({ error: 'Missing required field: spreadsheetId' }), {
         status: 400,
@@ -1514,6 +1542,73 @@ serve(async (req: Request) => {
         expiresAt: Date.now() + 24 * 60 * 60 * 1000,
       });
       return new Response(JSON.stringify({ sessionToken: issuedToken }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (operation === 'sitatan-upcoming-birthdays') {
+      const session = await verifySitatanSession(sessionToken || '');
+      if (!session) {
+        return new Response(JSON.stringify({ error: 'Sesi login tidak valid. Keluar lalu masuk kembali.' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const configRows = sitatanConfig.configRowsBySatker.get(session.satker) ?? [];
+      const masterOrganikId = sitatanConfig.masterOrganikBySatker.get(session.satker);
+      if (configRows.length !== 1 || !masterOrganikId) {
+        return new Response(JSON.stringify({ error: 'Master Organik untuk Satker akun ini belum dikonfigurasi dengan benar.' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const masterRange = encodeURIComponent('MASTER.ORGANIK!A:D');
+      const masterData = await fetchGoogleSheetsWithRetry(
+        `https://sheets.googleapis.com/v4/spreadsheets/${masterOrganikId}/values/${masterRange}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'Read upcoming employee birthdays',
+        3,
+      );
+      const rows: unknown[][] = Array.isArray(masterData.values) ? masterData.values : [];
+      const headers = rows[0] ?? [];
+      const nipIndex = getHeaderIndex(headers, 'NIP', 'NIP_BPS');
+      const nameIndex = getHeaderIndex(headers, 'Nama');
+      if (nipIndex < 0 || nameIndex < 0) {
+        throw new Error('Header NIP atau Nama tidak ditemukan di Master Organik Satker.');
+      }
+
+      const today = getJakartaDateParts();
+      const lastDayOfMonth = new Date(Date.UTC(today.year, today.month, 0)).getUTCDate();
+      const monthName = new Intl.DateTimeFormat('id-ID', {
+        month: 'long',
+        timeZone: 'UTC',
+      }).format(new Date(Date.UTC(today.year, today.month - 1, 1)));
+      const upcomingBirthdays = rows.slice(1)
+        .map((row) => {
+          const name = String(row[nameIndex] ?? '').trim();
+          const birthDate = getBirthdayFromNip(row[nipIndex]);
+          if (!name || !birthDate || birthDate.month !== today.month || birthDate.day < today.day) return null;
+          const dateThisYear = new Date(Date.UTC(today.year, birthDate.month - 1, birthDate.day));
+          if (
+            dateThisYear.getUTCMonth() !== birthDate.month - 1
+            || dateThisYear.getUTCDate() !== birthDate.day
+          ) return null;
+          return {
+            name,
+            day: birthDate.day,
+            date: `${birthDate.day} ${monthName}`,
+          };
+        })
+        .filter((birthday): birthday is { name: string; day: number; date: string } => birthday !== null)
+        .sort((left, right) => left.day - right.day || left.name.localeCompare(right.name, 'id'));
+
+      return new Response(JSON.stringify({
+        birthdays: upcomingBirthdays.map(({ name, date }) => ({ name, date })),
+        rangeLabel: `${today.day}–${lastDayOfMonth} ${monthName} ${today.year}`,
+      }), {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });

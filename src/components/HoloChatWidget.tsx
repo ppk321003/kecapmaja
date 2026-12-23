@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, RotateCcw, Send, X } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,12 +10,38 @@ interface Message {
   content: string;
 }
 
+interface UpcomingBirthday {
+  name: string;
+  date: string;
+}
+
+interface UpcomingBirthdaysResponse {
+  birthdays: UpcomingBirthday[];
+  rangeLabel: string;
+}
+
 const QUICK_PROMPTS = [
   'Bagaimana membuat Surat Dinas atau Formulir Permintaan di Sitatan?',
   'Bagaimana mencari dokumen di Bank Dokumen?',
   'Apa saja yang bisa dilakukan di KarierKu?',
   'Bagaimana memeriksa sisa SBML mitra?',
 ];
+
+function isEmployeeBirthdayQuery(message: string): boolean {
+  const asksAboutBirthdays = /\b(?:ulang\s*tahun|ultah)\b/i.test(message);
+  const asksWho = /\b(?:siapa|siapakah|pegawai|karyawan)\b/i.test(message);
+  const asksUpcoming = /\b(?:akan|terdekat|dekat|bulan ini|minggu ini|hari ini)\b/i.test(message);
+  return asksAboutBirthdays && (asksWho || asksUpcoming);
+}
+
+function isUpcomingBirthday(value: unknown): value is UpcomingBirthday {
+  return typeof value === 'object'
+    && value !== null
+    && 'name' in value
+    && typeof value.name === 'string'
+    && 'date' in value
+    && typeof value.date === 'string';
+}
 
 function renderAssistantContent(content: string) {
   return content.split(/(\*\*[^*\n]+\*\*)/g).map((part, index) => (
@@ -45,6 +72,7 @@ async function getChatErrorMessage(error: unknown): Promise<string> {
 }
 
 export function HoloChatWidget() {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -73,6 +101,36 @@ export function HoloChatWidget() {
     setMessages((current) => [...current, { role: 'user', content: message }]);
 
     try {
+      if (isEmployeeBirthdayQuery(message)) {
+        const sessionToken = user?.sitatanEdgeSessionToken;
+        if (!sessionToken) {
+          throw new Error('Sesi untuk memeriksa Master Organik belum siap. Keluar lalu masuk kembali untuk memperbaruinya.');
+        }
+
+        const { data, error } = await supabase.functions.invoke<UpcomingBirthdaysResponse>('google-sheets', {
+          body: {
+            operation: 'sitatan-upcoming-birthdays',
+            spreadsheetId: '',
+            sessionToken,
+          },
+        });
+        if (error) throw new Error(await getChatErrorMessage(error));
+        if (
+          !data
+          || typeof data.rangeLabel !== 'string'
+          || !Array.isArray(data.birthdays)
+          || !data.birthdays.every(isUpcomingBirthday)
+        ) {
+          throw new Error('Data ulang tahun dari Master Organik tidak valid.');
+        }
+
+        const answer = data.birthdays.length
+          ? `Berdasarkan NIP di Master Organik Satker Anda, ulang tahun yang tersisa bulan ini (${data.rangeLabel}):\n${data.birthdays.map((birthday) => `• ${birthday.name}: ${birthday.date}`).join('\n')}`
+          : `Tidak ada pegawai di Master Organik Satker Anda yang berulang tahun pada sisa bulan ini (${data.rangeLabel}).`;
+        setMessages((current) => [...current, { role: 'assistant', content: answer }]);
+        return;
+      }
+
       const { data, error } = await supabase.functions.invoke('ai-chat', {
         body: {
           message,
