@@ -112,8 +112,6 @@ function renderAssistantContent(content: string) {
         <span key={index}>
           <a
             href={href}
-            target="_blank"
-            rel="noopener noreferrer"
             className="break-all text-primary underline underline-offset-2"
           >
             {href}

@@ -262,7 +262,7 @@ async function fallbackResponse(messages: ChatMessage[]): Promise<Response> {
   } catch (sambaNovaError) {
     console.error('[ai-chat] Fallback SambaNova gagal:', sambaNovaError);
     return jsonResponse({
-      error: 'Asisten sedang tidak tersedia. Coba lagi beberapa saat.',
+      error: 'Waduh, Kaja lagi istirahat dulu nih! 😴 Coba ngobrol lagi besok, ya. Kalau butuh bantuan sekarang, langsung hubungi pengembang Kecap Maja',
     }, 503);
   }
 }
