@@ -49,7 +49,7 @@ export function HoloChatWidget() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: 'Halo! Saya Asisten Kecap Maja. Tanyakan cara menggunakan fitur aplikasi atau pilih salah satu contoh pertanyaan di bawah.',
+      content: 'Halo! Ada pertanyaan?',
     },
   ]);
   const [input, setInput] = useState('');
@@ -148,7 +148,7 @@ export function HoloChatWidget() {
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
         {messages.map((message, index) => (
           <div key={`${message.role}-${index}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm ${message.role === 'user' ? 'bg-primary text-primary-foreground' : 'border bg-muted/40'}`}>
+            <div className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 ${message.role === 'user' ? 'text-sm bg-primary text-primary-foreground' : index === 0 ? 'text-xs border bg-muted/40' : 'text-sm border bg-muted/40'}`}>
             {message.role === 'assistant' ? renderAssistantContent(message.content) : message.content}
             </div>
           </div>
