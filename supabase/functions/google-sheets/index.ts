@@ -1581,33 +1581,50 @@ serve(async (req: Request) => {
       }
 
       const today = getJakartaDateParts();
-      const lastDayOfMonth = new Date(Date.UTC(today.year, today.month, 0)).getUTCDate();
-      const monthName = new Intl.DateTimeFormat('id-ID', {
+      const rangeStart = Date.UTC(today.year, today.month - 1, today.day);
+      const endYear = today.year + 1;
+      const endDay = Math.min(
+        today.day,
+        new Date(Date.UTC(endYear, today.month, 0)).getUTCDate(),
+      );
+      const rangeEnd = Date.UTC(endYear, today.month - 1, endDay);
+      const dateFormatter = new Intl.DateTimeFormat('id-ID', {
+        day: 'numeric',
         month: 'long',
         timeZone: 'UTC',
-      }).format(new Date(Date.UTC(today.year, today.month - 1, 1)));
+        year: 'numeric',
+      });
       const upcomingBirthdays = rows.slice(1)
         .map((row) => {
           const name = String(row[nameIndex] ?? '').trim();
           const birthDate = getBirthdayFromNip(row[nipIndex]);
-          if (!name || !birthDate || birthDate.month !== today.month || birthDate.day < today.day) return null;
-          const dateThisYear = new Date(Date.UTC(today.year, birthDate.month - 1, birthDate.day));
+          if (!name || !birthDate) return null;
+          let occurrence = new Date(Date.UTC(today.year, birthDate.month - 1, birthDate.day));
           if (
-            dateThisYear.getUTCMonth() !== birthDate.month - 1
-            || dateThisYear.getUTCDate() !== birthDate.day
+            occurrence.getUTCMonth() !== birthDate.month - 1
+            || occurrence.getUTCDate() !== birthDate.day
+            || occurrence.getTime() < rangeStart
+          ) {
+            occurrence = new Date(Date.UTC(today.year + 1, birthDate.month - 1, birthDate.day));
+          }
+          if (
+            occurrence.getUTCMonth() !== birthDate.month - 1
+            || occurrence.getUTCDate() !== birthDate.day
+            || occurrence.getTime() < rangeStart
+            || occurrence.getTime() > rangeEnd
           ) return null;
           return {
             name,
-            day: birthDate.day,
-            date: `${birthDate.day} ${monthName}`,
+            timestamp: occurrence.getTime(),
+            date: dateFormatter.format(occurrence),
           };
         })
-        .filter((birthday): birthday is { name: string; day: number; date: string } => birthday !== null)
-        .sort((left, right) => left.day - right.day || left.name.localeCompare(right.name, 'id'));
+        .filter((birthday): birthday is { name: string; timestamp: number; date: string } => birthday !== null)
+        .sort((left, right) => left.timestamp - right.timestamp || left.name.localeCompare(right.name, 'id'));
 
       return new Response(JSON.stringify({
         birthdays: upcomingBirthdays.map(({ name, date }) => ({ name, date })),
-        rangeLabel: `${today.day}–${lastDayOfMonth} ${monthName} ${today.year}`,
+        rangeLabel: `${dateFormatter.format(new Date(rangeStart))}–${dateFormatter.format(new Date(rangeEnd))}`,
       }), {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },

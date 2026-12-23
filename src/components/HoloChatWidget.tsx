@@ -125,8 +125,8 @@ export function HoloChatWidget() {
         }
 
         const answer = data.birthdays.length
-          ? `Berdasarkan NIP di Master Organik Satker Anda, ulang tahun yang tersisa bulan ini (${data.rangeLabel}):\n${data.birthdays.map((birthday) => `• ${birthday.name}: ${birthday.date}`).join('\n')}`
-          : `Tidak ada pegawai di Master Organik Satker Anda yang berulang tahun pada sisa bulan ini (${data.rangeLabel}).`;
+          ? `Berdasarkan NIP di Master Organik Satker Anda, ulang tahun dalam 12 bulan ke depan (${data.rangeLabel}):\n${data.birthdays.map((birthday) => `• ${birthday.name}: ${birthday.date}`).join('\n')}`
+          : `Tidak ada pegawai di Master Organik Satker Anda yang berulang tahun dalam 12 bulan ke depan (${data.rangeLabel}).`;
         setMessages((current) => [...current, { role: 'assistant', content: answer }]);
         return;
       }
