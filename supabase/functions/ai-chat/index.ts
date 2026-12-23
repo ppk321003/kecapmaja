@@ -4,6 +4,7 @@ declare const Deno: {
   env: {
     get(name: string): string | undefined;
   };
+  serve(handler: (request: Request) => Response | Promise<Response>): void;
 };
 
 const corsHeaders = {
@@ -17,6 +18,13 @@ interface ChatRequest {
   message?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
+
+type ChatMessage = {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+};
+
+const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -36,6 +44,94 @@ function getAssistantText(content: unknown): string {
     .join('');
 }
 
+function prepareCloudflareMessages(messages: ChatMessage[]): ChatMessage[] {
+  const instructions = messages
+    .filter((message) => message.role === 'system')
+    .map((message) => message.content)
+    .join('\n\n');
+  const conversation: ChatMessage[] = [];
+
+  for (const message of messages) {
+    if (message.role === 'system') continue;
+    const previous = conversation[conversation.length - 1];
+    if (!previous && message.role === 'assistant') continue;
+    if (previous?.role === message.role) {
+      previous.content += `\n\n${message.content}`;
+    } else {
+      conversation.push({ ...message });
+    }
+  }
+
+  if (!conversation.length || conversation[0].role !== 'user') {
+    throw new Error('Percakapan tidak memiliki pesan pengguna yang valid untuk Cloudflare Workers AI.');
+  }
+  conversation[0].content = `${instructions}\n\n${conversation[0].content}`;
+  return conversation;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function getCloudflareAnswer(messages: ChatMessage[]): Promise<string> {
+  const accountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
+  const apiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
+  if (!/^[a-f0-9]{32}$/i.test(accountId) || !apiToken) {
+    throw new Error('Cloudflare Workers AI fallback belum dikonfigurasi dengan benar.');
+  }
+
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: CLOUDFLARE_CHAT_MODEL,
+        messages: prepareCloudflareMessages(messages),
+        temperature: 0.2,
+        max_tokens: 1024,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
+  );
+
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const errors = isRecord(data) && Array.isArray(data.errors) ? data.errors : [];
+    const detail = errors
+      .map((item) => isRecord(item) && typeof item.message === 'string' ? item.message : '')
+      .filter(Boolean)
+      .join('; ')
+      .slice(0, 240);
+    throw new Error(
+      `Cloudflare Workers AI mengembalikan HTTP ${response.status}${detail ? `: ${detail}` : '.'}`,
+    );
+  }
+
+  const choices = isRecord(data) && Array.isArray(data.choices) ? data.choices : [];
+  const choice = isRecord(choices[0]) ? choices[0] : null;
+  const message = choice && isRecord(choice.message) ? choice.message : null;
+  const answer = getAssistantText(message?.content).trim();
+  if (!answer) throw new Error('Cloudflare Workers AI tidak mengembalikan jawaban.');
+  return answer;
+}
+
+async function cloudflareFallbackResponse(messages: ChatMessage[]): Promise<Response> {
+  try {
+    const answer = await getCloudflareAnswer(messages);
+    console.warn('[ai-chat] OpenRouter tidak tersedia; jawaban dilayani Cloudflare Workers AI.');
+    return jsonResponse({ answer });
+  } catch (error) {
+    console.error('[ai-chat] Fallback Cloudflare Workers AI gagal:', error);
+    return jsonResponse({
+      error: 'Asisten sedang tidak tersedia. Coba lagi beberapa saat.',
+    }, 503);
+  }
+}
+
 async function readSheetTitles(accessToken: string): Promise<string[]> {
   const response = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${KNOWLEDGE_SPREADSHEET_ID}?fields=sheets.properties.title`,
@@ -53,6 +149,9 @@ async function loadKnowledge(accessToken: string | null): Promise<string> {
   try {
     titles = await readPublicSheetTitles();
   } catch {
+    if (!accessToken) {
+      throw new Error('Basis pengetahuan publik tidak dapat dibaca dan token Google tidak tersedia.');
+    }
     titles = await readSheetTitles(accessToken);
   }
   const sections: string[] = [];
@@ -125,7 +224,7 @@ async function readPublicSheetValues(title: string): Promise<string[][]> {
   );
 }
 
-Deno.serve(async (request) => {
+Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -146,7 +245,11 @@ Deno.serve(async (request) => {
   const history = Array.isArray(body.history) ? body.history : [];
 
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim();
-  if (!apiKey) return jsonResponse({ error: 'OPENROUTER_API_KEY belum dikonfigurasi.' }, 503);
+  const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
+  const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
+  if (!apiKey && (!cloudflareAccountId || !cloudflareApiToken)) {
+    return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
+  }
 
   try {
     let accessToken: string | null = null;
@@ -162,7 +265,7 @@ Deno.serve(async (request) => {
       }, 503);
     }
 
-    const messages = [
+    const messages: ChatMessage[] = [
       {
         role: 'system',
         content:
@@ -187,25 +290,45 @@ Deno.serve(async (request) => {
       { role: 'user', content: message },
     ];
 
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://simaaja.id',
-        'X-Title': 'Asisten Kecap Maja',
-      },
-      body: JSON.stringify({
-        model: 'openrouter/free',
-        messages,
-        temperature: 0.2,
-        max_tokens: 2048,
-      }),
-    });
+    if (!apiKey) {
+      console.warn('[ai-chat] OPENROUTER_API_KEY tidak tersedia; menggunakan Cloudflare Workers AI.');
+      return await cloudflareFallbackResponse(messages);
+    }
 
-    const data = await response.json();
+    let response: Response;
+    let data: Record<string, unknown>;
+    try {
+      response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://simaaja.id',
+          'X-Title': 'Asisten Kecap Maja',
+        },
+        body: JSON.stringify({
+          model: 'openrouter/free',
+          messages,
+          temperature: 0.2,
+          max_tokens: 2048,
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      const parsed: unknown = await response.json();
+      if (!isRecord(parsed)) throw new Error('OpenRouter mengembalikan format respons yang tidak valid.');
+      data = parsed;
+    } catch (error) {
+      console.warn('[ai-chat] Permintaan OpenRouter gagal; mencoba Cloudflare Workers AI.', error);
+      return await cloudflareFallbackResponse(messages);
+    }
+
     if (!response.ok) {
-      const detail = data?.error?.message ?? data?.error?.code ?? 'OpenRouter menolak permintaan.';
+      const providerError = isRecord(data.error) ? data.error : {};
+      const detail = providerError.message ?? providerError.code ?? 'OpenRouter menolak permintaan.';
+      if (response.status === 429 || response.status >= 500) {
+        console.warn(`[ai-chat] OpenRouter mengembalikan HTTP ${response.status}; mencoba Cloudflare Workers AI.`);
+        return await cloudflareFallbackResponse(messages);
+      }
       if (response.status === 401 || String(detail).toLowerCase().includes('missing authentication header')) {
         console.error('OpenRouter authentication failed; check OPENROUTER_API_KEY.');
         return jsonResponse({
@@ -215,20 +338,18 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: String(detail) }, 502);
     }
 
-    const choice = data?.choices?.[0];
-    const answer = getAssistantText(choice?.message?.content).trim();
+    const choices = Array.isArray(data.choices) ? data.choices : [];
+    const choice = isRecord(choices[0]) ? choices[0] : {};
+    const assistantMessage = isRecord(choice.message) ? choice.message : {};
+    const answer = getAssistantText(assistantMessage.content).trim();
     if (!answer) {
       const finishReason = choice?.finish_reason;
       console.error('OpenRouter returned no visible answer.', {
-        model: data?.model,
+        model: data.model,
         finishReason,
-        usage: data?.usage,
+        usage: data.usage,
       });
-      return jsonResponse({
-        error: finishReason === 'length'
-          ? 'Jawaban belum selesai karena batas token tercapai. Coba ajukan pertanyaan yang lebih singkat.'
-          : 'Asisten Kecap Maja sedang gak mood untuk komunikasi :(',
-      }, 502);
+      return await cloudflareFallbackResponse(messages);
     }
     return jsonResponse({ answer });
   } catch (error) {
