@@ -26,6 +26,7 @@ type ChatMessage = {
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
+const SAMBANOVA_CHAT_MODEL = 'gpt-oss-120b';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -201,6 +202,42 @@ async function getGeminiAnswer(messages: ChatMessage[]): Promise<string> {
   return answer;
 }
 
+async function getSambaNovaAnswer(messages: ChatMessage[]): Promise<string> {
+  const apiKey = Deno.env.get('SAMBANOVA_API_KEY')?.trim() ?? '';
+  if (!apiKey) throw new Error('Secret SAMBANOVA_API_KEY belum dikonfigurasi.');
+
+  const response = await fetch('https://api.sambanova.ai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: SAMBANOVA_CHAT_MODEL,
+      messages,
+      temperature: 0.2,
+      max_tokens: 1024,
+    }),
+    signal: AbortSignal.timeout(45_000),
+  });
+
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const providerError = isRecord(data) && isRecord(data.error) ? data.error : {};
+    const detail = typeof providerError.message === 'string'
+      ? `: ${providerError.message.slice(0, 240)}`
+      : '.';
+    throw new Error(`SambaNova mengembalikan HTTP ${response.status}${detail}`);
+  }
+
+  const choices = isRecord(data) && Array.isArray(data.choices) ? data.choices : [];
+  const choice = isRecord(choices[0]) ? choices[0] : null;
+  const message = choice && isRecord(choice.message) ? choice.message : null;
+  const answer = removeKnowledgeSourceIds(getAssistantText(message?.content));
+  if (!answer) throw new Error('SambaNova tidak mengembalikan jawaban.');
+  return answer;
+}
+
 async function fallbackResponse(messages: ChatMessage[]): Promise<Response> {
   try {
     const answer = await getCloudflareAnswer(messages);
@@ -216,6 +253,14 @@ async function fallbackResponse(messages: ChatMessage[]): Promise<Response> {
     return jsonResponse({ answer });
   } catch (geminiError) {
     console.error('[ai-chat] Fallback Gemini gagal:', geminiError);
+  }
+
+  try {
+    const answer = await getSambaNovaAnswer(messages);
+    console.warn('[ai-chat] Provider sebelumnya tidak tersedia; jawaban dilayani SambaNova.');
+    return jsonResponse({ answer });
+  } catch (sambaNovaError) {
+    console.error('[ai-chat] Fallback SambaNova gagal:', sambaNovaError);
     return jsonResponse({
       error: 'Asisten sedang tidak tersedia. Coba lagi beberapa saat.',
     }, 503);
@@ -338,7 +383,8 @@ Deno.serve(async (request: Request) => {
   const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
-  if (!apiKey && (!cloudflareAccountId || !cloudflareApiToken) && !geminiApiKey) {
+  const sambaNovaApiKey = Deno.env.get('SAMBANOVA_API_KEY')?.trim() ?? '';
+  if (!apiKey && (!cloudflareAccountId || !cloudflareApiToken) && !geminiApiKey && !sambaNovaApiKey) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
   }
 

@@ -190,7 +190,7 @@ export function HoloChatWidget() {
         </div>
         <div className="min-w-0 flex-1">
           <p className="font-semibold">Si Kaja</p>
-          <p className="text-xs opacity-90">Asisten virtual aplikasi Kecap Maja</p>
+          <p className="text-xs opacity-90">Asisten virtual Kecap Maja</p>
         </div>
         <Button type="button" variant="ghost" size="icon" onClick={reset} disabled={busy} aria-label="Reset percakapan">
           <RotateCcw className="h-4 w-4" />
@@ -206,7 +206,7 @@ export function HoloChatWidget() {
             <div className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 ${message.role === 'user' ? 'text-sm bg-primary text-primary-foreground' : index === 0 ? 'text-xs border bg-muted/40' : 'text-sm border bg-muted/40'}`}>
             {message.isWelcome ? (
               <span className="inline-flex items-center gap-1">
-                Halo{displayName ? ` ${displayName},` : ''} saya Kaja, siap bantu Anda
+                Halo{displayName ? ` ${displayName},` : ''} Punya pertanyaan atau butuh bantuan? Kaja siap membantu melalui chat ini.
                 <Smile className="h-4 w-4 shrink-0" aria-hidden="true" />
               </span>
             ) : message.role === 'assistant' ? renderAssistantContent(message.content) : message.content}
