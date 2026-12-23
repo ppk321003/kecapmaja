@@ -19,11 +19,19 @@ interface User {
   spkFunction?: string;
   sitatanToken?: string;
   sitatanSessionError?: string;
+  sitatanSessionPending?: boolean;
   karierkuToken?: string;
+  karierkuSessionError?: string;
+  karierkuSessionPending?: boolean;
   bankDokumenSessionToken?: string;
   bankDokumenSessionError?: string;
+  bankDokumenSessionPending?: boolean;
   mitra2027SessionToken?: string;
+  mitra2027SessionError?: string;
+  mitra2027SessionPending?: boolean;
   sensusKbliSessionToken?: string;
+  sensusKbliSessionError?: string;
+  sensusKbliSessionPending?: boolean;
 }
 
 interface AuthContextType {
@@ -52,14 +60,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (restoredUser.karierkuToken && !isKarierkuAppsScriptSessionToken(restoredUser.karierkuToken)) {
       restoredUser.karierkuToken = undefined;
     }
+    restoredUser.sitatanSessionPending = false;
+    restoredUser.karierkuSessionPending = false;
+    restoredUser.bankDokumenSessionPending = false;
+    restoredUser.mitra2027SessionPending = false;
+    restoredUser.sensusKbliSessionPending = false;
     return restoredUser;
   });
   const [isLoading, setIsLoading] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
+  const authGenerationRef = useRef(0);
 
   // Logout function
   const logout = useCallback(() => {
+    authGenerationRef.current += 1;
+    setIsLoading(false);
     const bankDokumenSessionToken = user?.bankDokumenSessionToken;
     if (bankDokumenSessionToken) {
       void supabase.functions.invoke('bank-dokumen', {
@@ -155,10 +171,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   const login = async (username: string, password: string): Promise<boolean> => {
+    const loginGeneration = ++authGenerationRef.current;
     setIsLoading(true);
+    const finishLogin = () => {
+      if (authGenerationRef.current === loginGeneration) setIsLoading(false);
+    };
     try {
       let userRows: string[][] = [];
-
 
       // Login membaca daftar pengguna LANGSUNG dari Google Sheets (tanpa Supabase).
       try {
@@ -169,12 +188,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         userRows = values || [];
       } catch (readError) {
         console.error('[AuthContext.login] Gagal membaca sheet user:', readError);
-        setIsLoading(false);
+        finishLogin();
         return false;
       }
 
+      if (authGenerationRef.current !== loginGeneration) return false;
       if (userRows.length <= 1) {
-        setIsLoading(false);
+        finishLogin();
         return false;
       }
 
@@ -193,15 +213,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           u.password === password
       );
 
-      if (foundUser) {
-        let sitatanToken: string | undefined;
-        let sitatanSessionError: string | undefined;
-        let karierkuToken: string | undefined;
-        let bankDokumenSessionToken: string | undefined;
-        let bankDokumenSessionError: string | undefined;
-        let mitra2027SessionToken: string | undefined;
-        let sensusKbliSessionToken: string | undefined;
-        if (foundUser.satker) {
+      if (!foundUser) {
+        finishLogin();
+        return false;
+      }
+
+      const mitraAppsScriptUrl = String(import.meta.env.VITE_MITRA_2027_APPS_SCRIPT_URL || '').trim();
+      const shouldCreateMitraSession = foundUser.satker === '3210' && Boolean(mitraAppsScriptUrl);
+      const shouldCreateKbliSession = foundUser.satker === '3210' && Boolean(SENSUS_KBLI_APPS_SCRIPT_URL);
+
+      console.log('[AuthContext.login] User found:', {
+        username: foundUser.username,
+        role: foundUser.role,
+        satker: foundUser.satker,
+      });
+
+      setUser({
+        username: foundUser.username,
+        role: foundUser.role,
+        satker: foundUser.satker,
+        spkFunction: foundUser.spkFunction,
+        sitatanSessionPending: Boolean(foundUser.satker),
+        karierkuSessionPending: Boolean(foundUser.satker),
+        bankDokumenSessionPending: true,
+        mitra2027SessionPending: shouldCreateMitraSession,
+        sensusKbliSessionPending: shouldCreateKbliSession,
+      });
+      finishLogin();
+
+      const updateCurrentUser = (changes: Partial<User>) => {
+        if (authGenerationRef.current !== loginGeneration) return;
+        setUser((current) => {
+          if (!current || current.username.toLowerCase() !== foundUser.username.toLowerCase()) return current;
+          return { ...current, ...changes };
+        });
+      };
+
+      if (foundUser.satker) {
+        void (async () => {
           try {
             const data = await invokeSitatanAppsScript<{ sessionToken?: string }>({
               operation: 'sitatan-authenticate',
@@ -212,14 +261,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (typeof data.sessionToken !== 'string' || !isSitatanAppsScriptSessionToken(data.sessionToken)) {
               throw new Error('Apps Script tidak memberikan sesi Sitatan yang valid.');
             }
-            sitatanToken = data.sessionToken;
+            updateCurrentUser({
+              sitatanToken: data.sessionToken,
+              sitatanSessionError: undefined,
+              sitatanSessionPending: false,
+            });
           } catch (sessionError) {
             console.warn('[AuthContext.login] Tidak dapat membuat sesi Sitatan:', sessionError);
-            sitatanSessionError = sessionError instanceof Error
-              ? sessionError.message
-              : 'Sesi Sitatan belum tersedia. Coba masuk kembali setelah integrasi dikonfigurasi.';
+            updateCurrentUser({
+              sitatanSessionError: sessionError instanceof Error
+                ? sessionError.message
+                : 'Sesi Sitatan belum tersedia. Coba masuk kembali setelah integrasi dikonfigurasi.',
+              sitatanSessionPending: false,
+            });
           }
+        })();
 
+        void (async () => {
           try {
             const data = await invokeKarierkuAppsScript<{ sessionToken?: string }>({
               operation: 'karierku-authenticate',
@@ -230,12 +288,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (typeof data.sessionToken !== 'string' || !isKarierkuAppsScriptSessionToken(data.sessionToken)) {
               throw new Error('Apps Script tidak memberikan sesi KarierKu yang valid.');
             }
-            karierkuToken = data.sessionToken;
+            updateCurrentUser({
+              karierkuToken: data.sessionToken,
+              karierkuSessionError: undefined,
+              karierkuSessionPending: false,
+            });
           } catch (sessionError) {
             console.warn('[AuthContext.login] Tidak dapat membuat sesi KarierKu:', sessionError);
+            updateCurrentUser({
+              karierkuSessionError: sessionError instanceof Error
+                ? sessionError.message
+                : 'Sesi KarierKu belum tersedia. Coba masuk kembali setelah integrasi dikonfigurasi.',
+              karierkuSessionPending: false,
+            });
           }
-        }
+        })();
+      }
 
+      void (async () => {
         try {
           const { data, error } = await supabase.functions.invoke('bank-dokumen', {
             body: {
@@ -248,7 +318,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (typeof data?.sessionToken !== 'string') {
             throw new Error('Layanan tidak mengembalikan sesi.');
           }
-          bankDokumenSessionToken = data.sessionToken;
+          if (authGenerationRef.current !== loginGeneration) {
+            const { error: logoutError } = await supabase.functions.invoke('bank-dokumen', {
+              body: { action: 'logout', sessionToken: data.sessionToken },
+            });
+            if (logoutError) console.warn('[AuthContext.login] Sesi Bank Dokumen usang tidak dapat dicabut:', logoutError);
+            return;
+          }
+          updateCurrentUser({
+            bankDokumenSessionToken: data.sessionToken,
+            bankDokumenSessionError: undefined,
+            bankDokumenSessionPending: false,
+          });
         } catch (sessionError) {
           console.error('[AuthContext.login] Tidak dapat membuat sesi Bank Dokumen:', sessionError);
           const response = sessionError instanceof Error
@@ -257,16 +338,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const responseError = response instanceof Response
             ? await response.clone().json().catch(() => null) as { error?: string } | null
             : null;
-          bankDokumenSessionError = responseError?.error
-            || (sessionError instanceof Error ? sessionError.message : '')
-            || 'Sesi Bank Dokumen belum tersedia. Coba masuk kembali setelah layanan dikonfigurasi.';
+          updateCurrentUser({
+            bankDokumenSessionError: responseError?.error
+              || (sessionError instanceof Error ? sessionError.message : '')
+              || 'Sesi Bank Dokumen belum tersedia. Coba masuk kembali setelah layanan dikonfigurasi.',
+            bankDokumenSessionPending: false,
+          });
         }
+      })();
 
-        const appsScriptUrl = String(import.meta.env.VITE_MITRA_2027_APPS_SCRIPT_URL || '').trim();
-        if (foundUser.satker === '3210' && appsScriptUrl) {
+      if (shouldCreateMitraSession) {
+        void (async () => {
           let bridge: ReturnType<typeof createMitra2027AppsScriptBridge> | null = null;
           try {
-            bridge = createMitra2027AppsScriptBridge(appsScriptUrl);
+            bridge = createMitra2027AppsScriptBridge(mitraAppsScriptUrl);
             await bridge.ready;
             const result = await bridge.invoke<unknown>('authenticate', {
               username: foundUser.username,
@@ -281,15 +366,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ) {
               throw new Error('Apps Script tidak memberikan sesi Mitra yang valid.');
             }
-            mitra2027SessionToken = result.sessionToken;
+            updateCurrentUser({
+              mitra2027SessionToken: result.sessionToken,
+              mitra2027SessionError: undefined,
+              mitra2027SessionPending: false,
+            });
           } catch (sessionError) {
             console.warn('[AuthContext.login] Tidak dapat membuat sesi Mitra 2027:', sessionError);
+            updateCurrentUser({
+              mitra2027SessionError: sessionError instanceof Error
+                ? sessionError.message
+                : 'Sesi Mitra 2027 belum tersedia.',
+              mitra2027SessionPending: false,
+            });
           } finally {
             bridge?.dispose();
           }
-        }
+        })();
+      }
 
-        if (foundUser.satker === '3210' && SENSUS_KBLI_APPS_SCRIPT_URL) {
+      if (shouldCreateKbliSession) {
+        void (async () => {
           let bridge: ReturnType<typeof createSensusKbliAppsScriptBridge> | null = null;
           try {
             bridge = createSensusKbliAppsScriptBridge(SENSUS_KBLI_APPS_SCRIPT_URL);
@@ -307,59 +404,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ) {
               throw new Error('Apps Script tidak memberikan sesi Kalkulator KBLI yang valid.');
             }
-            sensusKbliSessionToken = result.sessionToken;
+            updateCurrentUser({
+              sensusKbliSessionToken: result.sessionToken,
+              sensusKbliSessionError: undefined,
+              sensusKbliSessionPending: false,
+            });
           } catch (sessionError) {
             console.warn('[AuthContext.login] Tidak dapat membuat sesi Kalkulator KBLI:', sessionError);
+            updateCurrentUser({
+              sensusKbliSessionError: sessionError instanceof Error
+                ? sessionError.message
+                : 'Sesi Kalkulator KBLI belum tersedia.',
+              sensusKbliSessionPending: false,
+            });
           } finally {
             bridge?.dispose();
           }
-        }
-
-        console.log('[AuthContext.login] User found:', {
-          username: foundUser.username,
-          role: foundUser.role,
-          satker: foundUser.satker
-        });
-
-        setUser({
-          username: foundUser.username,
-          role: foundUser.role,
-          satker: foundUser.satker,
-          spkFunction: foundUser.spkFunction,
-          sitatanToken,
-          sitatanSessionError,
-          karierkuToken,
-          bankDokumenSessionToken,
-          bankDokumenSessionError,
-          mitra2027SessionToken,
-          sensusKbliSessionToken,
-        });
-
-        const loginTimestamp = new Date().toISOString();
-        try {
-          {
-            await supabase.functions.invoke("google-sheets", {
-              body: {
-                spreadsheetId: USERS_SPREADSHEET_ID,
-                operation: "update",
-                range: `user!D${foundUser.rowIndex}`,
-                values: [[loginTimestamp]]
-              }
-            });
-          }
-        } catch (updateErr) {
-          console.error("Error updating login timestamp:", updateErr);
-        }
-
-        setIsLoading(false);
-        return true;
+        })();
       }
 
-      setIsLoading(false);
-      return false;
+      const loginTimestamp = new Date().toISOString();
+      void supabase.functions.invoke('google-sheets', {
+        body: {
+          spreadsheetId: USERS_SPREADSHEET_ID,
+          operation: 'update',
+          range: `user!D${foundUser.rowIndex}`,
+          values: [[loginTimestamp]],
+        },
+      }).then(({ error }) => {
+        if (error) console.error('Error updating login timestamp:', error);
+      }).catch((updateError: unknown) => {
+        console.error('Error updating login timestamp:', updateError);
+      });
+
+      return true;
+
     } catch (err) {
       console.error("Login error:", err);
-      setIsLoading(false);
+      finishLogin();
       return false;
     }
   };

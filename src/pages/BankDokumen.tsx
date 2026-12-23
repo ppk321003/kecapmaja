@@ -440,6 +440,7 @@ export default function BankDokumen() {
   );
 
   if (!sessionToken) {
+    const sessionPending = Boolean(user?.bankDokumenSessionPending);
     return (
       <div className="space-y-6 p-4 md:p-6">
         <div>
@@ -450,9 +451,13 @@ export default function BankDokumen() {
         </div>
         <Card>
           <CardContent className="py-6">
-            <p className="font-medium">Sesi Bank Dokumen belum tersedia.</p>
+            <p className="font-medium">
+              {sessionPending ? 'Menyiapkan sesi Bank Dokumen...' : 'Sesi Bank Dokumen belum tersedia.'}
+            </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {user?.bankDokumenSessionError || 'Silakan keluar lalu masuk kembali. Jika masalah berlanjut, hubungi administrator.'}
+              {sessionPending
+                ? 'Anda sudah masuk. Fitur ini akan siap setelah koneksi selesai.'
+                : user?.bankDokumenSessionError || 'Silakan keluar lalu masuk kembali. Jika masalah berlanjut, hubungi administrator.'}
             </p>
           </CardContent>
         </Card>

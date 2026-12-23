@@ -368,8 +368,18 @@ export default function Mitra2027() {
 
   useEffect(() => {
     let cancelled = false;
+    if (user?.mitra2027SessionPending) {
+      setError("");
+      setLoading(true);
+      return;
+    }
     if (!APPS_SCRIPT_URL) {
       setError("VITE_MITRA_2027_APPS_SCRIPT_URL belum dikonfigurasi.");
+      setLoading(false);
+      return;
+    }
+    if (!user?.mitra2027SessionToken) {
+      setError(user?.mitra2027SessionError || "Sesi Mitra 2027 belum tersedia. Keluar lalu masuk kembali.");
       setLoading(false);
       return;
     }
@@ -401,7 +411,12 @@ export default function Mitra2027() {
     };
     // fetchData is intentionally invoked after the bridge handshake.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.username, user?.mitra2027SessionToken]);
+  }, [
+    user?.username,
+    user?.mitra2027SessionError,
+    user?.mitra2027SessionPending,
+    user?.mitra2027SessionToken,
+  ]);
 
   const kecamatanOptions = useMemo(() => {
     const map = new Map<string, string>();

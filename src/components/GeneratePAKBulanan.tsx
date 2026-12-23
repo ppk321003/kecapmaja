@@ -292,11 +292,16 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
 
   const loadRecords = useCallback(async () => {
     if (!user?.karierkuToken) {
+      if (user?.karierkuSessionPending) {
+        setLoading(true);
+        setLoadError('');
+        return;
+      }
       setSources([]);
       setHistory([]);
       setMasterSource(null);
       setLoading(false);
-      setLoadError('Sesi PAK belum tersedia. Silakan keluar lalu masuk kembali untuk mengaktifkan layanan ini.');
+      setLoadError(user?.karierkuSessionError || 'Sesi PAK belum tersedia. Silakan keluar lalu masuk kembali untuk mengaktifkan layanan ini.');
       return;
     }
 
@@ -330,11 +335,15 @@ const GeneratePAKBulanan: React.FC<GeneratePAKBulananProps> = ({ karyawan }) => 
     } finally {
       setLoading(false);
     }
-  }, [karyawan.nip, user?.karierkuToken]);
+  }, [karyawan.nip, user?.karierkuSessionError, user?.karierkuSessionPending, user?.karierkuToken]);
 
   useEffect(() => {
+    if (user?.karierkuSessionPending) {
+      setLoading(true);
+      return;
+    }
     void loadRecords();
-  }, [loadRecords]);
+  }, [loadRecords, user?.karierkuSessionPending]);
 
   useEffect(() => {
     if (existingRecord?.Source_Row && eligibleSources.some(

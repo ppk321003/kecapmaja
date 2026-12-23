@@ -86,7 +86,8 @@ const DownloadPAK: React.FC<DownloadPAKProps> = ({ karyawan }) => {
     try {
       setLoading(true);
       if (!user?.karierkuToken) {
-        throw new Error('Sesi PAK belum tersedia. Silakan keluar lalu masuk kembali.');
+        if (user?.karierkuSessionPending) return;
+        throw new Error(user?.karierkuSessionError || 'Sesi PAK belum tersedia. Silakan keluar lalu masuk kembali.');
       }
       const data = await invokeKarierkuAppsScript<{ values?: string[][] }>({
         operation: 'karierku-pak-legacy-read',
@@ -165,11 +166,12 @@ const DownloadPAK: React.FC<DownloadPAKProps> = ({ karyawan }) => {
     } finally {
       setLoading(false);
     }
-  }, [karyawan.nama, karyawan.nip, toast, user?.karierkuToken]);
+  }, [karyawan.nama, karyawan.nip, toast, user?.karierkuSessionError, user?.karierkuSessionPending, user?.karierkuToken]);
 
   useEffect(() => {
+    if (user?.karierkuSessionPending) return;
     fetchPAKData();
-  }, [fetchPAKData]);
+  }, [fetchPAKData, user?.karierkuSessionPending]);
 
   useEffect(() => {
     if (!searchTerm.trim()) {

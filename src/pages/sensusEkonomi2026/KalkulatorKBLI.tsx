@@ -188,6 +188,7 @@ export default function KalkulatorKBLI() {
 
   const sheetQuery = useQuery({
     queryKey: ["kbli-review-sheet", SPREADSHEET_ID, SHEET_NAME, user?.username],
+    enabled: Boolean(user?.sensusKbliSessionToken),
     queryFn: () => {
       if (!user?.sensusKbliSessionToken) {
         throw new Error("Sesi Apps Script Kalkulator KBLI tidak tersedia. Silakan masuk kembali.");
@@ -485,6 +486,24 @@ export default function KalkulatorKBLI() {
           </div>
         </CardHeader>
       </Card>
+
+      {!user?.sensusKbliSessionToken && user?.sensusKbliSessionPending && (
+        <Alert>
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <AlertTitle>Menyiapkan sesi</AlertTitle>
+          <AlertDescription>Kalkulator KBLI akan siap setelah koneksi selesai.</AlertDescription>
+        </Alert>
+      )}
+
+      {!user?.sensusKbliSessionToken && !user?.sensusKbliSessionPending && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Sesi Kalkulator KBLI belum tersedia</AlertTitle>
+          <AlertDescription>
+            {user?.sensusKbliSessionError || "Keluar lalu masuk kembali. Jika masalah berlanjut, hubungi pengelola aplikasi."}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {sheetData && !headersAreCurrent && (
         <Alert className="border-amber-300 bg-amber-50 text-amber-950">

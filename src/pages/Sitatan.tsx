@@ -635,6 +635,10 @@ export default function Sitatan() {
       setIsLoading(false);
       return false;
     }
+    if (user.sitatanSessionPending) {
+      setLoadError('');
+      return false;
+    }
     if (!sitatanSpreadsheetId) {
       const message = satkerConfig?.error
         ? `Gagal membaca konfigurasi Satker: ${satkerConfig.error.message}`
@@ -696,9 +700,10 @@ export default function Sitatan() {
     } finally {
       setIsLoading(false);
     }
-  }, [satkerConfig?.isLoading, sitatanSpreadsheetId, skSpreadsheetId, toast, user?.satker, user?.sitatanSessionError, user?.sitatanToken]);
+  }, [satkerConfig?.isLoading, sitatanSpreadsheetId, skSpreadsheetId, toast, user?.satker, user?.sitatanSessionError, user?.sitatanSessionPending, user?.sitatanToken]);
 
   useEffect(() => {
+    if (user?.sitatanSessionPending) return;
     let active = true;
     setSkMasterLoading(true);
     setSkMasterError('');
@@ -719,7 +724,7 @@ export default function Sitatan() {
     return () => {
       active = false;
     };
-  }, [user?.sitatanToken]);
+  }, [user?.sitatanSessionPending, user?.sitatanToken]);
 
   useEffect(() => {
     void loadData();
