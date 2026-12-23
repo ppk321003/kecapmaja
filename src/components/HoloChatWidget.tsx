@@ -185,8 +185,8 @@ export function HoloChatWidget() {
       aria-label="Chat Si Kaja"
     >
       <header className="flex items-center gap-3 bg-primary px-4 py-3 text-primary-foreground">
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-foreground/15">
-          <Bot className="h-5 w-5" />
+        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-primary-foreground/15">
+          <img src="/kaja-avatar.png" alt="" className="h-full w-full object-cover" />
         </div>
         <div className="min-w-0 flex-1">
           <p className="font-semibold">Si Kaja</p>
