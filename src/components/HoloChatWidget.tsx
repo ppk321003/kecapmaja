@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, RotateCcw, Send, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -11,18 +10,46 @@ interface Message {
 }
 
 const QUICK_PROMPTS = [
-  'Bagaimana cara mengetahui angka kredit Anda?',
-  'Bagaimana cara membuat SPK dan BAST?',
-  'Bagaimana cara membuat e-Dokumen?',
+  'Bagaimana membuat Surat Dinas atau Formulir Permintaan di Sitatan?',
+  'Bagaimana mencari dokumen di Bank Dokumen?',
+  'Apa saja yang bisa dilakukan di KarierKu?',
+  'Bagaimana memeriksa sisa SBML mitra?',
 ];
 
+function renderAssistantContent(content: string) {
+  return content.split(/(\*\*[^*\n]+\*\*)/g).map((part, index) => (
+    part.startsWith('**') && part.endsWith('**')
+      ? <strong key={index}>{part.slice(2, -2)}</strong>
+      : part
+  ));
+}
+
+async function getChatErrorMessage(error: unknown): Promise<string> {
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'context' in error
+    && error.context instanceof Response
+  ) {
+    const payload: unknown = await error.context.clone().json().catch(() => null);
+    if (
+      typeof payload === 'object'
+      && payload !== null
+      && 'error' in payload
+      && typeof payload.error === 'string'
+    ) {
+      return payload.error;
+    }
+  }
+  return error instanceof Error ? error.message : 'Layanan chatbot sedang tidak tersedia.';
+}
+
 export function HoloChatWidget() {
-  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: 'Halo! Saya Asisten Kecap Maja. Saya siap membantu Anda menggunakan aplikasi, mencari panduan, dan menemukan informasi yang tersedia. Apa yang ingin Anda cari?',
+      content: 'Halo! Saya Asisten Kecap Maja. Tanyakan cara menggunakan fitur aplikasi atau pilih salah satu contoh pertanyaan di bawah.',
     },
   ]);
   const [input, setInput] = useState('');
@@ -45,12 +72,9 @@ export function HoloChatWidget() {
         body: {
           message,
           history: messages,
-          username: user?.username,
-          role: user?.role,
-          satker: user?.satker,
         },
       });
-      if (error) throw error;
+      if (error) throw new Error(await getChatErrorMessage(error));
       if (!data || typeof data.answer !== 'string') {
         throw new Error(typeof data?.error === 'string' ? data.error : 'Chatbot belum dapat dijalankan.');
       }
@@ -58,7 +82,10 @@ export function HoloChatWidget() {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '';
       const displayMessage = errorMessage.includes('Failed to send a request to the Edge Function')
-        ? 'Fitur ini masih dalam pengembangan. Silakan coba kembali setelah layanan aktif.'
+        ? 'Layanan Asisten tidak dapat dihubungi. Coba lagi beberapa saat atau hubungi pengelola aplikasi.'
+        : errorMessage.includes('OPENROUTER_API_KEY')
+          || errorMessage.toLowerCase().includes('missing authentication header')
+          ? 'Autentikasi layanan AI belum benar. Pengelola perlu memeriksa secret OPENROUTER_API_KEY di Supabase Edge Functions.'
         : errorMessage || 'Layanan chatbot sedang tidak tersedia.';
       setMessages((current) => [
         ...current,
@@ -110,7 +137,7 @@ export function HoloChatWidget() {
           <p className="font-semibold">Asisten Kecap Maja</p>
           <p className="text-xs opacity-90">Asisten virtual aplikasi Kecap Maja</p>
         </div>
-        <Button type="button" variant="ghost" size="icon" onClick={reset} aria-label="Reset percakapan">
+        <Button type="button" variant="ghost" size="icon" onClick={reset} disabled={busy} aria-label="Reset percakapan">
           <RotateCcw className="h-4 w-4" />
         </Button>
         <Button type="button" variant="ghost" size="icon" onClick={() => setOpen(false)} aria-label="Tutup chat">
@@ -122,7 +149,7 @@ export function HoloChatWidget() {
         {messages.map((message, index) => (
           <div key={`${message.role}-${index}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm ${message.role === 'user' ? 'bg-primary text-primary-foreground' : 'border bg-muted/40'}`}>
-              {message.content}
+            {message.role === 'assistant' ? renderAssistantContent(message.content) : message.content}
             </div>
           </div>
         ))}
