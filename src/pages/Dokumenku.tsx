@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Download, ExternalLink, FileText, Layers3, Search } from "lucide-react";
+import { Download, ExternalLink, FileText, Layers3, Loader2, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import { format } from "date-fns";
 import { id } from "date-fns/locale";
@@ -32,7 +32,6 @@ import { downloadSitatanTemplate } from "@/lib/sitatan-template-download";
 import type { SitatanRecord } from "@/lib/sitatan";
 import { parseSKGeneratorRows, SK_SHEET_NAME, SK_SPREADSHEET_ID } from "@/lib/sitatan-sk";
 import type { SKGeneratorRecord } from "@/lib/sitatan-sk";
-import { getStoredSitatanSessionToken } from "@/lib/sitatan-apps-script";
 import type { EDocumentSheetModule } from "@/lib/e-dokumen-sheets";
 
 interface DocumentEntry {
@@ -448,6 +447,7 @@ export default function Dokumenku() {
     () => buildDocumentSources(satkerContext, user?.satker),
     [satkerContext, user?.satker],
   );
+  const hasProtectedSources = sources.some((source) => Boolean(source.module && source.sheetId));
 
   const sourceQueries = useQueries({
     queries: sources.map((source) => ({
@@ -461,9 +461,10 @@ export default function Dokumenku() {
         source.dateHeaders,
         source.dateColumnIndex,
         user?.username,
+        Boolean(!source.module || user?.sitatanToken),
         masterProfile?.name,
       ],
-      enabled: Boolean(source.sheetId && user?.username),
+      enabled: Boolean(source.sheetId && user?.username && (!source.module || user?.sitatanToken)),
       queryFn: async (): Promise<SourceResult> => {
         const { values } = await readSheetValues({
           spreadsheetId: source.sheetId,
@@ -471,7 +472,7 @@ export default function Dokumenku() {
           ...(source.module
             ? {
                 module: source.module,
-                sessionToken: getStoredSitatanSessionToken(),
+                sessionToken: user?.sitatanToken,
                 noFallback: true,
               }
             : {}),
@@ -644,13 +645,16 @@ export default function Dokumenku() {
     || sourceQueries.some((query) => query.isLoading)
     || siapMeetingQuery.isLoading
     || sitatanQuery.isLoading
-    || sitatanSKQuery.isLoading;
+    || sitatanSKQuery.isLoading
+    || Boolean(user?.sitatanSessionPending && hasProtectedSources);
   const errorSources = [
     ...failedSources,
     ...(siapMeetingQuery.isError ? ["Siap Meeting"] : []),
     ...(sitatanQuery.isError ? ["Sitatan"] : []),
     ...(sitatanSKQuery.isError ? ["Generator SK Sitatan"] : []),
-    ...(sitatanSpreadsheetId && !user?.sitatanToken ? ["Sesi Sitatan"] : []),
+    ...(hasProtectedSources && !user?.sitatanToken && !user?.sitatanSessionPending
+      ? ["Sesi Sitatan"]
+      : []),
     ...(profileError ? ["Master Organik"] : []),
   ];
 
@@ -774,7 +778,13 @@ export default function Dokumenku() {
         </div>
 
         {isLoading ? (
-          <Card><CardContent className="py-10 text-center text-muted-foreground">Memuat dokumen...</CardContent></Card>
+          <Card>
+            <CardContent className="py-10 text-center text-muted-foreground">
+              {user?.sitatanSessionPending
+                ? "Menyiapkan sesi Sitatan dan memuat dokumen..."
+                : "Memuat dokumen..."}
+            </CardContent>
+          </Card>
         ) : documents.length === 0 ? (
           <Card>
             <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
@@ -842,15 +852,21 @@ export default function Dokumenku() {
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 shrink-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary"
-                            aria-label={`Unduh template ${document.sitatanRecord.type}`}
-                            title={`Unduh template ${document.sitatanRecord.type} (.docx)`}
+                            aria-label={user?.sitatanSessionPending
+                              ? "Menyiapkan sesi Sitatan"
+                              : `Unduh template ${document.sitatanRecord.type}`}
+                            title={user?.sitatanSessionPending
+                              ? "Sesi Sitatan sedang disiapkan"
+                              : `Unduh template ${document.sitatanRecord.type} (.docx)`}
                             disabled={!user?.sitatanToken || downloadingSitatanId !== null}
                             onClick={() => {
                               const record = document.sitatanRecord;
                               if (record) void handleSitatanDownload(record);
                             }}
                           >
-                            <Download className="h-4 w-4" />
+                            {user?.sitatanSessionPending
+                              ? <Loader2 className="h-4 w-4 animate-spin" />
+                              : <Download className="h-4 w-4" />}
                           </Button>
                         ) : (
                           <Badge variant="destructive">BOS</Badge>

@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
 export interface KuitansiStoreProfile {
@@ -52,7 +51,6 @@ const KuitansiStoreContext = createContext<KuitansiStoreContextType | undefined>
 export const KuitansiStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { user } = useAuth();
   const [availableStores, setAvailableStores] = useState<KuitansiStoreProfile[]>(
     defaultKuitansiStores
   );
