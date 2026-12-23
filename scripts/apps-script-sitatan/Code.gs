@@ -662,7 +662,12 @@ function downloadBappBastBapTemplate_(request, user) {
   }
   const templateId = '1_WQ9IDEtfKnV8saQTmeB6NSn2fEp-NJWWzxlGbBU-no';
   const file = DriveApp.getFileById(templateId);
-  const blob = file.getBlob();
+  const blob = file.getMimeType() === MimeType.GOOGLE_DOCS
+    ? file.getAs(MimeType.MICROSOFT_WORD)
+    : file.getBlob();
+  if (blob.getContentType() !== MimeType.MICROSOFT_WORD) {
+    throw new Error('Template BAPP/BAST/BAP harus berupa Google Docs atau file Word.');
+  }
   const bytes = blob.getBytes();
   if (!bytes.length || bytes.length > 2000000) {
     throw new Error('Template BAPP/BAST/BAP kosong atau melewati batas ukuran.');
