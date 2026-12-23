@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, RotateCcw, Send, X } from 'lucide-react';
+import { Bot, RotateCcw, Send, Smile, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useMasterOrganikProfile } from '@/hooks/use-master-organik-profile';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
+  isWelcome?: boolean;
 }
 
 interface UpcomingBirthday {
@@ -20,18 +22,15 @@ interface UpcomingBirthdaysResponse {
   rangeLabel: string;
 }
 
-const QUICK_PROMPTS = [
-  'Bagaimana membuat Surat Dinas atau Formulir Permintaan di Sitatan?',
-  'Bagaimana mencari dokumen di Bank Dokumen?',
-  'Apa saja yang bisa dilakukan di KarierKu?',
-  'Bagaimana memeriksa sisa SBML mitra?',
-];
-
 function isEmployeeBirthdayQuery(message: string): boolean {
   const asksAboutBirthdays = /\b(?:ulang\s*tahun|ultah)\b/i.test(message);
   const asksWho = /\b(?:siapa|siapakah|pegawai|karyawan)\b/i.test(message);
   const asksUpcoming = /\b(?:akan|terdekat|dekat|bulan ini|minggu ini|hari ini)\b/i.test(message);
   return asksAboutBirthdays && (asksWho || asksUpcoming);
+}
+
+function createWelcomeMessage(): Message {
+  return { role: 'assistant', content: '', isWelcome: true };
 }
 
 function isUpcomingBirthday(value: unknown): value is UpcomingBirthday {
@@ -73,13 +72,10 @@ async function getChatErrorMessage(error: unknown): Promise<string> {
 
 export function HoloChatWidget() {
   const { user } = useAuth();
+  const { data: masterProfile } = useMasterOrganikProfile();
+  const displayName = masterProfile?.name?.trim() || user?.username?.trim() || '';
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: 'assistant',
-      content: 'Halo! Ada pertanyaan?',
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([createWelcomeMessage()]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -135,7 +131,7 @@ export function HoloChatWidget() {
       const { data, error } = await supabase.functions.invoke('ai-chat', {
         body: {
           message,
-          history: messages,
+          history: messages.filter((item) => !item.isWelcome),
         },
       });
       if (error) throw new Error(await getChatErrorMessage(error));
@@ -164,12 +160,7 @@ export function HoloChatWidget() {
   };
 
   const reset = () => {
-    setMessages([
-      {
-        role: 'assistant',
-        content: 'Percakapan telah dibersihkan. Silakan ajukan pertanyaan baru.',
-      },
-    ]);
+    setMessages([createWelcomeMessage()]);
   };
 
   if (!open) {
@@ -213,24 +204,15 @@ export function HoloChatWidget() {
         {messages.map((message, index) => (
           <div key={`${message.role}-${index}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 ${message.role === 'user' ? 'text-sm bg-primary text-primary-foreground' : index === 0 ? 'text-xs border bg-muted/40' : 'text-sm border bg-muted/40'}`}>
-            {message.role === 'assistant' ? renderAssistantContent(message.content) : message.content}
+            {message.isWelcome ? (
+              <span className="inline-flex items-center gap-1">
+                Halo{displayName ? ` ${displayName},` : ''} saya Kaja, siap bantu Anda
+                <Smile className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </span>
+            ) : message.role === 'assistant' ? renderAssistantContent(message.content) : message.content}
             </div>
           </div>
         ))}
-        {messages.length <= 1 && (
-          <div className="space-y-2">
-            {QUICK_PROMPTS.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                onClick={() => void sendMessage(prompt)}
-                className="block w-full rounded-lg border px-3 py-2 text-left text-xs hover:bg-muted"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
-        )}
         {busy && <p className="text-xs text-muted-foreground">Asisten sedang mencari jawaban...</p>}
         <div ref={endRef} />
       </div>
