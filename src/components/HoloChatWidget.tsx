@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, RotateCcw, Send, Smile, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -22,6 +23,34 @@ interface UpcomingBirthdaysResponse {
   rangeLabel: string;
 }
 
+interface PersistedChatState {
+  messages: Message[];
+  input: string;
+  open: boolean;
+}
+
+function isPersistedMessage(value: unknown): value is Message {
+  return typeof value === 'object'
+    && value !== null
+    && 'role' in value
+    && (value.role === 'user' || value.role === 'assistant')
+    && 'content' in value
+    && typeof value.content === 'string'
+    && (!('isWelcome' in value) || typeof value.isWelcome === 'boolean');
+}
+
+function isPersistedChatState(value: unknown): value is PersistedChatState {
+  return typeof value === 'object'
+    && value !== null
+    && 'messages' in value
+    && Array.isArray(value.messages)
+    && value.messages.every(isPersistedMessage)
+    && 'input' in value
+    && typeof value.input === 'string'
+    && 'open' in value
+    && typeof value.open === 'boolean';
+}
+
 function isEmployeeBirthdayQuery(message: string): boolean {
   const asksAboutBirthdays = /\b(?:ulang\s*tahun|ultah)\b/i.test(message);
   const asksWho = /\b(?:siapa|siapakah|pegawai|karyawan)\b/i.test(message);
@@ -31,6 +60,34 @@ function isEmployeeBirthdayQuery(message: string): boolean {
 
 function createWelcomeMessage(): Message {
   return { role: 'assistant', content: '', isWelcome: true };
+}
+
+function loadPersistedChatState(storageKey: string): {
+  state: PersistedChatState;
+  error: Error | null;
+} {
+  const initialState: PersistedChatState = {
+    messages: [createWelcomeMessage()],
+    input: '',
+    open: false,
+  };
+
+  try {
+    const storedState = localStorage.getItem(storageKey);
+    if (!storedState) return { state: initialState, error: null };
+
+    const parsed: unknown = JSON.parse(storedState);
+    if (!isPersistedChatState(parsed)) {
+      throw new Error('Format riwayat chat Kaja tidak valid.');
+    }
+    return { state: parsed, error: null };
+  } catch (error) {
+    console.error('[Kaja] Gagal memuat riwayat chat dari browser:', error);
+    return {
+      state: initialState,
+      error: error instanceof Error ? error : new Error('Riwayat chat Kaja tidak dapat dibaca.'),
+    };
+  }
 }
 
 function isUpcomingBirthday(value: unknown): value is UpcomingBirthday {
@@ -94,16 +151,38 @@ export function HoloChatWidget() {
   const { user } = useAuth();
   const { data: masterProfile } = useMasterOrganikProfile();
   const displayName = masterProfile?.name?.trim() || user?.username?.trim() || '';
-  const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([createWelcomeMessage()]);
-  const [input, setInput] = useState('');
+  const chatStorageKey = `simaja_kaja_chat_${encodeURIComponent(user?.username ?? 'anonymous')}`;
+  const [initialChat] = useState(() => loadPersistedChatState(chatStorageKey));
+  const [open, setOpen] = useState(initialChat.state.open);
+  const [messages, setMessages] = useState<Message[]>(initialChat.state.messages);
+  const [input, setInput] = useState(initialChat.state.input);
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const persistenceWarningShownRef = useRef(false);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, open]);
+
+  useEffect(() => {
+    if (initialChat.error) {
+      toast.error('Riwayat chat Kaja tidak dapat dimuat dari browser ini.');
+    }
+  }, [initialChat.error]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(chatStorageKey, JSON.stringify({ messages, input, open }));
+      persistenceWarningShownRef.current = false;
+    } catch (error) {
+      console.error('[Kaja] Gagal menyimpan riwayat chat di browser:', error);
+      if (!persistenceWarningShownRef.current) {
+        toast.error('Riwayat chat Kaja tidak dapat disimpan di browser ini.');
+        persistenceWarningShownRef.current = true;
+      }
+    }
+  }, [chatStorageKey, messages, input, open]);
 
   useEffect(() => {
     if (open && !busy) inputRef.current?.focus();
@@ -181,6 +260,7 @@ export function HoloChatWidget() {
 
   const reset = () => {
     setMessages([createWelcomeMessage()]);
+    setInput('');
   };
 
   if (!open) {
