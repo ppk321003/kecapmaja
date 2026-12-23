@@ -124,8 +124,9 @@ export function HoloChatWidget() {
           throw new Error('Data ulang tahun dari Master Organik tidak valid.');
         }
 
-        const answer = data.birthdays.length
-          ? `Berdasarkan NIP di Master Organik Satker Anda, ulang tahun dalam 12 bulan ke depan (${data.rangeLabel}):\n${data.birthdays.map((birthday) => `• ${birthday.name}: ${birthday.date}`).join('\n')}`
+        const upcomingBirthdays = data.birthdays.slice(0, 3);
+        const answer = upcomingBirthdays.length
+          ? `Tiga ulang tahun terdekat di Master Organik Satker Anda dalam 12 bulan ke depan (${data.rangeLabel}):\n${upcomingBirthdays.map((birthday) => `• ${birthday.name}: ${birthday.date}`).join('\n')}`
           : `Tidak ada pegawai di Master Organik Satker Anda yang berulang tahun dalam 12 bulan ke depan (${data.rangeLabel}).`;
         setMessages((current) => [...current, { role: 'assistant', content: answer }]);
         return;
@@ -235,9 +236,6 @@ export function HoloChatWidget() {
       </div>
 
       <div className="border-t px-3 pt-2">
-        <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
-          Jangan kirim data pribadi atau rahasia. Jika Gemini gratis digunakan, pesan dapat dipakai untuk peningkatan layanan dan ditinjau manusia.
-        </p>
         <form
           className="flex gap-2 pb-3"
           onSubmit={(event) => {
