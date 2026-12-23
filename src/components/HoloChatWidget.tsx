@@ -43,11 +43,31 @@ function isUpcomingBirthday(value: unknown): value is UpcomingBirthday {
 }
 
 function renderAssistantContent(content: string) {
-  return content.split(/(\*\*[^*\n]+\*\*)/g).map((part, index) => (
-    part.startsWith('**') && part.endsWith('**')
-      ? <strong key={index}>{part.slice(2, -2)}</strong>
-      : part
-  ));
+  return content.split(/(\*\*[^*\n]+\*\*|https?:\/\/[^\s<>()]+)/g).map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+
+    if (/^https?:\/\//i.test(part)) {
+      const trailingPunctuation = part.match(/[.,!?;:]+$/)?.[0] ?? '';
+      const href = part.slice(0, part.length - trailingPunctuation.length);
+      return (
+        <span key={index}>
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="break-all text-primary underline underline-offset-2"
+          >
+            {href}
+          </a>
+          {trailingPunctuation}
+        </span>
+      );
+    }
+
+    return part;
+  });
 }
 
 async function getChatErrorMessage(error: unknown): Promise<string> {
