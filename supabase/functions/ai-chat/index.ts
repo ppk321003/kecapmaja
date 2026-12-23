@@ -227,7 +227,7 @@ Deno.serve(async (request) => {
       return jsonResponse({
         error: finishReason === 'length'
           ? 'Jawaban belum selesai karena batas token tercapai. Coba ajukan pertanyaan yang lebih singkat.'
-          : 'Model tidak menghasilkan jawaban. Coba lagi beberapa saat.',
+          : 'Asisten Kecap Maja sedang gak mood untuk komunikasi :(',
       }, 502);
     }
     return jsonResponse({ answer });
