@@ -234,25 +234,30 @@ export function HoloChatWidget() {
         <div ref={endRef} />
       </div>
 
-      <form
-        className="flex gap-2 border-t p-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void sendMessage();
-        }}
-      >
-        <Input
-          ref={inputRef}
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          placeholder="Ketik pertanyaan Anda..."
-          maxLength={2000}
-          disabled={busy}
-        />
-        <Button type="submit" size="icon" disabled={busy || !input.trim()} aria-label="Kirim pesan">
-          <Send className="h-4 w-4" />
-        </Button>
-      </form>
+      <div className="border-t px-3 pt-2">
+        <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
+          Jangan kirim data pribadi atau rahasia. Jika Gemini gratis digunakan, pesan dapat dipakai untuk peningkatan layanan dan ditinjau manusia.
+        </p>
+        <form
+          className="flex gap-2 pb-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendMessage();
+          }}
+        >
+          <Input
+            ref={inputRef}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="Ketik pertanyaan Anda..."
+            maxLength={2000}
+            disabled={busy}
+          />
+          <Button type="submit" size="icon" disabled={busy || !input.trim()} aria-label="Kirim pesan">
+            <Send className="h-4 w-4" />
+          </Button>
+        </form>
+      </div>
     </section>
   );
 }

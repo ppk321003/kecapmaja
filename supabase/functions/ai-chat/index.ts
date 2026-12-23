@@ -25,6 +25,7 @@ type ChatMessage = {
 };
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
+const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -133,13 +134,88 @@ async function getCloudflareAnswer(messages: ChatMessage[]): Promise<string> {
   return answer;
 }
 
-async function cloudflareFallbackResponse(messages: ChatMessage[]): Promise<Response> {
+function prepareGeminiContents(messages: ChatMessage[]): Array<{
+  role: 'user' | 'model';
+  parts: Array<{ text: string }>;
+}> {
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+  for (const message of messages) {
+    if (message.role === 'system') continue;
+    const role = message.role === 'assistant' ? 'model' : 'user';
+    const previous = contents[contents.length - 1];
+    if (!previous && role === 'model') continue;
+    if (previous?.role === role) {
+      previous.parts[0].text += `\n\n${message.content}`;
+    } else {
+      contents.push({ role, parts: [{ text: message.content }] });
+    }
+  }
+  if (!contents.length || contents[0].role !== 'user') {
+    throw new Error('Percakapan tidak memiliki pesan pengguna yang valid untuk Gemini.');
+  }
+  return contents;
+}
+
+async function getGeminiAnswer(messages: ChatMessage[]): Promise<string> {
+  const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
+  if (!apiKey) throw new Error('Secret GEMINI_API_KEY belum dikonfigurasi.');
+
+  const systemInstruction = messages
+    .filter((message) => message.role === 'system')
+    .map((message) => message.content)
+    .join('\n\n');
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_CHAT_MODEL}:generateContent`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: prepareGeminiContents(messages),
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 1024,
+        },
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
+  );
+
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const providerError = isRecord(data) && isRecord(data.error) ? data.error : {};
+    const detail = typeof providerError.message === 'string'
+      ? `: ${providerError.message.slice(0, 240)}`
+      : '.';
+    throw new Error(`Gemini mengembalikan HTTP ${response.status}${detail}`);
+  }
+
+  const candidates = isRecord(data) && Array.isArray(data.candidates) ? data.candidates : [];
+  const candidate = isRecord(candidates[0]) ? candidates[0] : null;
+  const content = candidate && isRecord(candidate.content) ? candidate.content : null;
+  const answer = removeKnowledgeSourceIds(getAssistantText(content?.parts));
+  if (!answer) throw new Error('Gemini tidak mengembalikan jawaban.');
+  return answer;
+}
+
+async function fallbackResponse(messages: ChatMessage[]): Promise<Response> {
   try {
     const answer = await getCloudflareAnswer(messages);
     console.warn('[ai-chat] OpenRouter tidak tersedia; jawaban dilayani Cloudflare Workers AI.');
     return jsonResponse({ answer });
-  } catch (error) {
-    console.error('[ai-chat] Fallback Cloudflare Workers AI gagal:', error);
+  } catch (cloudflareError) {
+    console.error('[ai-chat] Fallback Cloudflare Workers AI gagal:', cloudflareError);
+  }
+
+  try {
+    const answer = await getGeminiAnswer(messages);
+    console.warn('[ai-chat] OpenRouter dan Cloudflare tidak tersedia; jawaban dilayani Gemini.');
+    return jsonResponse({ answer });
+  } catch (geminiError) {
+    console.error('[ai-chat] Fallback Gemini gagal:', geminiError);
     return jsonResponse({
       error: 'Asisten sedang tidak tersedia. Coba lagi beberapa saat.',
     }, 503);
@@ -261,7 +337,8 @@ Deno.serve(async (request: Request) => {
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim();
   const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
-  if (!apiKey && (!cloudflareAccountId || !cloudflareApiToken)) {
+  const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
+  if (!apiKey && (!cloudflareAccountId || !cloudflareApiToken) && !geminiApiKey) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
   }
 
@@ -308,8 +385,8 @@ Deno.serve(async (request: Request) => {
     ];
 
     if (!apiKey) {
-      console.warn('[ai-chat] OPENROUTER_API_KEY tidak tersedia; menggunakan Cloudflare Workers AI.');
-      return await cloudflareFallbackResponse(messages);
+      console.warn('[ai-chat] OPENROUTER_API_KEY tidak tersedia; mencoba provider fallback.');
+      return await fallbackResponse(messages);
     }
 
     let response: Response;
@@ -335,16 +412,16 @@ Deno.serve(async (request: Request) => {
       if (!isRecord(parsed)) throw new Error('OpenRouter mengembalikan format respons yang tidak valid.');
       data = parsed;
     } catch (error) {
-      console.warn('[ai-chat] Permintaan OpenRouter gagal; mencoba Cloudflare Workers AI.', error);
-      return await cloudflareFallbackResponse(messages);
+      console.warn('[ai-chat] Permintaan OpenRouter gagal; mencoba provider fallback.', error);
+      return await fallbackResponse(messages);
     }
 
     if (!response.ok) {
       const providerError = isRecord(data.error) ? data.error : {};
       const detail = providerError.message ?? providerError.code ?? 'OpenRouter menolak permintaan.';
       if (response.status === 429 || response.status >= 500) {
-        console.warn(`[ai-chat] OpenRouter mengembalikan HTTP ${response.status}; mencoba Cloudflare Workers AI.`);
-        return await cloudflareFallbackResponse(messages);
+        console.warn(`[ai-chat] OpenRouter mengembalikan HTTP ${response.status}; mencoba provider fallback.`);
+        return await fallbackResponse(messages);
       }
       if (response.status === 401 || String(detail).toLowerCase().includes('missing authentication header')) {
         console.error('OpenRouter authentication failed; check OPENROUTER_API_KEY.');
@@ -366,7 +443,7 @@ Deno.serve(async (request: Request) => {
         finishReason,
         usage: data.usage,
       });
-      return await cloudflareFallbackResponse(messages);
+      return await fallbackResponse(messages);
     }
     return jsonResponse({ answer });
   } catch (error) {
