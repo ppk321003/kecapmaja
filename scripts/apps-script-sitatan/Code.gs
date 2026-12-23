@@ -440,11 +440,45 @@ function downloadSitatanTemplate_(request, user) {
   }
   if (!templateId) throw new Error(`Template ${letterType} tidak dikonfigurasi.`);
 
-  const blob = DriveApp.getFileById(templateId).getAs(MimeType.MICROSOFT_WORD);
+  const blob = exportWordTemplateBlob_(DriveApp.getFileById(templateId), letterType);
   return {
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     base64: Utilities.base64Encode(blob.getBytes()),
   };
+}
+
+function exportWordTemplateBlob_(file, templateLabel) {
+  const docxMimeType = MimeType.MICROSOFT_WORD;
+  const fileMimeType = file.getMimeType();
+  let blob;
+
+  if (fileMimeType === MimeType.GOOGLE_DOCS) {
+    const exportUrl = 'https://www.googleapis.com/drive/v3/files/'
+      + encodeURIComponent(file.getId())
+      + '/export?mimeType='
+      + encodeURIComponent(docxMimeType);
+    const response = UrlFetchApp.fetch(exportUrl, {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true,
+    });
+    if (response.getResponseCode() !== 200) {
+      throw new Error(
+        'Gagal mengekspor template ' + templateLabel + ' (HTTP ' + response.getResponseCode() + '): '
+        + response.getContentText().slice(0, 200),
+      );
+    }
+    blob = response.getBlob();
+  } else if (fileMimeType === docxMimeType) {
+    blob = file.getBlob();
+  } else {
+    blob = file.getAs(docxMimeType);
+  }
+
+  const contentType = String(blob.getContentType() || '').split(';')[0].trim();
+  if (contentType !== docxMimeType) {
+    throw new Error('Template ' + templateLabel + ' harus berupa Google Docs atau file Word (.docx).');
+  }
+  return blob;
 }
 
 function isValidSitatanBastFormData_(formType, value) {
@@ -662,19 +696,14 @@ function downloadBappBastBapTemplate_(request, user) {
   }
   const templateId = '1_WQ9IDEtfKnV8saQTmeB6NSn2fEp-NJWWzxlGbBU-no';
   const file = DriveApp.getFileById(templateId);
-  const blob = file.getMimeType() === MimeType.GOOGLE_DOCS
-    ? file.getAs(MimeType.MICROSOFT_WORD)
-    : file.getBlob();
-  if (blob.getContentType() !== MimeType.MICROSOFT_WORD) {
-    throw new Error('Template BAPP/BAST/BAP harus berupa Google Docs atau file Word.');
-  }
+  const blob = exportWordTemplateBlob_(file, 'BAPP/BAST/BAP');
   const bytes = blob.getBytes();
   if (!bytes.length || bytes.length > 2000000) {
     throw new Error('Template BAPP/BAST/BAP kosong atau melewati batas ukuran.');
   }
   return {
     base64: Utilities.base64Encode(bytes),
-    contentType: blob.getContentType(),
+    contentType: MimeType.MICROSOFT_WORD,
     name: file.getName(),
   };
 }
