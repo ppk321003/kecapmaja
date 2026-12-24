@@ -323,7 +323,7 @@ export function HoloChatWidget() {
             </div>
           </div>
         ))}
-        {busy && <p className="text-xs text-muted-foreground">Asisten sedang mencari jawaban...</p>}
+        {busy && <p className="text-xs text-muted-foreground">Kaja sedang mencari jawaban...</p>}
         <div ref={endRef} />
       </div>
 
