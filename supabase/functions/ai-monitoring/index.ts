@@ -15,7 +15,7 @@ const corsHeaders = {
 };
 
 const USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
-const PROVIDERS = ['openrouter', 'cloudflare', 'gemini', 'groq', 'kilo'] as const;
+const PROVIDERS = ['openrouter', 'cloudflare', 'gemini', 'groq', 'kilo', 'anyapi'] as const;
 type Provider = typeof PROVIDERS[number];
 type HistoricalProvider = Provider | 'sambanova';
 
@@ -263,6 +263,11 @@ async function loadMonitoringData(rangeDays: number) {
       source: 'kilo_gateway_docs',
       status: 'not_available',
       message: 'Kuota model gratis Kilo untuk akses anonim berbasis IP; angka dan sisa kuota tidak tersedia pada respons yang diuji.',
+    },
+    anyapi: {
+      source: 'anyapi_free_model',
+      status: 'not_available',
+      message: 'Batas model gratis AnyAPI dipakai bersama; kuota harian tidak tersedia dari endpoint Kaja.',
     },
   };
 

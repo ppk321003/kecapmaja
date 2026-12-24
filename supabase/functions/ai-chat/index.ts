@@ -20,6 +20,7 @@ interface ChatRequest {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   sessionToken?: string;
   allowKiloForNonSensitive?: boolean;
+  allowAnyApiForNonSensitive?: boolean;
 }
 
 type ChatMessage = {
@@ -27,12 +28,13 @@ type ChatMessage = {
   content: string;
 };
 
-type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo';
+type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi';
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
 const GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
 const KILO_CHAT_MODEL = 'upstage/solar-mini-4-5-free';
+const ANYAPI_CHAT_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 const COST_BOUND_KNOWLEDGE_CHAR_LIMIT = 8000;
 const ENABLE_CLOUDFLARE_PROVIDER = true;
 let localProviderRotation = 0;
@@ -588,6 +590,55 @@ async function getKiloAnswer(messages: ChatMessage[]): Promise<string> {
   return answer;
 }
 
+async function getAnyApiAnswer(messages: ChatMessage[], apiKey: string): Promise<string> {
+  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
+  if (!latestUserMessage) throw new Error('AnyAPI tidak menerima pertanyaan pengguna.');
+
+  const response = await trackedProviderFetch(
+    'anyapi',
+    ANYAPI_CHAT_MODEL,
+    'https://api.anyapi.ai/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: ANYAPI_CHAT_MODEL,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Anda adalah asisten umum berbahasa Indonesia. Anda tidak memiliki akses ke basis pengetahuan, sistem, atau data internal Kaja. Jangan mengarang prosedur aplikasi Kecap Maja; untuk pertanyaan khusus aplikasi, jelaskan bahwa Anda tidak dapat memastikannya dan sarankan pengguna mengirim ulang tanpa memilih AnyAPI. Jangan meminta informasi pribadi atau rahasia.',
+          },
+          { role: 'user', content: latestUserMessage.content },
+        ],
+        temperature: 0.2,
+        max_tokens: 512,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
+  );
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const providerError = isRecord(data) && isRecord(data.error) ? data.error : {};
+    const detail = response.status === 429
+      ? 'Batas gratis bersama mungkin habis; AnyAPI tidak dicoba ulang untuk permintaan ini.'
+      : String(providerError.message ?? providerError.code ?? 'AnyAPI menolak permintaan.');
+    throw new Error(`AnyAPI mengembalikan HTTP ${response.status}: ${detail.slice(0, 240)}`);
+  }
+  if (!isRecord(data)) throw new Error('AnyAPI mengembalikan format respons yang tidak valid.');
+
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const choice = isRecord(choices[0]) ? choices[0] : {};
+  const assistantMessage = isRecord(choice.message) ? choice.message : {};
+  const answer = removeKnowledgeSourceIds(getAssistantText(assistantMessage.content));
+  if (!answer) throw new Error('AnyAPI tidak mengembalikan jawaban.');
+  return answer;
+}
+
 async function getOpenRouterAnswer(messages: ChatMessage[], apiKey: string): Promise<string> {
   const response = await trackedProviderFetch(
     'openrouter',
@@ -630,6 +681,7 @@ async function getProviderAnswer(
   provider: AiProvider,
   messages: ChatMessage[],
   openRouterApiKey: string,
+  anyApiApiKey: string,
 ): Promise<string> {
   switch (provider) {
     case 'openrouter':
@@ -642,6 +694,8 @@ async function getProviderAnswer(
       return await getGroqAnswer(messages);
     case 'kilo':
       return await getKiloAnswer(messages);
+    case 'anyapi':
+      return await getAnyApiAnswer(messages, anyApiApiKey);
   }
 }
 
@@ -649,13 +703,14 @@ async function rotatingProviderResponse(
   messages: ChatMessage[],
   providers: AiProvider[],
   openRouterApiKey: string,
-  preferKilo = false,
+  anyApiApiKey: string,
+  preferredProvider?: 'kilo' | 'anyapi',
 ): Promise<Response> {
   let startIndex = 0;
-  if (preferKilo) {
-    startIndex = providers.indexOf('kilo');
+  if (preferredProvider) {
+    startIndex = providers.indexOf(preferredProvider);
     if (startIndex < 0) {
-      return jsonResponse({ error: 'Provider Kilo tidak tersedia untuk permintaan ini.' }, 503);
+      return jsonResponse({ error: `Provider ${preferredProvider} tidak tersedia untuk permintaan ini.` }, 503);
     }
   } else {
     try {
@@ -673,7 +728,7 @@ async function rotatingProviderResponse(
   ];
   for (const [index, provider] of orderedProviders.entries()) {
     try {
-      const answer = await getProviderAnswer(provider, messages, openRouterApiKey);
+      const answer = await getProviderAnswer(provider, messages, openRouterApiKey, anyApiApiKey);
       if (index > 0) {
         console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
       }
@@ -817,6 +872,10 @@ Deno.serve(async (request: Request) => {
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
   const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
+  const anyApiApiKey = Deno.env.get('ANYAPI_API_KEY')?.trim() ?? '';
+  if (body.allowAnyApiForNonSensitive === true && !anyApiApiKey) {
+    return jsonResponse({ error: 'Provider AnyAPI pilot belum dikonfigurasi.' }, 503);
+  }
   const providers: AiProvider[] = [
     ...(apiKey ? ['openrouter' as const] : []),
     ...(ENABLE_CLOUDFLARE_PROVIDER && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken
@@ -825,6 +884,7 @@ Deno.serve(async (request: Request) => {
     ...(geminiApiKey ? ['gemini' as const] : []),
     ...(groqApiKey ? ['groq' as const] : []),
     ...(body.allowKiloForNonSensitive === true ? ['kilo' as const] : []),
+    ...(body.allowAnyApiForNonSensitive === true ? ['anyapi' as const] : []),
   ];
   if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
@@ -885,7 +945,12 @@ Deno.serve(async (request: Request) => {
       messages,
       providers,
       apiKey,
-      body.allowKiloForNonSensitive === true,
+      anyApiApiKey,
+      body.allowAnyApiForNonSensitive === true
+        ? 'anyapi'
+        : body.allowKiloForNonSensitive === true
+        ? 'kilo'
+        : undefined,
     );
   } catch (error) {
     console.error(error);

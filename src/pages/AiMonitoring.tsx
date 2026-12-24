@@ -24,7 +24,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
-type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo';
+type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi';
 type HistoricalProviderName = ProviderName | 'sambanova';
 type ProviderStatus = 'available' | 'limit' | 'error' | 'no_data';
 
@@ -101,6 +101,7 @@ const providerLabels: Record<ProviderName, string> = {
   gemini: 'Gemini',
   groq: 'Groq',
   kilo: 'Kilo AI (pilot)',
+  anyapi: 'AnyAPI Nemotron (pilot)',
 };
 const historicalProviderLabels: Record<HistoricalProviderName, string> = {
   ...providerLabels,
