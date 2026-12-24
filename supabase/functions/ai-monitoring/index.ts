@@ -15,7 +15,7 @@ const corsHeaders = {
 };
 
 const USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
-const PROVIDERS = ['openrouter', 'cloudflare', 'gemini', 'sambanova'] as const;
+const PROVIDERS = ['openrouter', 'cloudflare', 'gemini', 'sambanova', 'groq'] as const;
 type Provider = typeof PROVIDERS[number];
 
 interface MonitoringRequest {
@@ -257,6 +257,13 @@ async function loadMonitoringData(rangeDays: number) {
         row.reported_limit_requests !== null || row.reported_limit_requests_day !== null
       )) ? 'available' : 'no_data',
       message: 'Nilai diambil dari header respons SambaNova terakhir yang tercatat.',
+    },
+    groq: {
+      source: 'last_provider_response',
+      status: rows.some((row) => row.provider === 'groq' && (
+        row.reported_limit_requests !== null || row.reported_limit_requests_day !== null
+      )) ? 'available' : 'no_data',
+      message: 'Nilai diambil dari header rate-limit Groq jika dikirim oleh respons provider.',
     },
   };
 

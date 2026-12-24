@@ -24,7 +24,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
-type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'sambanova';
+type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'sambanova' | 'groq';
 type ProviderStatus = 'available' | 'limit' | 'error' | 'no_data';
 
 interface ProviderSummary {
@@ -99,6 +99,7 @@ const providerLabels: Record<ProviderName, string> = {
   cloudflare: 'Cloudflare Workers AI',
   gemini: 'Gemini',
   sambanova: 'SambaNova',
+  groq: 'Groq',
 };
 
 const statusLabels: Record<ProviderStatus, string> = {
@@ -131,7 +132,7 @@ function formatQuota(provider: ProviderSummary): string {
   }
 
   const rateLimit = provider.latestRateLimit;
-  if (provider.provider === 'sambanova' && rateLimit) {
+  if ((provider.provider === 'sambanova' || provider.provider === 'groq') && rateLimit) {
     const parts: string[] = [];
     if (rateLimit.remainingRequests !== null && rateLimit.limitRequests !== null) {
       parts.push(`Menit ini: ${rateLimit.remainingRequests}/${rateLimit.limitRequests}`);

@@ -26,11 +26,12 @@ type ChatMessage = {
   content: string;
 };
 
-type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'sambanova';
+type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'sambanova' | 'groq';
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
 const SAMBANOVA_CHAT_MODEL = 'gpt-oss-120b';
+const GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
 let localProviderRotation = 0;
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -482,6 +483,48 @@ async function getSambaNovaAnswer(messages: ChatMessage[]): Promise<string> {
   return answer;
 }
 
+async function getGroqAnswer(messages: ChatMessage[]): Promise<string> {
+  const apiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
+  if (!apiKey) throw new Error('Secret GROQ_API_KEY belum dikonfigurasi.');
+
+  const response = await trackedProviderFetch(
+    'groq',
+    GROQ_CHAT_MODEL,
+    'https://api.groq.com/openai/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: GROQ_CHAT_MODEL,
+        messages,
+        temperature: 1,
+        max_completion_tokens: 2048,
+        top_p: 1,
+        reasoning_effort: 'medium',
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
+  );
+  const data: unknown = await response.json().catch(() => null);
+  if (!isRecord(data)) throw new Error('Groq mengembalikan format respons yang tidak valid.');
+  if (!response.ok) {
+    const providerError = isRecord(data.error) ? data.error : {};
+    const detail = providerError.message ?? providerError.code ?? 'Groq menolak permintaan.';
+    throw new Error(`Groq mengembalikan HTTP ${response.status}: ${String(detail).slice(0, 240)}`);
+  }
+
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const choice = isRecord(choices[0]) ? choices[0] : {};
+  const assistantMessage = isRecord(choice.message) ? choice.message : {};
+  const answer = removeKnowledgeSourceIds(getAssistantText(assistantMessage.content));
+  if (!answer) throw new Error('Groq tidak mengembalikan jawaban.');
+  return answer;
+}
+
 async function getOpenRouterAnswer(messages: ChatMessage[], apiKey: string): Promise<string> {
   const response = await trackedProviderFetch(
     'openrouter',
@@ -534,6 +577,8 @@ async function getProviderAnswer(
       return await getGeminiAnswer(messages);
     case 'sambanova':
       return await getSambaNovaAnswer(messages);
+    case 'groq':
+      return await getGroqAnswer(messages);
   }
 }
 
@@ -701,11 +746,13 @@ Deno.serve(async (request: Request) => {
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
   const sambaNovaApiKey = Deno.env.get('SAMBANOVA_API_KEY')?.trim() ?? '';
+  const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
   const providers: AiProvider[] = [
     ...(apiKey ? ['openrouter' as const] : []),
     ...(/^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken ? ['cloudflare' as const] : []),
     ...(geminiApiKey ? ['gemini' as const] : []),
     ...(sambaNovaApiKey ? ['sambanova' as const] : []),
+    ...(groqApiKey ? ['groq' as const] : []),
   ];
   if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
