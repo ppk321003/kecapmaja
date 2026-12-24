@@ -23,6 +23,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from '@/components/ui/pagination';
 
 type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi';
 type HistoricalProviderName = ProviderName | 'sambanova';
@@ -152,6 +159,87 @@ function formatQuota(provider: ProviderSummary): string {
   return provider.quota.message ?? 'Sisa kuota resmi tidak tersedia dari endpoint Kaja.';
 }
 
+interface MonitoringPaginationProps {
+  page: number;
+  pageCount: number;
+  pageSize: number;
+  totalItems: number;
+  itemLabel: string;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (pageSize: number) => void;
+}
+
+function MonitoringPagination({
+  page,
+  pageCount,
+  pageSize,
+  totalItems,
+  itemLabel,
+  onPageChange,
+  onPageSizeChange,
+}: MonitoringPaginationProps) {
+  if (totalItems === 0) return null;
+
+  const firstItem = (page - 1) * pageSize + 1;
+  const lastItem = Math.min(page * pageSize, totalItems);
+
+  return (
+    <div className="mt-4 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-sm text-muted-foreground">
+        Menampilkan {numberFormatter.format(firstItem)}–{numberFormatter.format(lastItem)} dari {numberFormatter.format(totalItems)} {itemLabel}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+        <Select
+          value={String(pageSize)}
+          onValueChange={(value) => onPageSizeChange(Number(value))}
+        >
+          <SelectTrigger className="w-28" aria-label={`${itemLabel} per halaman`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="10">10 / halaman</SelectItem>
+            <SelectItem value="20">20 / halaman</SelectItem>
+            <SelectItem value="50">50 / halaman</SelectItem>
+          </SelectContent>
+        </Select>
+        {pageCount > 1 && (
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">
+              Halaman {page} dari {pageCount}
+            </span>
+            <Pagination className="mx-0 w-auto">
+              <PaginationContent>
+                <PaginationItem>
+                  <PaginationPrevious
+                    href="#"
+                    aria-disabled={page === 1}
+                    className={page === 1 ? 'pointer-events-none opacity-50' : ''}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      onPageChange(Math.max(1, page - 1));
+                    }}
+                  />
+                </PaginationItem>
+                <PaginationItem>
+                  <PaginationNext
+                    href="#"
+                    aria-disabled={page === pageCount}
+                    className={page === pageCount ? 'pointer-events-none opacity-50' : ''}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      onPageChange(Math.min(pageCount, page + 1));
+                    }}
+                  />
+                </PaginationItem>
+              </PaginationContent>
+            </Pagination>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function AiMonitoring() {
   const { user } = useAuth();
   const [password, setPassword] = useState('');
@@ -159,6 +247,10 @@ export default function AiMonitoring() {
   const [data, setData] = useState<MonitoringData | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [eventsPage, setEventsPage] = useState(1);
+  const [eventsPageSize, setEventsPageSize] = useState(10);
+  const [chatActivityPage, setChatActivityPage] = useState(1);
+  const [chatActivityPageSize, setChatActivityPageSize] = useState(10);
 
   const loadData = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -189,6 +281,8 @@ export default function AiMonitoring() {
       ) {
         throw new Error(result?.error || 'Respons monitoring tidak valid.');
       }
+      setEventsPage(1);
+      setChatActivityPage(1);
       setData(result);
     } catch (error) {
       let message = error instanceof Error ? error.message : 'Data monitoring tidak dapat dimuat.';
@@ -214,6 +308,18 @@ export default function AiMonitoring() {
     }),
     { requests: 0, failed: 0, rateLimited: 0 },
   );
+  const eventsPageCount = Math.max(1, Math.ceil((data?.events.length ?? 0) / eventsPageSize));
+  const safeEventsPage = Math.min(eventsPage, eventsPageCount);
+  const paginatedEvents = data?.events.slice(
+    (safeEventsPage - 1) * eventsPageSize,
+    safeEventsPage * eventsPageSize,
+  ) ?? [];
+  const chatActivityPageCount = Math.max(1, Math.ceil((data?.chatActivity.length ?? 0) / chatActivityPageSize));
+  const safeChatActivityPage = Math.min(chatActivityPage, chatActivityPageCount);
+  const paginatedChatActivity = data?.chatActivity.slice(
+    (safeChatActivityPage - 1) * chatActivityPageSize,
+    safeChatActivityPage * chatActivityPageSize,
+  ) ?? [];
 
   return (
     <div className="w-full min-w-0 space-y-6">
@@ -339,46 +445,60 @@ export default function AiMonitoring() {
                   Belum ada catatan. Pemantauan mulai berjalan setelah perubahan backend dan migrasi database diterapkan.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Waktu</TableHead>
-                        <TableHead>Provider</TableHead>
-                        <TableHead>Hasil</TableHead>
-                        <TableHead>Durasi</TableHead>
-                        <TableHead>Token masuk/keluar</TableHead>
-                        <TableHead>Sisa request provider</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.events.map((event, index) => (
-                        <TableRow key={`${event.requested_at}-${event.provider}-${index}`}>
-                          <TableCell className="whitespace-nowrap">{formatDate(event.requested_at)}</TableCell>
-                          <TableCell>
-                            <div>{historicalProviderLabels[event.provider]}</div>
-                            <div className="text-xs text-muted-foreground">{event.model}</div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={event.succeeded ? 'default' : 'destructive'}>
-                              {event.succeeded ? 'Berhasil' : `${event.error_category ?? 'Gagal'}${event.http_status ? ` (${event.http_status})` : ''}`}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>{numberFormatter.format(event.latency_ms)} ms</TableCell>
-                          <TableCell>
-                            {event.input_tokens ?? '—'} / {event.output_tokens ?? '—'}
-                          </TableCell>
-                          <TableCell>
-                            {event.reported_remaining_requests_day !== null
-                              ? `${event.reported_remaining_requests_day}/${event.reported_limit_requests_day ?? '—'} hari`
-                              : event.reported_remaining_requests !== null
-                                ? `${event.reported_remaining_requests}/${event.reported_limit_requests ?? '—'} menit`
-                                : '—'}
-                          </TableCell>
+                <div>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Waktu</TableHead>
+                          <TableHead>Provider</TableHead>
+                          <TableHead>Hasil</TableHead>
+                          <TableHead>Durasi</TableHead>
+                          <TableHead>Token masuk/keluar</TableHead>
+                          <TableHead>Sisa request provider</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {paginatedEvents.map((event, index) => (
+                          <TableRow key={`${event.requested_at}-${event.provider}-${(safeEventsPage - 1) * eventsPageSize + index}`}>
+                            <TableCell className="whitespace-nowrap">{formatDate(event.requested_at)}</TableCell>
+                            <TableCell>
+                              <div>{historicalProviderLabels[event.provider]}</div>
+                              <div className="text-xs text-muted-foreground">{event.model}</div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={event.succeeded ? 'default' : 'destructive'}>
+                                {event.succeeded ? 'Berhasil' : `${event.error_category ?? 'Gagal'}${event.http_status ? ` (${event.http_status})` : ''}`}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>{numberFormatter.format(event.latency_ms)} ms</TableCell>
+                            <TableCell>
+                              {event.input_tokens ?? '—'} / {event.output_tokens ?? '—'}
+                            </TableCell>
+                            <TableCell>
+                              {event.reported_remaining_requests_day !== null
+                                ? `${event.reported_remaining_requests_day}/${event.reported_limit_requests_day ?? '—'} hari`
+                                : event.reported_remaining_requests !== null
+                                  ? `${event.reported_remaining_requests}/${event.reported_limit_requests ?? '—'} menit`
+                                  : '—'}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <MonitoringPagination
+                    page={safeEventsPage}
+                    pageCount={eventsPageCount}
+                    pageSize={eventsPageSize}
+                    totalItems={data.events.length}
+                    itemLabel="percobaan"
+                    onPageChange={setEventsPage}
+                    onPageSizeChange={(pageSize) => {
+                      setEventsPageSize(pageSize);
+                      setEventsPage(1);
+                    }}
+                  />
                 </div>
               )}
             </CardContent>
@@ -397,23 +517,37 @@ export default function AiMonitoring() {
                   Belum ada aktivitas chat terverifikasi dalam rentang ini.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Pengguna</TableHead>
-                        <TableHead>Waktu</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.chatActivity.map((activity, index) => (
-                        <TableRow key={`${activity.requested_at}-${activity.username}-${index}`}>
-                          <TableCell>{activity.username}</TableCell>
-                          <TableCell className="whitespace-nowrap">{formatDate(activity.requested_at)}</TableCell>
+                <div>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Pengguna</TableHead>
+                          <TableHead>Waktu</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {paginatedChatActivity.map((activity, index) => (
+                          <TableRow key={`${activity.requested_at}-${activity.username}-${(safeChatActivityPage - 1) * chatActivityPageSize + index}`}>
+                            <TableCell>{activity.username}</TableCell>
+                            <TableCell className="whitespace-nowrap">{formatDate(activity.requested_at)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <MonitoringPagination
+                    page={safeChatActivityPage}
+                    pageCount={chatActivityPageCount}
+                    pageSize={chatActivityPageSize}
+                    totalItems={data.chatActivity.length}
+                    itemLabel="aktivitas"
+                    onPageChange={setChatActivityPage}
+                    onPageSizeChange={(pageSize) => {
+                      setChatActivityPageSize(pageSize);
+                      setChatActivityPage(1);
+                    }}
+                  />
                 </div>
               )}
             </CardContent>

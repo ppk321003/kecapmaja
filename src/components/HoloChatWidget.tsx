@@ -328,20 +328,6 @@ export function HoloChatWidget() {
       </div>
 
       <div className="border-t px-3 pt-2">
-        <p className="mb-2 text-[11px] leading-4 text-muted-foreground">
-          Provider AI pihak ketiga dipilih secara acak dan dapat memproses pesan Anda. Kilo dan AnyAPI hanya menerima pesan terbaru, tanpa riwayat atau basis pengetahuan Kaja. Hindari mengirim data pribadi atau rahasia.{' '}
-          <a href="https://kilo.ai/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-            Ketentuan Kilo
-          </a>
-          {' · '}
-          <a href="https://anyapi.ai/terms-of-service" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-            Ketentuan AnyAPI
-          </a>
-          {' · '}
-          <a href="https://anyapi.ai/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-            Privasi AnyAPI
-          </a>
-        </p>
         <form
           className="flex gap-2 pb-3"
           onSubmit={(event) => {

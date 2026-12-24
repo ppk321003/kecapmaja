@@ -35,6 +35,7 @@ const KILO_CHAT_MODEL = 'upstage/solar-mini-4-5-free';
 const ANYAPI_CHAT_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 const COST_BOUND_KNOWLEDGE_CHAR_LIMIT = 8000;
 const ENABLE_CLOUDFLARE_PROVIDER = true;
+const KNOWLEDGE_PREFIX = 'Basis pengetahuan Google Sheets:\n';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -67,22 +68,21 @@ function shuffleProviders(providers: AiProvider[]): AiProvider[] {
   return shuffled;
 }
 
-function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
-  const systemMessages = messages.filter((message) => message.role === 'system');
-  const conversation = messages.filter((message) => message.role !== 'system');
-  const knowledgeMessage = systemMessages[1];
-  const knowledgePrefix = 'Basis pengetahuan Google Sheets:\n';
-  const knowledge = knowledgeMessage?.content.startsWith(knowledgePrefix)
-    ? knowledgeMessage.content.slice(knowledgePrefix.length)
-    : knowledgeMessage?.content ?? '';
-  const latestUserMessage = [...conversation].reverse().find((message) => message.role === 'user');
+function selectKnowledgeExcerpt(
+  knowledge: string,
+  query: string,
+  includeUnmatchedLines: boolean,
+  includeBrandTerms = false,
+): string {
   const stopWords = new Set([
     'ada', 'apa', 'apakah', 'bagaimana', 'bisa', 'dan', 'dari', 'dengan', 'ini',
     'itu', 'kaja', 'kecap', 'maja', 'mohon', 'saya', 'tolong', 'untuk', 'yang',
   ]);
   const keywords = [...new Set(
-    (latestUserMessage?.content.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
-      .filter((word) => !stopWords.has(word)),
+    (query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+      .filter((word) => !stopWords.has(word) || (
+        includeBrandTerms && (word === 'kaja' || word === 'kecap' || word === 'maja')
+      )),
   )].slice(0, 12);
   const knowledgeLines = knowledge.split('\n').map((text, index) => ({
     text,
@@ -93,7 +93,9 @@ function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
     ),
   }));
   const relevantLines = knowledgeLines.filter((line) => line.score > 0);
-  const rankedLines = (relevantLines.length ? relevantLines : knowledgeLines)
+  const rankedLines = (relevantLines.length
+    ? relevantLines
+    : includeUnmatchedLines ? knowledgeLines : [])
     .sort((left, right) => right.score - left.score || left.index - right.index);
   const selectedLines: typeof knowledgeLines = [];
   let selectedLength = 0;
@@ -103,13 +105,28 @@ function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
     selectedLines.push(line);
     selectedLength += lineLength;
   }
-  const selectedKnowledge = selectedLines
+  return selectedLines
     .sort((left, right) => left.index - right.index)
     .map((line) => line.text)
     .join('\n');
+}
+
+function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
+  const systemMessages = messages.filter((message) => message.role === 'system');
+  const conversation = messages.filter((message) => message.role !== 'system');
+  const knowledgeMessage = systemMessages[1];
+  const knowledge = knowledgeMessage?.content.startsWith(KNOWLEDGE_PREFIX)
+    ? knowledgeMessage.content.slice(KNOWLEDGE_PREFIX.length)
+    : knowledgeMessage?.content ?? '';
+  const latestUserMessage = [...conversation].reverse().find((message) => message.role === 'user');
+  const selectedKnowledge = selectKnowledgeExcerpt(
+    knowledge,
+    latestUserMessage?.content ?? '',
+    true,
+  );
   const compactSystemMessages = systemMessages.map((message, index) =>
     index === 1
-      ? { ...message, content: `${knowledgePrefix}${selectedKnowledge}` }
+      ? { ...message, content: `${KNOWLEDGE_PREFIX}${selectedKnowledge}` }
       : message
   );
   const compactConversation = conversation.slice(-5).map((message, index, recent) => ({
@@ -118,6 +135,33 @@ function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
   }));
 
   return [...compactSystemMessages, ...compactConversation];
+}
+
+function preparePilotMessages(messages: ChatMessage[]): ChatMessage[] {
+  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
+  if (!latestUserMessage) throw new Error('Provider pilot tidak menerima pertanyaan pengguna.');
+
+  const systemMessages = messages.filter((message) => message.role === 'system');
+  const systemPrompt = systemMessages.find((message) => !message.content.startsWith(KNOWLEDGE_PREFIX));
+  const knowledgeMessage = systemMessages.find((message) => message.content.startsWith(KNOWLEDGE_PREFIX));
+  const knowledge = knowledgeMessage?.content.slice(KNOWLEDGE_PREFIX.length) ?? '';
+  const relevantKnowledge = selectKnowledgeExcerpt(
+    knowledge,
+    latestUserMessage.content,
+    false,
+    true,
+  );
+
+  return [
+    ...(systemPrompt ? [systemPrompt] : []),
+    {
+      role: 'system',
+      content: relevantKnowledge
+        ? `${KNOWLEDGE_PREFIX}${relevantKnowledge}`
+        : 'Tidak ada baris basis pengetahuan yang cocok dengan pertanyaan ini. Jangan mengarang detail aplikasi.',
+    },
+    { role: 'user', content: latestUserMessage.content },
+  ];
 }
 
 function getCurrentDateInJakarta(): string {
@@ -524,9 +568,6 @@ async function getGroqAnswer(messages: ChatMessage[]): Promise<string> {
 }
 
 async function getKiloAnswer(messages: ChatMessage[]): Promise<string> {
-  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
-  if (!latestUserMessage) throw new Error('Kilo tidak menerima pertanyaan pengguna.');
-
   const response = await trackedProviderFetch(
     'kilo',
     KILO_CHAT_MODEL,
@@ -536,14 +577,7 @@ async function getKiloAnswer(messages: ChatMessage[]): Promise<string> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: KILO_CHAT_MODEL,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Anda adalah asisten umum berbahasa Indonesia. Anda tidak memiliki akses ke basis pengetahuan, sistem, atau data internal Kaja. Jangan mengarang prosedur aplikasi Kecap Maja; untuk pertanyaan khusus aplikasi, jelaskan bahwa Anda tidak dapat memastikannya dan sarankan pengguna mengirim ulang tanpa memilih Kilo. Jangan meminta informasi pribadi atau rahasia.',
-          },
-          { role: 'user', content: latestUserMessage.content },
-        ],
+        messages: preparePilotMessages(messages),
         temperature: 0.2,
         max_tokens: 512,
         stream: false,
@@ -570,9 +604,6 @@ async function getKiloAnswer(messages: ChatMessage[]): Promise<string> {
 }
 
 async function getAnyApiAnswer(messages: ChatMessage[], apiKey: string): Promise<string> {
-  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
-  if (!latestUserMessage) throw new Error('AnyAPI tidak menerima pertanyaan pengguna.');
-
   const response = await trackedProviderFetch(
     'anyapi',
     ANYAPI_CHAT_MODEL,
@@ -585,14 +616,7 @@ async function getAnyApiAnswer(messages: ChatMessage[], apiKey: string): Promise
       },
       body: JSON.stringify({
         model: ANYAPI_CHAT_MODEL,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Anda adalah asisten umum berbahasa Indonesia. Anda tidak memiliki akses ke basis pengetahuan, sistem, atau data internal Kaja. Jangan mengarang prosedur aplikasi Kecap Maja; untuk pertanyaan khusus aplikasi, jelaskan bahwa Anda tidak dapat memastikannya dan sarankan pengguna mengirim ulang tanpa memilih AnyAPI. Jangan meminta informasi pribadi atau rahasia.',
-          },
-          { role: 'user', content: latestUserMessage.content },
-        ],
+        messages: preparePilotMessages(messages),
         temperature: 0.2,
         max_tokens: 512,
         stream: false,
