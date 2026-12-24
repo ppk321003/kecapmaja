@@ -24,7 +24,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
-type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'sambanova' | 'groq';
+type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo';
+type HistoricalProviderName = ProviderName | 'sambanova';
 type ProviderStatus = 'available' | 'limit' | 'error' | 'no_data';
 
 interface ProviderSummary {
@@ -62,7 +63,7 @@ interface ProviderSummary {
 }
 
 interface UsageEvent {
-  provider: ProviderName;
+  provider: HistoricalProviderName;
   model: string;
   requested_at: string;
   succeeded: boolean;
@@ -98,8 +99,12 @@ const providerLabels: Record<ProviderName, string> = {
   openrouter: 'OpenRouter',
   cloudflare: 'Cloudflare Workers AI',
   gemini: 'Gemini',
-  sambanova: 'SambaNova',
   groq: 'Groq',
+  kilo: 'Kilo AI (pilot)',
+};
+const historicalProviderLabels: Record<HistoricalProviderName, string> = {
+  ...providerLabels,
+  sambanova: 'SambaNova (riwayat)',
 };
 
 const statusLabels: Record<ProviderStatus, string> = {
@@ -132,7 +137,7 @@ function formatQuota(provider: ProviderSummary): string {
   }
 
   const rateLimit = provider.latestRateLimit;
-  if ((provider.provider === 'sambanova' || provider.provider === 'groq') && rateLimit) {
+  if (provider.provider === 'groq' && rateLimit) {
     const parts: string[] = [];
     if (rateLimit.remainingRequests !== null && rateLimit.limitRequests !== null) {
       parts.push(`Menit ini: ${rateLimit.remainingRequests}/${rateLimit.limitRequests}`);
@@ -350,7 +355,7 @@ export default function AiMonitoring() {
                         <TableRow key={`${event.requested_at}-${event.provider}-${index}`}>
                           <TableCell className="whitespace-nowrap">{formatDate(event.requested_at)}</TableCell>
                           <TableCell>
-                            <div>{providerLabels[event.provider]}</div>
+                            <div>{historicalProviderLabels[event.provider]}</div>
                             <div className="text-xs text-muted-foreground">{event.model}</div>
                           </TableCell>
                           <TableCell>

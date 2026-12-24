@@ -19,6 +19,7 @@ interface ChatRequest {
   message?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   sessionToken?: string;
+  allowKiloForNonSensitive?: boolean;
 }
 
 type ChatMessage = {
@@ -26,12 +27,14 @@ type ChatMessage = {
   content: string;
 };
 
-type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'sambanova' | 'groq';
+type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo';
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
-const SAMBANOVA_CHAT_MODEL = 'gpt-oss-120b';
 const GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
+const KILO_CHAT_MODEL = 'upstage/solar-mini-4-5-free';
+const COST_BOUND_KNOWLEDGE_CHAR_LIMIT = 8000;
+const ENABLE_CLOUDFLARE_PROVIDER = true;
 let localProviderRotation = 0;
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -54,6 +57,59 @@ function getAssistantText(content: unknown): string {
 
 function removeKnowledgeSourceIds(answer: string): string {
   return answer.replace(/\s*\(KM-\d+\)/gi, '').trim();
+}
+
+function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
+  const systemMessages = messages.filter((message) => message.role === 'system');
+  const conversation = messages.filter((message) => message.role !== 'system');
+  const knowledgeMessage = systemMessages[1];
+  const knowledgePrefix = 'Basis pengetahuan Google Sheets:\n';
+  const knowledge = knowledgeMessage?.content.startsWith(knowledgePrefix)
+    ? knowledgeMessage.content.slice(knowledgePrefix.length)
+    : knowledgeMessage?.content ?? '';
+  const latestUserMessage = [...conversation].reverse().find((message) => message.role === 'user');
+  const stopWords = new Set([
+    'ada', 'apa', 'apakah', 'bagaimana', 'bisa', 'dan', 'dari', 'dengan', 'ini',
+    'itu', 'kaja', 'kecap', 'maja', 'mohon', 'saya', 'tolong', 'untuk', 'yang',
+  ]);
+  const keywords = [...new Set(
+    (latestUserMessage?.content.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+      .filter((word) => !stopWords.has(word)),
+  )].slice(0, 12);
+  const knowledgeLines = knowledge.split('\n').map((text, index) => ({
+    text,
+    index,
+    score: keywords.reduce(
+      (score, keyword) => score + (text.toLowerCase().includes(keyword) ? 1 : 0),
+      0,
+    ),
+  }));
+  const relevantLines = knowledgeLines.filter((line) => line.score > 0);
+  const rankedLines = (relevantLines.length ? relevantLines : knowledgeLines)
+    .sort((left, right) => right.score - left.score || left.index - right.index);
+  const selectedLines: typeof knowledgeLines = [];
+  let selectedLength = 0;
+  for (const line of rankedLines) {
+    const lineLength = line.text.length + (selectedLines.length ? 1 : 0);
+    if (selectedLength + lineLength > COST_BOUND_KNOWLEDGE_CHAR_LIMIT) continue;
+    selectedLines.push(line);
+    selectedLength += lineLength;
+  }
+  const selectedKnowledge = selectedLines
+    .sort((left, right) => left.index - right.index)
+    .map((line) => line.text)
+    .join('\n');
+  const compactSystemMessages = systemMessages.map((message, index) =>
+    index === 1
+      ? { ...message, content: `${knowledgePrefix}${selectedKnowledge}` }
+      : message
+  );
+  const compactConversation = conversation.slice(-5).map((message, index, recent) => ({
+    ...message,
+    content: index === recent.length - 1 ? message.content : message.content.slice(0, 1000),
+  }));
+
+  return [...compactSystemMessages, ...compactConversation];
 }
 
 function getCurrentDateInJakarta(): string {
@@ -344,7 +400,7 @@ async function getCloudflareAnswer(messages: ChatMessage[]): Promise<string> {
       },
       body: JSON.stringify({
         model: CLOUDFLARE_CHAT_MODEL,
-        messages: prepareCloudflareMessages(messages),
+        messages: prepareCloudflareMessages(prepareCostBoundMessages(messages)),
         temperature: 0.2,
         max_tokens: 1024,
       }),
@@ -442,50 +498,11 @@ async function getGeminiAnswer(messages: ChatMessage[]): Promise<string> {
   return answer;
 }
 
-async function getSambaNovaAnswer(messages: ChatMessage[]): Promise<string> {
-  const apiKey = Deno.env.get('SAMBANOVA_API_KEY')?.trim() ?? '';
-  if (!apiKey) throw new Error('Secret SAMBANOVA_API_KEY belum dikonfigurasi.');
-
-  const response = await trackedProviderFetch(
-    'sambanova',
-    SAMBANOVA_CHAT_MODEL,
-    'https://api.sambanova.ai/v1/chat/completions',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: SAMBANOVA_CHAT_MODEL,
-        messages,
-        temperature: 0.2,
-        max_tokens: 1024,
-      }),
-      signal: AbortSignal.timeout(45_000),
-    },
-  );
-
-  const data: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const providerError = isRecord(data) && isRecord(data.error) ? data.error : {};
-    const detail = typeof providerError.message === 'string'
-      ? `: ${providerError.message.slice(0, 240)}`
-      : '.';
-    throw new Error(`SambaNova mengembalikan HTTP ${response.status}${detail}`);
-  }
-
-  const choices = isRecord(data) && Array.isArray(data.choices) ? data.choices : [];
-  const choice = isRecord(choices[0]) ? choices[0] : null;
-  const message = choice && isRecord(choice.message) ? choice.message : null;
-  const answer = removeKnowledgeSourceIds(getAssistantText(message?.content));
-  if (!answer) throw new Error('SambaNova tidak mengembalikan jawaban.');
-  return answer;
-}
-
 async function getGroqAnswer(messages: ChatMessage[]): Promise<string> {
   const apiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
   if (!apiKey) throw new Error('Secret GROQ_API_KEY belum dikonfigurasi.');
+
+  const compactMessages = prepareCostBoundMessages(messages);
 
   const response = await trackedProviderFetch(
     'groq',
@@ -499,9 +516,9 @@ async function getGroqAnswer(messages: ChatMessage[]): Promise<string> {
       },
       body: JSON.stringify({
         model: GROQ_CHAT_MODEL,
-        messages,
+        messages: compactMessages,
         temperature: 1,
-        max_completion_tokens: 2048,
+        max_completion_tokens: 1024,
         top_p: 1,
         reasoning_effort: 'medium',
         stream: false,
@@ -522,6 +539,52 @@ async function getGroqAnswer(messages: ChatMessage[]): Promise<string> {
   const assistantMessage = isRecord(choice.message) ? choice.message : {};
   const answer = removeKnowledgeSourceIds(getAssistantText(assistantMessage.content));
   if (!answer) throw new Error('Groq tidak mengembalikan jawaban.');
+  return answer;
+}
+
+async function getKiloAnswer(messages: ChatMessage[]): Promise<string> {
+  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
+  if (!latestUserMessage) throw new Error('Kilo tidak menerima pertanyaan pengguna.');
+
+  const response = await trackedProviderFetch(
+    'kilo',
+    KILO_CHAT_MODEL,
+    'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: KILO_CHAT_MODEL,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Anda adalah asisten umum berbahasa Indonesia. Anda tidak memiliki akses ke basis pengetahuan, sistem, atau data internal Kaja. Jangan mengarang prosedur aplikasi Kecap Maja; untuk pertanyaan khusus aplikasi, jelaskan bahwa Anda tidak dapat memastikannya dan sarankan pengguna mengirim ulang tanpa memilih Kilo. Jangan meminta informasi pribadi atau rahasia.',
+          },
+          { role: 'user', content: latestUserMessage.content },
+        ],
+        temperature: 0.2,
+        max_tokens: 512,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
+  );
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const providerError = isRecord(data) && isRecord(data.error) ? data.error : {};
+    const detail = response.status === 429
+      ? 'Kuota gratis berbasis IP mungkin habis; Kilo tidak dicoba ulang untuk permintaan ini.'
+      : String(providerError.message ?? providerError.code ?? 'Kilo menolak permintaan.');
+    throw new Error(`Kilo mengembalikan HTTP ${response.status}: ${detail.slice(0, 240)}`);
+  }
+  if (!isRecord(data)) throw new Error('Kilo mengembalikan format respons yang tidak valid.');
+
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const choice = isRecord(choices[0]) ? choices[0] : {};
+  const assistantMessage = isRecord(choice.message) ? choice.message : {};
+  const answer = removeKnowledgeSourceIds(getAssistantText(assistantMessage.content));
+  if (!answer) throw new Error('Kilo tidak mengembalikan jawaban.');
   return answer;
 }
 
@@ -575,10 +638,10 @@ async function getProviderAnswer(
       return await getCloudflareAnswer(messages);
     case 'gemini':
       return await getGeminiAnswer(messages);
-    case 'sambanova':
-      return await getSambaNovaAnswer(messages);
     case 'groq':
       return await getGroqAnswer(messages);
+    case 'kilo':
+      return await getKiloAnswer(messages);
   }
 }
 
@@ -586,14 +649,22 @@ async function rotatingProviderResponse(
   messages: ChatMessage[],
   providers: AiProvider[],
   openRouterApiKey: string,
+  preferKilo = false,
 ): Promise<Response> {
-  let startIndex: number;
-  try {
-    startIndex = await getNextProviderIndex(providers.length);
-  } catch (error) {
-    console.error('[ai-chat] Gagal mendapatkan giliran provider dari Supabase; memakai rotasi lokal sementara.', error);
-    startIndex = localProviderRotation % providers.length;
-    localProviderRotation += 1;
+  let startIndex = 0;
+  if (preferKilo) {
+    startIndex = providers.indexOf('kilo');
+    if (startIndex < 0) {
+      return jsonResponse({ error: 'Provider Kilo tidak tersedia untuk permintaan ini.' }, 503);
+    }
+  } else {
+    try {
+      startIndex = await getNextProviderIndex(providers.length);
+    } catch (error) {
+      console.error('[ai-chat] Gagal mendapatkan giliran provider dari Supabase; memakai rotasi lokal sementara.', error);
+      startIndex = localProviderRotation % providers.length;
+      localProviderRotation += 1;
+    }
   }
 
   const orderedProviders = [
@@ -745,14 +816,15 @@ Deno.serve(async (request: Request) => {
   const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
-  const sambaNovaApiKey = Deno.env.get('SAMBANOVA_API_KEY')?.trim() ?? '';
   const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
   const providers: AiProvider[] = [
     ...(apiKey ? ['openrouter' as const] : []),
-    ...(/^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken ? ['cloudflare' as const] : []),
+    ...(ENABLE_CLOUDFLARE_PROVIDER && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken
+      ? ['cloudflare' as const]
+      : []),
     ...(geminiApiKey ? ['gemini' as const] : []),
-    ...(sambaNovaApiKey ? ['sambanova' as const] : []),
     ...(groqApiKey ? ['groq' as const] : []),
+    ...(body.allowKiloForNonSensitive === true ? ['kilo' as const] : []),
   ];
   if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
@@ -809,7 +881,12 @@ Deno.serve(async (request: Request) => {
       { role: 'user', content: message },
     ];
 
-    return await rotatingProviderResponse(messages, providers, apiKey);
+    return await rotatingProviderResponse(
+      messages,
+      providers,
+      apiKey,
+      body.allowKiloForNonSensitive === true,
+    );
   } catch (error) {
     console.error(error);
     return jsonResponse({

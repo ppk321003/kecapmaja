@@ -15,8 +15,9 @@ const corsHeaders = {
 };
 
 const USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
-const PROVIDERS = ['openrouter', 'cloudflare', 'gemini', 'sambanova', 'groq'] as const;
+const PROVIDERS = ['openrouter', 'cloudflare', 'gemini', 'groq', 'kilo'] as const;
 type Provider = typeof PROVIDERS[number];
+type HistoricalProvider = Provider | 'sambanova';
 
 interface MonitoringRequest {
   username?: string;
@@ -25,7 +26,7 @@ interface MonitoringRequest {
 }
 
 interface UsageRow {
-  provider: Provider;
+  provider: HistoricalProvider;
   model: string;
   requested_at: string;
   succeeded: boolean;
@@ -251,19 +252,17 @@ async function loadMonitoringData(rangeDays: number) {
       status: 'not_available',
       message: 'Kuota proyek Gemini hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
     },
-    sambanova: {
-      source: 'last_provider_response',
-      status: rows.some((row) => row.provider === 'sambanova' && (
-        row.reported_limit_requests !== null || row.reported_limit_requests_day !== null
-      )) ? 'available' : 'no_data',
-      message: 'Nilai diambil dari header respons SambaNova terakhir yang tercatat.',
-    },
     groq: {
       source: 'last_provider_response',
       status: rows.some((row) => row.provider === 'groq' && (
         row.reported_limit_requests !== null || row.reported_limit_requests_day !== null
       )) ? 'available' : 'no_data',
       message: 'Nilai diambil dari header rate-limit Groq jika dikirim oleh respons provider.',
+    },
+    kilo: {
+      source: 'kilo_gateway_docs',
+      status: 'not_available',
+      message: 'Kuota model gratis Kilo untuk akses anonim berbasis IP; angka dan sisa kuota tidak tersedia pada respons yang diuji.',
     },
   };
 
