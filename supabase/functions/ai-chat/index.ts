@@ -19,8 +19,6 @@ interface ChatRequest {
   message?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   sessionToken?: string;
-  allowKiloForNonSensitive?: boolean;
-  allowAnyApiForNonSensitive?: boolean;
 }
 
 type ChatMessage = {
@@ -37,7 +35,6 @@ const KILO_CHAT_MODEL = 'upstage/solar-mini-4-5-free';
 const ANYAPI_CHAT_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 const COST_BOUND_KNOWLEDGE_CHAR_LIMIT = 8000;
 const ENABLE_CLOUDFLARE_PROVIDER = true;
-let localProviderRotation = 0;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -59,6 +56,15 @@ function getAssistantText(content: unknown): string {
 
 function removeKnowledgeSourceIds(answer: string): string {
   return answer.replace(/\s*\(KM-\d+\)/gi, '').trim();
+}
+
+function shuffleProviders(providers: AiProvider[]): AiProvider[] {
+  const shuffled = [...providers];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const randomIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+  }
+  return shuffled;
 }
 
 function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
@@ -354,33 +360,6 @@ async function trackedProviderFetch(
     await recordProviderAttempt(provider, model, startedAt, null, null);
     throw error;
   }
-}
-
-async function getNextProviderIndex(providerCount: number): Promise<number> {
-  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
-  if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error('Konfigurasi Supabase untuk rotasi provider tidak tersedia.');
-  }
-
-  const response = await fetch(`${supabaseUrl}/rest/v1/rpc/ai_provider_next_rotation`, {
-    method: 'POST',
-    headers: {
-      apikey: serviceRoleKey,
-      Authorization: `Bearer ${serviceRoleKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ p_provider_count: providerCount }),
-  });
-  if (!response.ok) {
-    throw new Error(`Supabase menolak permintaan rotasi provider (HTTP ${response.status}).`);
-  }
-
-  const index: unknown = await response.json();
-  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= providerCount) {
-    throw new Error('Supabase mengembalikan indeks rotasi provider yang tidak valid.');
-  }
-  return index;
 }
 
 async function getCloudflareAnswer(messages: ChatMessage[]): Promise<string> {
@@ -704,28 +683,8 @@ async function rotatingProviderResponse(
   providers: AiProvider[],
   openRouterApiKey: string,
   anyApiApiKey: string,
-  preferredProvider?: 'kilo' | 'anyapi',
 ): Promise<Response> {
-  let startIndex = 0;
-  if (preferredProvider) {
-    startIndex = providers.indexOf(preferredProvider);
-    if (startIndex < 0) {
-      return jsonResponse({ error: `Provider ${preferredProvider} tidak tersedia untuk permintaan ini.` }, 503);
-    }
-  } else {
-    try {
-      startIndex = await getNextProviderIndex(providers.length);
-    } catch (error) {
-      console.error('[ai-chat] Gagal mendapatkan giliran provider dari Supabase; memakai rotasi lokal sementara.', error);
-      startIndex = localProviderRotation % providers.length;
-      localProviderRotation += 1;
-    }
-  }
-
-  const orderedProviders = [
-    ...providers.slice(startIndex),
-    ...providers.slice(0, startIndex),
-  ];
+  const orderedProviders = shuffleProviders(providers);
   for (const [index, provider] of orderedProviders.entries()) {
     try {
       const answer = await getProviderAnswer(provider, messages, openRouterApiKey, anyApiApiKey);
@@ -873,9 +832,6 @@ Deno.serve(async (request: Request) => {
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
   const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
   const anyApiApiKey = Deno.env.get('ANYAPI_API_KEY')?.trim() ?? '';
-  if (body.allowAnyApiForNonSensitive === true && !anyApiApiKey) {
-    return jsonResponse({ error: 'Provider AnyAPI pilot belum dikonfigurasi.' }, 503);
-  }
   const providers: AiProvider[] = [
     ...(apiKey ? ['openrouter' as const] : []),
     ...(ENABLE_CLOUDFLARE_PROVIDER && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken
@@ -883,8 +839,8 @@ Deno.serve(async (request: Request) => {
       : []),
     ...(geminiApiKey ? ['gemini' as const] : []),
     ...(groqApiKey ? ['groq' as const] : []),
-    ...(body.allowKiloForNonSensitive === true ? ['kilo' as const] : []),
-    ...(body.allowAnyApiForNonSensitive === true ? ['anyapi' as const] : []),
+    'kilo',
+    ...(anyApiApiKey ? ['anyapi' as const] : []),
   ];
   if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
@@ -946,11 +902,6 @@ Deno.serve(async (request: Request) => {
       providers,
       apiKey,
       anyApiApiKey,
-      body.allowAnyApiForNonSensitive === true
-        ? 'anyapi'
-        : body.allowKiloForNonSensitive === true
-        ? 'kilo'
-        : undefined,
     );
   } catch (error) {
     console.error(error);

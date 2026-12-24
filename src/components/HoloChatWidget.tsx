@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { useMasterOrganikProfile } from '@/hooks/use-master-organik-profile';
 
@@ -156,8 +155,6 @@ export function HoloChatWidget() {
   const [messages, setMessages] = useState<Message[]>(initialChat.state.messages);
   const [input, setInput] = useState(initialChat.state.input);
   const [busy, setBusy] = useState(false);
-  const [allowKiloForNonSensitive, setAllowKiloForNonSensitive] = useState(false);
-  const [allowAnyApiForNonSensitive, setAllowAnyApiForNonSensitive] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const persistenceWarningShownRef = useRef(false);
@@ -192,10 +189,6 @@ export function HoloChatWidget() {
   const sendMessage = async (text = input) => {
     const message = text.trim();
     if (!message || busy) return;
-    const allowKiloForThisMessage = allowKiloForNonSensitive;
-    const allowAnyApiForThisMessage = allowAnyApiForNonSensitive;
-    setAllowKiloForNonSensitive(false);
-    setAllowAnyApiForNonSensitive(false);
     setInput('');
     setBusy(true);
     setMessages((current) => [...current, { role: 'user', content: message }]);
@@ -244,8 +237,6 @@ export function HoloChatWidget() {
           message,
           sessionToken: user?.sitatanEdgeSessionToken,
           history: messages.filter((item) => !item.isWelcome),
-          allowKiloForNonSensitive: allowKiloForThisMessage,
-          allowAnyApiForNonSensitive: allowAnyApiForThisMessage,
         },
       });
       if (error) throw new Error(await getChatErrorMessage(error));
@@ -276,8 +267,6 @@ export function HoloChatWidget() {
   const reset = () => {
     setMessages([createWelcomeMessage()]);
     setInput('');
-    setAllowKiloForNonSensitive(false);
-    setAllowAnyApiForNonSensitive(false);
   };
 
   if (!open) {
@@ -339,50 +328,20 @@ export function HoloChatWidget() {
       </div>
 
       <div className="border-t px-3 pt-2">
-        <div className="mb-2 space-y-1">
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id="kaja-kilo-pilot-consent"
-              checked={allowKiloForNonSensitive}
-              onCheckedChange={(checked) => setAllowKiloForNonSensitive(checked === true)}
-              disabled={busy}
-              className="mt-0.5"
-            />
-            <label htmlFor="kaja-kilo-pilot-consent" className="cursor-pointer text-xs leading-4">
-              Saya setuju mengirim pesan ini ke Kilo AI terlebih dahulu dan memastikan isinya tidak memuat data pribadi atau rahasia.
-            </label>
-          </div>
-          <p className="pl-6 text-[11px] leading-4 text-muted-foreground">
-            Kilo hanya menerima pesan ini, tanpa riwayat atau basis pengetahuan Kaja. Provider dapat mencatat atau memakai prompt untuk peningkatan; kuota gratis berbagi IP dan bisa habis. Jika gagal, Kaja beralih ke provider cadangan tanpa mencoba ulang Kilo.{' '}
-            <a href="https://kilo.ai/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-              Ketentuan Kilo
-            </a>
-          </p>
-        </div>
-        <div className="mb-2 space-y-1">
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id="kaja-anyapi-pilot-consent"
-              checked={allowAnyApiForNonSensitive}
-              onCheckedChange={(checked) => setAllowAnyApiForNonSensitive(checked === true)}
-              disabled={busy}
-              className="mt-0.5"
-            />
-            <label htmlFor="kaja-anyapi-pilot-consent" className="cursor-pointer text-xs leading-4">
-              Saya setuju mengirim pesan ini ke AnyAPI (Nemotron) dan memastikan isinya tidak memuat data pribadi atau rahasia.
-            </label>
-          </div>
-          <p className="pl-6 text-[11px] leading-4 text-muted-foreground">
-            AnyAPI hanya menerima pesan terbaru, tanpa riwayat atau basis pengetahuan Kaja. Pesan diteruskan ke provider model yang kebijakan retensi/pelatihannya dapat berbeda; kuota gratis dipakai bersama dan tidak memiliki SLA. Jika gagal, Kaja beralih ke provider cadangan.{' '}
-            <a href="https://anyapi.ai/terms-of-service" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-              Ketentuan AnyAPI
-            </a>
-            {' · '}
-            <a href="https://anyapi.ai/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-              Privasi AnyAPI
-            </a>
-          </p>
-        </div>
+        <p className="mb-2 text-[11px] leading-4 text-muted-foreground">
+          Provider AI pihak ketiga dipilih secara acak dan dapat memproses pesan Anda. Kilo dan AnyAPI hanya menerima pesan terbaru, tanpa riwayat atau basis pengetahuan Kaja. Hindari mengirim data pribadi atau rahasia.{' '}
+          <a href="https://kilo.ai/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+            Ketentuan Kilo
+          </a>
+          {' · '}
+          <a href="https://anyapi.ai/terms-of-service" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+            Ketentuan AnyAPI
+          </a>
+          {' · '}
+          <a href="https://anyapi.ai/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+            Privasi AnyAPI
+          </a>
+        </p>
         <form
           className="flex gap-2 pb-3"
           onSubmit={(event) => {
