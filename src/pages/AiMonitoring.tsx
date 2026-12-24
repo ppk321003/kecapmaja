@@ -209,7 +209,7 @@ export default function AiMonitoring() {
   );
 
   return (
-    <div className="container mx-auto max-w-7xl space-y-6 p-4 md:p-6">
+    <div className="w-full min-w-0 space-y-6">
       <div className="flex items-start gap-3">
         <div className="rounded-lg bg-primary/10 p-2 text-primary">
           <Activity className="h-6 w-6" />
@@ -222,7 +222,7 @@ export default function AiMonitoring() {
         </div>
       </div>
 
-      <Card>
+      <Card className="w-full min-w-0">
         <CardHeader>
           <CardTitle>Verifikasi Administrator</CardTitle>
           <CardDescription>
@@ -230,8 +230,11 @@ export default function AiMonitoring() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={loadData} className="flex flex-col gap-4 sm:flex-row sm:items-end">
-            <div className="w-full space-y-2 sm:max-w-xs">
+          <form
+            onSubmit={loadData}
+            className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] lg:items-end"
+          >
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="ai-monitoring-password">Password</Label>
               <Input
                 id="ai-monitoring-password"
@@ -242,7 +245,7 @@ export default function AiMonitoring() {
                 required
               />
             </div>
-            <div className="w-full space-y-2 sm:max-w-48">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="ai-monitoring-range">Rentang data</Label>
               <Select value={rangeDays} onValueChange={setRangeDays}>
                 <SelectTrigger id="ai-monitoring-range">
@@ -255,7 +258,7 @@ export default function AiMonitoring() {
                 </SelectContent>
               </Select>
             </div>
-            <Button type="submit" disabled={loading || !password}>
+            <Button type="submit" className="w-full lg:w-auto" disabled={loading || !password}>
               <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               {loading ? 'Memuat...' : data ? 'Muat ulang data' : 'Verifikasi & muat data'}
             </Button>
@@ -268,67 +271,32 @@ export default function AiMonitoring() {
 
       {data && providerCounts && (
         <>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Card>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <Card className="w-full min-w-0">
               <CardHeader className="pb-2"><CardDescription>Total percobaan provider</CardDescription></CardHeader>
               <CardContent className="text-2xl font-semibold">{numberFormatter.format(providerCounts.requests)}</CardContent>
             </Card>
-            <Card>
+            <Card className="w-full min-w-0">
               <CardHeader className="pb-2"><CardDescription>Gagal</CardDescription></CardHeader>
               <CardContent className="text-2xl font-semibold">{numberFormatter.format(providerCounts.failed)}</CardContent>
             </Card>
-            <Card>
+            <Card className="w-full min-w-0">
               <CardHeader className="pb-2"><CardDescription>Terkena limit</CardDescription></CardHeader>
               <CardContent className="text-2xl font-semibold">{numberFormatter.format(providerCounts.rateLimited)}</CardContent>
             </Card>
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Aktivitas chat Kaja</CardTitle>
-              <CardDescription>
-                Hanya sesi dengan identitas terverifikasi yang dicatat. Isi pesan tidak disimpan dan data dihapus setelah 3 hari.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {data.chatActivity.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Belum ada aktivitas chat terverifikasi dalam rentang ini.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Pengguna</TableHead>
-                        <TableHead>Waktu</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.chatActivity.map((activity, index) => (
-                        <TableRow key={`${activity.requested_at}-${activity.username}-${index}`}>
-                          <TableCell>{activity.username}</TableCell>
-                          <TableCell className="whitespace-nowrap">{formatDate(activity.requested_at)}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {data.providers.map((provider) => (
-              <Card key={provider.provider}>
+              <Card key={provider.provider} className="w-full min-w-0">
                 <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-                  <div>
+                  <div className="min-w-0">
                     <CardTitle className="text-lg">{providerLabels[provider.provider]}</CardTitle>
                     <CardDescription>
                       {numberFormatter.format(provider.attempts)} percobaan · {numberFormatter.format(provider.succeeded)} berhasil · {numberFormatter.format(provider.failed)} gagal
                     </CardDescription>
                   </div>
-                  <Badge variant={provider.latestStatus === 'available' ? 'default' : provider.latestStatus === 'no_data' ? 'secondary' : 'destructive'}>
+                  <Badge className="shrink-0" variant={provider.latestStatus === 'available' ? 'default' : provider.latestStatus === 'no_data' ? 'secondary' : 'destructive'}>
                     {statusLabels[provider.latestStatus]}
                   </Badge>
                 </CardHeader>
@@ -346,7 +314,7 @@ export default function AiMonitoring() {
             ))}
           </div>
 
-          <Card>
+          <Card className="w-full min-w-0">
             <CardHeader>
               <CardTitle>Percobaan terbaru</CardTitle>
               <CardDescription>
@@ -400,6 +368,41 @@ export default function AiMonitoring() {
                                 ? `${event.reported_remaining_requests}/${event.reported_limit_requests ?? '—'} menit`
                                 : '—'}
                           </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="w-full min-w-0">
+            <CardHeader>
+              <CardTitle>Aktivitas chat Kaja</CardTitle>
+              <CardDescription>
+                Hanya sesi dengan identitas terverifikasi yang dicatat. Isi pesan tidak disimpan dan data dihapus setelah 3 hari.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {data.chatActivity.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Belum ada aktivitas chat terverifikasi dalam rentang ini.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Pengguna</TableHead>
+                        <TableHead>Waktu</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.chatActivity.map((activity, index) => (
+                        <TableRow key={`${activity.requested_at}-${activity.username}-${index}`}>
+                          <TableCell>{activity.username}</TableCell>
+                          <TableCell className="whitespace-nowrap">{formatDate(activity.requested_at)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
