@@ -15,8 +15,10 @@ const corsHeaders = {
 const KNOWLEDGE_SPREADSHEET_ID = '1Boawqtrpt88ABh2V0VpHOH6zsCDcT0RYjj2SUKMqZkU';
 
 interface ChatRequest {
+  action?: 'record-activity';
   message?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  sessionToken?: string;
 }
 
 type ChatMessage = {
@@ -24,9 +26,12 @@ type ChatMessage = {
   content: string;
 };
 
+type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'sambanova';
+
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
 const SAMBANOVA_CHAT_MODEL = 'gpt-oss-120b';
+let localProviderRotation = 0;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -89,6 +94,236 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function decodeBase64Url(value: string): ArrayBuffer {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - base64.length % 4) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes.buffer;
+}
+
+async function getVerifiedChatUsername(token: string | undefined): Promise<string | null> {
+  if (!token) return null;
+  try {
+    const [encodedPayload, encodedSignature, extra] = token.split('.');
+    if (!encodedPayload || !encodedSignature || extra) return null;
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
+    if (!serviceRoleKey) throw new Error('Supabase service key is unavailable for session validation.');
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(serviceRoleKey),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      decodeBase64Url(encodedSignature),
+      new TextEncoder().encode(encodedPayload),
+    );
+    if (!valid) return null;
+
+    const payload: unknown = JSON.parse(new TextDecoder().decode(decodeBase64Url(encodedPayload)));
+    if (
+      !isRecord(payload)
+      || payload.purpose !== 'sitatan'
+      || typeof payload.expiresAt !== 'number'
+      || payload.expiresAt <= Date.now()
+      || typeof payload.username !== 'string'
+      || !payload.username.trim()
+      || typeof payload.role !== 'string'
+      || !payload.role.trim()
+      || typeof payload.satker !== 'string'
+      || !payload.satker.trim()
+    ) return null;
+    return payload.username.trim();
+  } catch (error) {
+    console.warn('[ai-chat] Sesi pengguna tidak dapat diverifikasi:', error);
+    return null;
+  }
+}
+
+function finiteInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : null;
+}
+
+function headerInteger(headers: Headers, name: string): number | null {
+  const value = headers.get(name);
+  if (!value) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : null;
+}
+
+function getUsageMetrics(body: unknown): {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+} {
+  const usage = isRecord(body) && isRecord(body.usage)
+    ? body.usage
+    : isRecord(body) && isRecord(body.usageMetadata)
+      ? body.usageMetadata
+      : {};
+  const inputTokens = finiteInteger(
+    usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokenCount,
+  );
+  const outputTokens = finiteInteger(
+    usage.completion_tokens ?? usage.output_tokens ?? usage.candidatesTokenCount,
+  );
+  const totalTokens = finiteInteger(usage.total_tokens ?? usage.totalTokenCount)
+    ?? (inputTokens !== null && outputTokens !== null ? inputTokens + outputTokens : null);
+  return { inputTokens, outputTokens, totalTokens };
+}
+
+async function recordProviderAttempt(
+  provider: AiProvider,
+  model: string,
+  startedAt: number,
+  response: Response | null,
+  responseBody: unknown,
+): Promise<void> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
+  if (!supabaseUrl || !serviceRoleKey) {
+    console.error('[ai-chat] Monitoring log tidak tersimpan: konfigurasi Supabase tidak tersedia.');
+    return;
+  }
+
+  const status = response?.status ?? null;
+  const succeeded = response?.ok ?? false;
+  const usage = getUsageMetrics(responseBody);
+  const errorCategory = succeeded
+    ? null
+    : status === 429 || status === 402
+      ? 'rate_limit'
+      : status === null
+        ? 'transport_error'
+        : status >= 500
+          ? 'upstream_error'
+          : 'provider_error';
+  const record = {
+    provider,
+    model,
+    requested_at: new Date(startedAt).toISOString(),
+    succeeded,
+    http_status: status,
+    latency_ms: Math.max(0, Date.now() - startedAt),
+    input_tokens: usage.inputTokens,
+    output_tokens: usage.outputTokens,
+    total_tokens: usage.totalTokens,
+    error_category: errorCategory,
+    reported_limit_requests: response
+      ? headerInteger(response.headers, 'x-ratelimit-limit-requests')
+      : null,
+    reported_remaining_requests: response
+      ? headerInteger(response.headers, 'x-ratelimit-remaining-requests')
+      : null,
+    reported_reset_requests_seconds: response
+      ? headerInteger(response.headers, 'x-ratelimit-reset-requests')
+      : null,
+    reported_limit_requests_day: response
+      ? headerInteger(response.headers, 'x-ratelimit-limit-requests-day')
+      : null,
+    reported_remaining_requests_day: response
+      ? headerInteger(response.headers, 'x-ratelimit-remaining-requests-day')
+      : null,
+    reported_reset_requests_day_seconds: response
+      ? headerInteger(response.headers, 'x-ratelimit-reset-requests-day')
+      : null,
+  };
+
+  try {
+    const logResponse = await fetch(`${supabaseUrl}/rest/v1/ai_provider_usage`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify(record),
+    });
+    if (!logResponse.ok) {
+      console.error(`[ai-chat] Monitoring log ditolak oleh Supabase (HTTP ${logResponse.status}).`);
+    }
+  } catch (error) {
+    console.error('[ai-chat] Gagal menyimpan monitoring log:', error);
+  }
+}
+
+async function recordChatActivity(username: string): Promise<void> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error('Konfigurasi Supabase untuk pencatatan aktivitas Kaja tidak tersedia.');
+  }
+
+  const response = await fetch(`${supabaseUrl}/rest/v1/ai_chat_activity`, {
+    method: 'POST',
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify({ username }),
+  });
+  if (!response.ok) {
+    throw new Error(`Supabase menolak pencatatan aktivitas Kaja (HTTP ${response.status}).`);
+  }
+}
+
+async function trackedProviderFetch(
+  provider: AiProvider,
+  model: string,
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  const startedAt = Date.now();
+  try {
+    const response = await fetch(url, init);
+    const responseBody = await response.clone().json().catch(() => null);
+    await recordProviderAttempt(provider, model, startedAt, response, responseBody);
+    return response;
+  } catch (error) {
+    await recordProviderAttempt(provider, model, startedAt, null, null);
+    throw error;
+  }
+}
+
+async function getNextProviderIndex(providerCount: number): Promise<number> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error('Konfigurasi Supabase untuk rotasi provider tidak tersedia.');
+  }
+
+  const response = await fetch(`${supabaseUrl}/rest/v1/rpc/ai_provider_next_rotation`, {
+    method: 'POST',
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ p_provider_count: providerCount }),
+  });
+  if (!response.ok) {
+    throw new Error(`Supabase menolak permintaan rotasi provider (HTTP ${response.status}).`);
+  }
+
+  const index: unknown = await response.json();
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= providerCount) {
+    throw new Error('Supabase mengembalikan indeks rotasi provider yang tidak valid.');
+  }
+  return index;
+}
+
 async function getCloudflareAnswer(messages: ChatMessage[]): Promise<string> {
   const accountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const apiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
@@ -96,7 +331,9 @@ async function getCloudflareAnswer(messages: ChatMessage[]): Promise<string> {
     throw new Error('Cloudflare Workers AI fallback belum dikonfigurasi dengan benar.');
   }
 
-  const response = await fetch(
+  const response = await trackedProviderFetch(
+    'cloudflare',
+    CLOUDFLARE_CHAT_MODEL,
     `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`,
     {
       method: 'POST',
@@ -165,7 +402,9 @@ async function getGeminiAnswer(messages: ChatMessage[]): Promise<string> {
     .filter((message) => message.role === 'system')
     .map((message) => message.content)
     .join('\n\n');
-  const response = await fetch(
+  const response = await trackedProviderFetch(
+    'gemini',
+    GEMINI_CHAT_MODEL,
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_CHAT_MODEL}:generateContent`,
     {
       method: 'POST',
@@ -206,20 +445,25 @@ async function getSambaNovaAnswer(messages: ChatMessage[]): Promise<string> {
   const apiKey = Deno.env.get('SAMBANOVA_API_KEY')?.trim() ?? '';
   if (!apiKey) throw new Error('Secret SAMBANOVA_API_KEY belum dikonfigurasi.');
 
-  const response = await fetch('https://api.sambanova.ai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
+  const response = await trackedProviderFetch(
+    'sambanova',
+    SAMBANOVA_CHAT_MODEL,
+    'https://api.sambanova.ai/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: SAMBANOVA_CHAT_MODEL,
+        messages,
+        temperature: 0.2,
+        max_tokens: 1024,
+      }),
+      signal: AbortSignal.timeout(45_000),
     },
-    body: JSON.stringify({
-      model: SAMBANOVA_CHAT_MODEL,
-      messages,
-      temperature: 0.2,
-      max_tokens: 1024,
-    }),
-    signal: AbortSignal.timeout(45_000),
-  });
+  );
 
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -238,33 +482,94 @@ async function getSambaNovaAnswer(messages: ChatMessage[]): Promise<string> {
   return answer;
 }
 
-async function fallbackResponse(messages: ChatMessage[]): Promise<Response> {
-  try {
-    const answer = await getCloudflareAnswer(messages);
-    console.warn('[ai-chat] OpenRouter tidak tersedia; jawaban dilayani Cloudflare Workers AI.');
-    return jsonResponse({ answer });
-  } catch (cloudflareError) {
-    console.error('[ai-chat] Fallback Cloudflare Workers AI gagal:', cloudflareError);
+async function getOpenRouterAnswer(messages: ChatMessage[], apiKey: string): Promise<string> {
+  const response = await trackedProviderFetch(
+    'openrouter',
+    'openrouter/free',
+    'https://openrouter.ai/api/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://simaaja.id',
+        'X-Title': 'Si Kaja',
+      },
+      body: JSON.stringify({
+        model: 'openrouter/free',
+        messages,
+        temperature: 0.2,
+        max_tokens: 2048,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
+  );
+  const data: unknown = await response.json().catch(() => null);
+  if (!isRecord(data)) throw new Error('OpenRouter mengembalikan format respons yang tidak valid.');
+  if (!response.ok) {
+    const providerError = isRecord(data.error) ? data.error : {};
+    const detail = providerError.message ?? providerError.code ?? 'OpenRouter menolak permintaan.';
+    throw new Error(`OpenRouter mengembalikan HTTP ${response.status}: ${String(detail)}`);
   }
 
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const choice = isRecord(choices[0]) ? choices[0] : {};
+  const assistantMessage = isRecord(choice.message) ? choice.message : {};
+  const answer = removeKnowledgeSourceIds(getAssistantText(assistantMessage.content));
+  if (!answer) throw new Error('OpenRouter tidak mengembalikan jawaban.');
+  return answer;
+}
+
+async function getProviderAnswer(
+  provider: AiProvider,
+  messages: ChatMessage[],
+  openRouterApiKey: string,
+): Promise<string> {
+  switch (provider) {
+    case 'openrouter':
+      return await getOpenRouterAnswer(messages, openRouterApiKey);
+    case 'cloudflare':
+      return await getCloudflareAnswer(messages);
+    case 'gemini':
+      return await getGeminiAnswer(messages);
+    case 'sambanova':
+      return await getSambaNovaAnswer(messages);
+  }
+}
+
+async function rotatingProviderResponse(
+  messages: ChatMessage[],
+  providers: AiProvider[],
+  openRouterApiKey: string,
+): Promise<Response> {
+  let startIndex: number;
   try {
-    const answer = await getGeminiAnswer(messages);
-    console.warn('[ai-chat] OpenRouter dan Cloudflare tidak tersedia; jawaban dilayani Gemini.');
-    return jsonResponse({ answer });
-  } catch (geminiError) {
-    console.error('[ai-chat] Fallback Gemini gagal:', geminiError);
+    startIndex = await getNextProviderIndex(providers.length);
+  } catch (error) {
+    console.error('[ai-chat] Gagal mendapatkan giliran provider dari Supabase; memakai rotasi lokal sementara.', error);
+    startIndex = localProviderRotation % providers.length;
+    localProviderRotation += 1;
   }
 
-  try {
-    const answer = await getSambaNovaAnswer(messages);
-    console.warn('[ai-chat] Provider sebelumnya tidak tersedia; jawaban dilayani SambaNova.');
-    return jsonResponse({ answer });
-  } catch (sambaNovaError) {
-    console.error('[ai-chat] Fallback SambaNova gagal:', sambaNovaError);
-    return jsonResponse({
-      error: 'Waduh, Kaja lagi istirahat dulu nih! 😴 Coba ngobrol lagi besok, ya. Kalau butuh bantuan sekarang, langsung hubungi pengembang Kecap Maja',
-    }, 503);
+  const orderedProviders = [
+    ...providers.slice(startIndex),
+    ...providers.slice(0, startIndex),
+  ];
+  for (const [index, provider] of orderedProviders.entries()) {
+    try {
+      const answer = await getProviderAnswer(provider, messages, openRouterApiKey);
+      if (index > 0) {
+        console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
+      }
+      return jsonResponse({ answer });
+    } catch (error) {
+      console.error(`[ai-chat] Provider ${provider} gagal:`, error);
+    }
   }
+
+  return jsonResponse({
+    error: 'Waduh, Kaja lagi istirahat dulu nih! 😴 Coba ngobrol lagi besok, ya. Kalau butuh bantuan sekarang, langsung hubungi pengembang Kecap Maja',
+  }, 503);
 }
 
 async function readSheetTitles(accessToken: string): Promise<string[]> {
@@ -374,18 +679,45 @@ Deno.serve(async (request: Request) => {
     return jsonResponse({ error: 'Permintaan tidak valid.' }, 400);
   }
 
+  if (body.action === 'record-activity') {
+    const username = await getVerifiedChatUsername(body.sessionToken);
+    if (!username) return jsonResponse({ error: 'Sesi pengguna tidak valid untuk pencatatan aktivitas.' }, 401);
+    try {
+      await recordChatActivity(username);
+      return jsonResponse({ recorded: true });
+    } catch (error) {
+      console.error('[ai-chat] Aktivitas Kaja tidak dapat dicatat:', error);
+      return jsonResponse({ error: 'Aktivitas Kaja tidak dapat dicatat.' }, 503);
+    }
+  }
+
   const message = body.message?.trim();
   if (!message) return jsonResponse({ error: 'Pesan wajib diisi.' }, 400);
   if (message.length > 2000) return jsonResponse({ error: 'Pesan terlalu panjang.' }, 400);
   const history = Array.isArray(body.history) ? body.history : [];
 
-  const apiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim();
+  const apiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim() ?? '';
   const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
   const sambaNovaApiKey = Deno.env.get('SAMBANOVA_API_KEY')?.trim() ?? '';
-  if (!apiKey && (!cloudflareAccountId || !cloudflareApiToken) && !geminiApiKey && !sambaNovaApiKey) {
+  const providers: AiProvider[] = [
+    ...(apiKey ? ['openrouter' as const] : []),
+    ...(/^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken ? ['cloudflare' as const] : []),
+    ...(geminiApiKey ? ['gemini' as const] : []),
+    ...(sambaNovaApiKey ? ['sambanova' as const] : []),
+  ];
+  if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
+  }
+
+  const verifiedUsername = await getVerifiedChatUsername(body.sessionToken);
+  if (verifiedUsername) {
+    try {
+      await recordChatActivity(verifiedUsername);
+    } catch (error) {
+      console.error('[ai-chat] Aktivitas Kaja tidak dapat dicatat:', error);
+    }
   }
 
   try {
@@ -430,68 +762,7 @@ Deno.serve(async (request: Request) => {
       { role: 'user', content: message },
     ];
 
-    if (!apiKey) {
-      console.warn('[ai-chat] OPENROUTER_API_KEY tidak tersedia; mencoba provider fallback.');
-      return await fallbackResponse(messages);
-    }
-
-    let response: Response;
-    let data: Record<string, unknown>;
-    try {
-      response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://simaaja.id',
-          'X-Title': 'Si Kaja',
-        },
-        body: JSON.stringify({
-          model: 'openrouter/free',
-          messages,
-          temperature: 0.2,
-          max_tokens: 2048,
-        }),
-        signal: AbortSignal.timeout(45_000),
-      });
-      const parsed: unknown = await response.json();
-      if (!isRecord(parsed)) throw new Error('OpenRouter mengembalikan format respons yang tidak valid.');
-      data = parsed;
-    } catch (error) {
-      console.warn('[ai-chat] Permintaan OpenRouter gagal; mencoba provider fallback.', error);
-      return await fallbackResponse(messages);
-    }
-
-    if (!response.ok) {
-      const providerError = isRecord(data.error) ? data.error : {};
-      const detail = providerError.message ?? providerError.code ?? 'OpenRouter menolak permintaan.';
-      if (response.status === 429 || response.status >= 500) {
-        console.warn(`[ai-chat] OpenRouter mengembalikan HTTP ${response.status}; mencoba provider fallback.`);
-        return await fallbackResponse(messages);
-      }
-      if (response.status === 401 || String(detail).toLowerCase().includes('missing authentication header')) {
-        console.error('OpenRouter authentication failed; check OPENROUTER_API_KEY.');
-        return jsonResponse({
-          error: 'Autentikasi layanan AI belum benar. Pengelola perlu memeriksa secret OPENROUTER_API_KEY di Supabase Edge Functions.',
-        }, 503);
-      }
-      return jsonResponse({ error: String(detail) }, 502);
-    }
-
-    const choices = Array.isArray(data.choices) ? data.choices : [];
-    const choice = isRecord(choices[0]) ? choices[0] : {};
-    const assistantMessage = isRecord(choice.message) ? choice.message : {};
-    const answer = removeKnowledgeSourceIds(getAssistantText(assistantMessage.content));
-    if (!answer) {
-      const finishReason = choice?.finish_reason;
-      console.error('OpenRouter returned no visible answer.', {
-        model: data.model,
-        finishReason,
-        usage: data.usage,
-      });
-      return await fallbackResponse(messages);
-    }
-    return jsonResponse({ answer });
+    return await rotatingProviderResponse(messages, providers, apiKey);
   } catch (error) {
     console.error(error);
     return jsonResponse({

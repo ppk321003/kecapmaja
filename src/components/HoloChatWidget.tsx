@@ -200,6 +200,13 @@ export function HoloChatWidget() {
           throw new Error('Sesi untuk memeriksa Master Organik belum siap. Keluar lalu masuk kembali untuk memperbaruinya.');
         }
 
+        const { error: activityError } = await supabase.functions.invoke('ai-chat', {
+          body: { action: 'record-activity', sessionToken },
+        });
+        if (activityError) {
+          console.warn('[Kaja] Aktivitas chat tidak dapat dicatat:', activityError);
+        }
+
         const { data, error } = await supabase.functions.invoke<UpcomingBirthdaysResponse>('google-sheets', {
           body: {
             operation: 'sitatan-upcoming-birthdays',
@@ -228,6 +235,7 @@ export function HoloChatWidget() {
       const { data, error } = await supabase.functions.invoke('ai-chat', {
         body: {
           message,
+          sessionToken: user?.sitatanEdgeSessionToken,
           history: messages.filter((item) => !item.isWelcome),
         },
       });
@@ -284,7 +292,11 @@ export function HoloChatWidget() {
     >
       <header className="flex items-center gap-3 bg-primary px-4 py-3 text-primary-foreground">
         <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-primary-foreground/15">
-          <img src="/kaja-avatar.png" alt="" className="h-full w-full object-cover" />
+          <img
+            src="/icons/icon-192.png"
+            alt=""
+            className="h-full w-full scale-[1.9] translate-y-[5px] object-cover"
+          />
         </div>
         <div className="min-w-0 flex-1">
           <p className="font-semibold">Si Kaja</p>

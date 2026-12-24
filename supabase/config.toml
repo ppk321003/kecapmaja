@@ -6,6 +6,9 @@ verify_jwt = false
 [functions.ai-chat]
 verify_jwt = false
 
+[functions.ai-monitoring]
+verify_jwt = false
+
 [functions.pencairan-save]
 verify_jwt = false
 

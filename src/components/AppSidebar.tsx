@@ -30,6 +30,7 @@ import {
   Mail,
   Wrench,
   KeyRound,
+  Activity,
 } from "lucide-react";
 
 import {
@@ -140,6 +141,7 @@ const dokumenItems = [
 // MENU GROUP: ADMIN & UTILITAS
 const adminUtilitasItems = [
   { title: "Ganti Password", url: "/ganti-password", icon: KeyRound },
+  { title: "Monitoring AI", url: "/monitoring-ai", icon: Activity, conditional: "isAdministrator" },
   { title: "User Management", url: "/user-management", icon: UsersRound, conditional: "isPPK" },
   { title: "Sikostik 28", url: "/sikostik28", icon: PiggyBank, conditional: "isSatker3210" },
   { title: "Linkers", url: "/linkers", icon: Link2 },

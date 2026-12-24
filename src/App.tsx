@@ -84,6 +84,7 @@ import Dokumenku from "./pages/Dokumenku";
 import TamuSaya from "./pages/TamuSaya";
 import KarierSaya from "./pages/KarierSaya";
 import BankDokumen from "./pages/BankDokumen";
+import AiMonitoring from "./pages/AiMonitoring";
 
 const queryClient = new QueryClient();
 
@@ -100,6 +101,11 @@ const MonitoringLapanganAccessGate = () => {
   }
 
   return <Navigate to="/monitoringlapangandash" replace />;
+};
+
+const AdministratorOnly = ({ children }: { children: React.ReactNode }) => {
+  const { user } = useAuth();
+  return user?.role === "Administrator" ? <>{children}</> : <Navigate to="/" replace />;
 };
 
 const App = () => (
@@ -163,6 +169,7 @@ const App = () => (
             <Route path="/linkers" element={<ProtectedRoute><Layout><Linkers /></Layout></ProtectedRoute>} />
             <Route path="/monitoring-pulsa" element={<ProtectedRoute><Layout><ManajemenPulsa /></Layout></ProtectedRoute>} />
             <Route path="/user-management" element={<ProtectedRoute><Layout><UserManagement /></Layout></ProtectedRoute>} />
+            <Route path="/monitoring-ai" element={<ProtectedRoute><AdministratorOnly><Layout><AiMonitoring /></Layout></AdministratorOnly></ProtectedRoute>} />
             <Route path="/ganti-password" element={<ProtectedRoute><Layout><GantiPassword /></Layout></ProtectedRoute>} />
             <Route path="/sikostik28" element={<ProtectedRoute><Layout><Sikostik28 /></Layout></ProtectedRoute>} />
             <Route path="/cetak-kuitansi" element={<ProtectedRoute><Layout><CetakKuitansi /></Layout></ProtectedRoute>} />
