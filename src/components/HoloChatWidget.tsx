@@ -290,7 +290,7 @@ export function HoloChatWidget() {
         >
           <Bot className="h-6 w-6" />
           <span aria-hidden="true" className="absolute right-1 top-1 flex h-3.5 w-3.5">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75 motion-reduce:animate-none" />
+            <span className="kaja-presence-ripple absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
             <span className="kaja-presence-dot relative m-auto inline-flex h-3 w-3 rounded-full border-2 border-primary" />
           </span>
         </Button>
