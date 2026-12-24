@@ -271,15 +271,28 @@ export function HoloChatWidget() {
 
   if (!open) {
     return (
-      <div className="fixed bottom-5 right-5 z-[70]">
+      <div className="group fixed bottom-5 right-5 z-[70]">
+        <span
+          role="tooltip"
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-full right-2 mb-3 w-max max-w-[calc(100vw-2rem)] -translate-y-1 scale-95 rounded-lg bg-slate-950 px-3 py-2 text-left text-xs text-white opacity-0 shadow-xl transition-all duration-200 group-hover:translate-y-0 group-hover:scale-100 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:scale-100 group-focus-within:opacity-100"
+        >
+          <span className="block font-semibold">Si Kaja (Asisten Kecap Maja)</span>
+          <span className="block">Klik untuk chat</span>
+          <span className="absolute -bottom-1 right-5 h-2 w-2 rotate-45 bg-slate-950" />
+        </span>
         <Button
           type="button"
           size="icon"
-          className="h-12 w-12 rounded-full shadow-xl"
+          className="relative h-12 w-12 rounded-full border border-primary-foreground/30 bg-primary text-primary-foreground shadow-xl hover:bg-primary/90 hover:text-primary-foreground"
           onClick={() => setOpen(true)}
-          aria-label="Buka Si Kaja"
+          aria-label="Si Kaja (Asisten Kecap Maja). Klik untuk chat"
         >
           <Bot className="h-6 w-6" />
+          <span aria-hidden="true" className="absolute right-1 top-1 flex h-3.5 w-3.5">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75 motion-reduce:animate-none" />
+            <span className="kaja-presence-dot relative m-auto inline-flex h-3 w-3 rounded-full border-2 border-primary" />
+          </span>
         </Button>
       </div>
     );

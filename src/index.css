@@ -1,6 +1,32 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@keyframes kaja-presence-blink {
+  0%, 100% {
+    background-color: #fff;
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.15);
+  }
+  50% {
+    background-color: #4ade80;
+    box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.45), 0 0 10px 4px rgba(74, 222, 128, 0.9);
+  }
+}
+
+@layer utilities {
+  .kaja-presence-dot {
+    animation: kaja-presence-blink 1s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kaja-presence-dot {
+    animation: none;
+    background-color: #4ade80;
+    box-shadow: 0 0 8px 3px rgba(74, 222, 128, 0.85);
+  }
+}
+
 /* Pastikan variabel CSS bisa dibaca di Tailwind */
 @layer utilities {
   .gradient-header {
