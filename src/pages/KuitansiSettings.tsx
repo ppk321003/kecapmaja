@@ -18,6 +18,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { Navigate } from "react-router-dom";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const formSchema = z.object({
   storageName: z.string().min(1, "Nama toko harus diisi"),
@@ -35,8 +36,8 @@ const KuitansiSettings: React.FC = () => {
   const { storeProfile, updateStoreProfile } = useKuitansiStore();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Check authorization - only PPK satker 3210
-  const isAuthorized = user?.role === "Pejabat Pembuat Komitmen" && user?.satker === "3210";
+  // Check authorization - PPK or Administrator at satker 3210
+  const isAuthorized = isPpkOrAdministrator(user?.role) && user?.satker === "3210";
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),

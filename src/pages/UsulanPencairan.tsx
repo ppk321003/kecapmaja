@@ -331,7 +331,7 @@ export default function UsulanPencairan() {
               </h3>
               <div className="mt-2 text-sm text-amber-800 space-y-1">
                 <p>
-                  Untuk melakukan pengajuan SPJ, Anda harus menggunakan akun dengan role <strong>Fungsi</strong> (Sosial, Neraca, Produksi, Distribusi, IPDS), <strong>Bendahara</strong>, atau <strong>Pejabat Pembuat Komitmen (PPK)</strong>. Silakan hubungi administrator jika Anda perlu mengubah role akun Anda.
+                  Untuk melakukan pengajuan SPJ, Anda harus menggunakan akun dengan role <strong>Fungsi</strong> (Sosial, Neraca, Produksi, Distribusi, IPDS), <strong>Bendahara</strong>, <strong>PPK</strong>, atau <strong>Administrator</strong>. Silakan hubungi administrator jika Anda perlu mengubah role akun Anda.
                 </p>
               </div>
             </div>

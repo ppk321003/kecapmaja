@@ -14,6 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Plus, Edit, Trash2, Lock, Unlock, MapPin, Loader2, Save, Search } from "lucide-react";
 import { id as localeId } from "date-fns/locale";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const SPREADSHEET_ID = "1CEWp_jOPMQXE1lw7eVvlfyCwO147O2XpmLrNuVsdpU4";
 const SHEET_NAME = "Sheet1";
@@ -145,7 +146,7 @@ export default function LaporSupervisi() {
   const { user } = useAuth();
   const { toast } = useToast();
   // Allow both PPK and PPSPM roles to perform lock/unlock
-  const isPPK = user?.role === "Pejabat Pembuat Komitmen" || user?.role === "Pejabat Penandatangan Surat Perintah Membayar";
+  const isPPK = isPpkOrAdministrator(user?.role) || user?.role === "Pejabat Penandatangan Surat Perintah Membayar";
 
   const now = new Date();
   const [tahun, setTahun] = useState<string>(String(now.getFullYear()));

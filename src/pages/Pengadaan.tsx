@@ -94,7 +94,7 @@ export default function InputPengadaan() {
 
   const canEdit = () => {
     if (!currentUser) return false;
-    const allowedRoles = ['Pejabat Pembuat Komitmen', 'Bendahara', 'Pejabat Pengadaan'];
+    const allowedRoles = ['Pejabat Pembuat Komitmen', 'Administrator', 'Bendahara', 'Pejabat Pengadaan'];
     return allowedRoles.includes(currentUser.role);
   };
 

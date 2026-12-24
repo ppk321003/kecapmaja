@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/components/ui/use-toast";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const accentColors = [
   "from-blue-500 to-blue-600",
@@ -56,7 +57,7 @@ export default function Linkers() {
   const linkersSheetId = satkerContext?.getUserSatkerSheetId('linkers') || "";
   const sheetName = "Linkers";
   const userRole = authContext?.user?.role || "";
-  const canEdit = userRole === "Pejabat Pembuat Komitmen";
+  const canEdit = isPpkOrAdministrator(userRole);
 
   // Fetch linkers data
   const fetchLinkers = useCallback(async () => {

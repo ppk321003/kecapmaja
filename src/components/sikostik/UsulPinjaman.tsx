@@ -13,6 +13,7 @@ import { UsulPinjaman as UsulPinjamanType } from '@/types/sikostik';
 import { cn } from '@/lib/utils';
 import { FormPengajuanPinjaman } from './FormPengajuanPinjaman';
 import { useAuth } from '@/contexts/AuthContext';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export const UsulPinjaman = () => {
   const { loading, error, fetchUsulPinjaman, updateUsulPinjamanStatus } = useSikostikData();
@@ -24,7 +25,7 @@ export const UsulPinjaman = () => {
   const [formOpen, setFormOpen] = useState(false);
   const [isApproving, setIsApproving] = useState<string | null>(null);
 
-  const isApprover = user?.role === 'Pejabat Pembuat Komitmen' || user?.role === 'operator';
+  const isApprover = isPpkOrAdministrator(user?.role) || user?.role === 'operator';
 
   const loadData = async () => {
     setIsLoading(true);

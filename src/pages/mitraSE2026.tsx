@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Search, Loader2, Eye, ArrowUpDown, Users, AlertTriangle, CheckCircle2, XCircle, Circle } from "lucide-react";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 type Row = string[];
 
@@ -292,7 +293,7 @@ export default function MitraSE2026() {
   const { user } = useAuth();
   
   // Check if user is PPK or Fungsi Neraca
-  const isPPK = user?.role === "Pejabat Pembuat Komitmen" || user?.role === "Fungsi Neraca";
+  const isPPK = isPpkOrAdministrator(user?.role) || user?.role === "Fungsi Neraca";
   
   // All roles can perform actions
   const canEdit = true;
@@ -1432,7 +1433,7 @@ export default function MitraSE2026() {
                                 {(() => {
                                   const origIdx = rows.indexOf(respondenRow);
                                   const aksiAdminValue = (respondenRow[COL.aksiAdmin] || "").toString().trim();
-                                  const isAdmin = user?.role === "Pejabat Pembuat Komitmen" || user?.role === "Administrator";
+                                  const isAdmin = isPpkOrAdministrator(user?.role);
                                   const isSavingAdmin = savingCell?.rowIdx === origIdx && savingCell?.col === "BU";
                                   const isChecked = aksiAdminValue !== "";
                                   const isActive = aksiAdminActiveRows.has(origIdx);

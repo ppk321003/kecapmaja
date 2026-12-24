@@ -52,6 +52,7 @@ import { useState, useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { useSatkerConfig } from "@/hooks/use-satker-config";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 // ALWAYS VISIBLE ITEMS
 const topLevelItems = [
@@ -197,7 +198,7 @@ export function AppSidebar() {
   };
 
   // Check if user is PPK for User Management menu
-  const isPPK = user?.role === "Pejabat Pembuat Komitmen";
+  const isPPK = isPpkOrAdministrator(user?.role);
   const isPML = user?.role?.toLowerCase().startsWith("pml ") === true;
   
   // Check if user is Administrator

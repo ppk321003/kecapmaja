@@ -9,6 +9,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { readSheetValues } from '@/lib/sheets-read';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { isSpkDeleted } from '@/lib/spk-bast-audit';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface PreviewData {
   no: number;
@@ -28,7 +29,7 @@ export default function PreviewSPKBAST() {
   const [previewData, setPreviewData] = useState<PreviewData[]>([]);
   const [spreadsheetId, setSpreadsheetId] = useState<string>('');
 
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
   if (!isPPK) {
     return null;
   }

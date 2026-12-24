@@ -21,6 +21,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { PersonMultiSelect } from '@/components/PersonMultiSelect';
 import { useOrganikBPS, useMitraStatistik } from '@/hooks/use-database';
 import { supabase } from '@/integrations/supabase/client';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface LaporanPulsaProps {
   bulan: number;
@@ -31,7 +32,7 @@ export const LaporanPulsa: React.FC<LaporanPulsaProps> = ({ bulan, tahun }) => {
   const satkerConfig = useSatkerConfigContext();
   const pulsaSheetId = satkerConfig?.getUserSatkerSheetId('pulsa') || '';
   const { user } = useAuth();
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
 
   const { data: organikList = [], loading: loadingOrganik } = useOrganikBPS();
   const { data: mitraList = [], loading: loadingMitra } = useMitraStatistik();
@@ -489,7 +490,7 @@ export const LaporanPulsa: React.FC<LaporanPulsaProps> = ({ bulan, tahun }) => {
         </Card>
       </div>
 
-      {/* PPK Resume Card — visible only for PPK */}
+      {/* PPK and Administrator summary card */}
       {isPPK && (
         <Card className="border-primary/30 shadow-md">
           <CardHeader className="pb-2 bg-primary/5 border-b">

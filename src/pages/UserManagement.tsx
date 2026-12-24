@@ -59,6 +59,7 @@ import {
   ArrowUp,
   ArrowDown
 } from "lucide-react";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const USERS_SPREADSHEET_ID = "1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938";
 
@@ -123,8 +124,8 @@ export default function UserManagement() {
   const itemsPerPage = 10;
   
   // Check if current user is PPK
-  const isPPK = user?.role === "Pejabat Pembuat Komitmen";
-  const isSuperAdmin = user?.satker === "3210"; // PPK 3210 is super admin
+  const isPPK = isPpkOrAdministrator(user?.role);
+  const isSuperAdmin = user?.satker === "3210";
   const userSatker = user?.satker || "";
 
   useEffect(() => {
@@ -541,7 +542,7 @@ export default function UserManagement() {
             <Shield className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
             <h2 className="text-xl font-semibold mb-2">Akses Ditolak</h2>
             <p className="text-muted-foreground">
-              Halaman ini hanya dapat diakses oleh Pejabat Pembuat Komitmen (PPK).
+              Halaman ini hanya dapat diakses oleh PPK atau Administrator.
             </p>
           </CardContent>
         </Card>

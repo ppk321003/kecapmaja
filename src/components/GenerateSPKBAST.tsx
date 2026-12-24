@@ -10,6 +10,7 @@ import { readSheetValues } from '@/lib/sheets-read';
 import { isSpkDeleted } from '@/lib/spk-bast-audit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export default function GenerateSPKBAST() {
   const { user } = useAuth();
@@ -282,8 +283,8 @@ export default function GenerateSPKBAST() {
   const totalKegiatan = visiblePeriodeList.reduce((sum, item) => sum + item.total, 0);
   const hasMismatch = totalKirimPPK !== totalKegiatan;
 
-  // Only show for Pejabat Pembuat Komitmen
-  if (user?.role !== 'Pejabat Pembuat Komitmen') {
+  // Only show for PPK and Administrator
+  if (!isPpkOrAdministrator(user?.role)) {
     return null;
   }
 

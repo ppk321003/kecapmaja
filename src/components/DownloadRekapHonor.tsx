@@ -24,6 +24,7 @@ import {
   getAllGroupIds,
   type ColumnConfig 
 } from '@/utils/honor-columns-config';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const currentYear = new Date().getFullYear();
 const tahunOptions = Array.from({ length: 5 }, (_, i) => currentYear - 2 + i);
@@ -44,7 +45,7 @@ export default function DownloadRekapHonor() {
   );
 
   // Check if user is PPK and has access to current satker
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
   
   // Check if user has valid satker configuration
   const hasValidSatkerConfig = satkerConfig?.configs?.some(

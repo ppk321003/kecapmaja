@@ -8,6 +8,7 @@ import { RPDItem, Program, Kegiatan, RincianOutput, KomponenOutput, SubKomponen,
 import { FixedSizeList as List } from 'react-window';
 import { formatCurrency, formatCurrencyNoRp, calculateBudgetSummaryByKelompokAkun, calculateBudgetSummaryByKelompokBelanja } from '@/utils/bahanrevisi-calculations';
 import { useAuth } from '@/contexts/AuthContext';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 import * as XLSX from 'xlsx';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -754,8 +755,8 @@ const BahanRevisiProyeksiBulananSubtab: React.FC<Props> = ({
         <Button variant={summaryView === 'account_group' ? 'default' : 'outline'} size="sm" onClick={() => setSummaryView('account_group')} className="text-xs">Kelompok Belanja</Button>
       </div>
 
-      {/* Export Buttons - Only for Pejabat Pembuat Komitmen Role */}
-      {user?.role && user.role.toLowerCase().includes('pejabat pembuat komitmen') && (
+      {/* Export buttons are available to PPK and Administrator. */}
+      {isPpkOrAdministrator(user?.role) && (
         <div className="flex justify-end items-center gap-1 bg-transparent">
           {sheetId && (
             <>

@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { isSpkDeleted } from "@/lib/spk-bast-audit";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 // Default fallback untuk compatibility
 const TUGAS_SPREADSHEET_ID = "1ShNjmKUkkg00aAc2yNduv4kAJ8OO58lb2UfaBX8P_BA";
@@ -144,7 +145,7 @@ export default function RekapSPKBAST() {
   const [updatingAllTTD, setUpdatingAllTTD] = useState(false);
   const { toast } = useToast();
 
-  const isPPK = user?.role === "Pejabat Pembuat Komitmen";
+  const isPPK = isPpkOrAdministrator(user?.role);
   const isOperator = user?.role === "operator";
   const canEditTTD = isPPK || isOperator;
 
@@ -1230,7 +1231,7 @@ export default function RekapSPKBAST() {
         </Card>
       )}
 
-      {/* Bulk Actions Card - hanya untuk PPK satker 3210 */}
+      {/* Bulk Actions Card - PPK and Administrator at satker 3210 */}
       {(isPPK && user?.satker === "3210") && filteredAndSortedData.length > 0 && (
         <Card className="border-l-4 border-l-green-500">
           <CardHeader className="pb-3">
@@ -1246,7 +1247,7 @@ export default function RekapSPKBAST() {
           </CardHeader>
           <CardContent className="pt-0">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Bulk Notif Actions - hanya untuk PPK satker 3210 */}
+              {/* Bulk Notif Actions - PPK and Administrator at satker 3210 */}
               {(isPPK && user?.satker === "3210") && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -1479,7 +1480,7 @@ export default function RekapSPKBAST() {
                       </button>
                     </TableHead>
                     <TableHead className="w-16 text-center">SBML</TableHead>
-                    {/* Kolom Notif Mitra - hanya untuk PPK satker 3210 */}
+                    {/* Kolom Notif Mitra - PPK and Administrator at satker 3210 */}
                     {(isPPK && user?.satker === "3210") && (
                       <TableHead className="w-32 text-center">Notif Mitra</TableHead>
                     )}
@@ -1556,7 +1557,7 @@ export default function RekapSPKBAST() {
                         )}
                       </TableCell>
 
-                      {/* Kolom Notif Mitra - hanya untuk PPK satker 3210 */}
+                      {/* Kolom Notif Mitra - PPK and Administrator at satker 3210 */}
                       {(isPPK && user?.satker === "3210") && (
                         <TableCell className="text-center">
                           <div className="flex flex-col items-center gap-3">

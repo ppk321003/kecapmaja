@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, RefreshCw } from 'lucide-react';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export function MonitoringLastUpdated() {
   const { user } = useAuth();
@@ -23,7 +24,7 @@ export function MonitoringLastUpdated() {
   const [selectedTime, setSelectedTime] = useState('');
 
   // Check if user is PPK
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
 
   // Fetch metadata on component mount
   useEffect(() => {

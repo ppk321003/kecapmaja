@@ -14,6 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { readSheetValues } from "@/lib/sheets-read";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 // Default fallback untuk compatibility
 const SPREADSHEET_ID = "18EBGBfhlwjZAItLI68LJEDeq-Ct7Qe4udxGKY6KWqXk";
@@ -203,7 +204,7 @@ export default function EntriSBML() {
           }}
         >
           <DialogTrigger asChild>
-            <Button disabled={userRole !== "Pejabat Pembuat Komitmen"}>
+            <Button disabled={!isPpkOrAdministrator(userRole)}>
               <Plus className="mr-2 h-4 w-4" />
               Tambah SBML
             </Button>
@@ -294,7 +295,7 @@ export default function EntriSBML() {
                   <TableHead>SBML Pendata</TableHead>
                   <TableHead>SBML Pemeriksa</TableHead>
                   <TableHead>SBML Pengolah</TableHead>
-                  {userRole === "Pejabat Pembuat Komitmen" && (
+                  {isPpkOrAdministrator(userRole) && (
                     <TableHead className="text-right">Aksi</TableHead>
                   )}
                 </TableRow>
@@ -314,7 +315,7 @@ export default function EntriSBML() {
                       <TableCell>{formatCurrency(sbml.sbmlPendata)}</TableCell>
                       <TableCell>{formatCurrency(sbml.sbmlPemeriksa)}</TableCell>
                       <TableCell>{formatCurrency(sbml.sbmlPengolah)}</TableCell>
-                      {userRole === "Pejabat Pembuat Komitmen" && (
+                      {isPpkOrAdministrator(userRole) && (
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-2">
                             <Button 

@@ -12,6 +12,7 @@ import ResetAndDeleteSPKBAST from "@/components/ResetAndDeleteSPKBAST";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { isSpkDeleted } from "@/lib/spk-bast-audit";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 interface SPKData {
   no: number;
   periode: string;
@@ -501,8 +502,8 @@ export default function DownloadSPKBAST() {
         </p>
       </div>
 
-      {/* Section for Download Rekap Honor & Generate SPK/BAST - visible only for PPK */}
-      {user?.role === 'Pejabat Pembuat Komitmen' && (
+      {/* Section for Download Rekap Honor & Generate SPK/BAST - PPK and Administrator */}
+      {isPpkOrAdministrator(user?.role) && (
         <Card className="border-blue-200 bg-blue-50 dark:bg-blue-950">
           <CardContent className="pt-6">
             <div className="space-y-4">

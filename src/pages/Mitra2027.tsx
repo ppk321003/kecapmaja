@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Search, Loader2, Eye, RefreshCw, Users, CheckCircle2, XCircle, Clock, ChevronLeft, ChevronRight, Ban, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const WhatsAppIcon = ({ className = "h-4 w-4" }: { className?: string }) => (
   <svg viewBox="0 0 32 32" className={className} aria-hidden="true" focusable="false">
@@ -147,7 +148,7 @@ const normalizeRoleKey = (value: string): string =>
 const getAllowedKecamatanFromRole = (roleRaw: string): string[] | null => {
   const role = (roleRaw || "").trim();
   if (!role) return [];
-  if (role === "Pejabat Pembuat Komitmen") return null; // all
+  if (isPpkOrAdministrator(role)) return null; // all
   const lower = role.toLowerCase();
   const marker = "pj kecamatan";
   const idx = lower.indexOf(marker);
@@ -1568,7 +1569,7 @@ export default function Mitra2027() {
               <CardDescription>
                 {canEditAny
                   ? "Silakan tentukan Aksi PJ Kecamatan untuk mencatat keputusan penawaran. Setiap perubahan akan tersimpan beserta jejak waktu secara otomatis."
-                  : "Anda memiliki akses lihat. Perubahan Aksi PJ Kecamatan hanya dapat dilakukan oleh PJ Kecamatan terkait atau PPK."}
+                  : "Anda memiliki akses lihat. Perubahan Aksi PJ Kecamatan hanya dapat dilakukan oleh PJ Kecamatan terkait, PPK, atau Administrator."}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">

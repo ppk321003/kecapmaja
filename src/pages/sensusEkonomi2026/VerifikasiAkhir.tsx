@@ -64,6 +64,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const SPREADSHEET_ID = "1x9P3MlkJySQI9FK6mV3maik3qMnUIBW8IKwWPudAA2Y";
 const SHEET_NAME = "6-KECAP";
@@ -673,7 +674,7 @@ function KabupatenActions({
   const isPml = role.startsWith("pml ");
   const isKetuaPelaksana =
     normalizeKecamatan(role) === "ketua tim pelaksana se2026";
-  const actor = role.includes("pejabat pembuat komitmen")
+  const actor = isPpkOrAdministrator(user?.role)
     ? "PPK"
     : role.includes("ketua") ||
         role.includes("kpa") ||
@@ -992,7 +993,7 @@ export default function VerifikasiAkhir() {
   const [savingVerificationTimestamp, setSavingVerificationTimestamp] =
     useState(false);
   const isPmlUser = String(user?.role || "").toLowerCase().startsWith("pml ");
-  const isPpk = user?.role === "Pejabat Pembuat Komitmen";
+  const isPpk = isPpkOrAdministrator(user?.role);
   const isOperator = String(user?.role || "").trim().toLowerCase() === "operator";
   const canEditMonitoringStatus = isPpk || isOperator;
   const pmlBanrByName = useMemo(() => {

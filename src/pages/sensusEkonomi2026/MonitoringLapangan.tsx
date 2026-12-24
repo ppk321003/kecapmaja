@@ -52,6 +52,7 @@ import {
   ComposedChart,
   LabelList,
 } from "recharts";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const MonitoringLapanganAnomaliTab = React.lazy(() => import("./MonitoringLapanganAnomaliTab"));
 const MonitoringLapanganKualitasTab = React.lazy(() => import("./MonitoringLapanganKualitasTab"));
@@ -2474,7 +2475,7 @@ const PendingPPLCard = React.memo(({ entries, totalPPL, totalRows }: PendingPPLC
 
 function MonitoringLapangan() {
   const { user } = useAuth();
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
   const isLoggedIn = !!user;
 
   const { data: sheetData, loading, error } = useGoogleSheetsData({

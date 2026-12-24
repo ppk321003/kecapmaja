@@ -101,7 +101,7 @@ export default function GenerateSPJHonorMitra() {
 
   const canAccessFeatures = () => {
     if (!currentUser) return false;
-    const allowedRoles = ['Pejabat Pembuat Komitmen', 'Bendahara', 'Pejabat Pengadaan', 'Admin'];
+    const allowedRoles = ['Pejabat Pembuat Komitmen', 'Administrator', 'Bendahara', 'Pejabat Pengadaan', 'Admin'];
     return allowedRoles.includes(currentUser.role);
   };
 

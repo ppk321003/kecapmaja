@@ -64,6 +64,7 @@ import {
   formatDate,
 } from '@/utils/bahanrevisi-calculations';
 import { useAuth } from '@/contexts/AuthContext';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface BahanRevisiBudgetTableProps {
   items: BudgetItem[];
@@ -113,7 +114,7 @@ const BahanRevisiBudgetTable: React.FC<BahanRevisiBudgetTableProps> = ({
   akunsOptions = [],
 })  => {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'Pejabat Pembuat Komitmen';
+  const isAdmin = isPpkOrAdministrator(user?.role);
   const [sortBy, setSortBy] = useState<keyof BudgetItem | null>(null);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [editingItem, setEditingItem] = useState<BudgetItem | null>(null);
@@ -488,7 +489,7 @@ const BahanRevisiBudgetTable: React.FC<BahanRevisiBudgetTableProps> = ({
                       </Button>
                     </div>
                   </TableCell>
-                  {/* Aksi PPK Column - Only visible to PPK users */}
+                  {/* PPK approval actions are also available to Administrators */}
                   {isAdmin && (
                     <TableCell className="text-center">
                       <div className="flex gap-1 justify-center">

@@ -6,6 +6,7 @@ import { FileImage, Loader2 } from 'lucide-react';
 import { formatCurrency } from '@/utils/bahanrevisi-calculations';
 import { toast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export interface BudgetChangeItem {
   id: string;
@@ -28,7 +29,7 @@ export const BudgetChangesTable: React.FC<BudgetChangesTableProps> = ({
 }) => {
   const [isExporting, setIsExporting] = React.useState(false);
   const { user } = useAuth();
-  const isAdmin = user?.role === 'Pejabat Pembuat Komitmen';
+  const isAdmin = isPpkOrAdministrator(user?.role);
   
   const handleExportJPEG = async () => {
     if (isExporting) return;

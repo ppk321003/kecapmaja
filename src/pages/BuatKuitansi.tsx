@@ -20,6 +20,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { Navigate } from "react-router-dom";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const formSchema = z.object({
   no_kuitansi: z.string().min(1, "Nomor kuitansi harus diisi"),
@@ -57,7 +58,7 @@ const BuatKuitansi: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Check authorization
-  const isAuthorized = user?.role === "Pejabat Pembuat Komitmen" && user?.satker === "3210";
+  const isAuthorized = isPpkOrAdministrator(user?.role) && user?.satker === "3210";
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),

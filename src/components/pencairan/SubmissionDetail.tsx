@@ -56,6 +56,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface SubmissionDetailProps {
   submission: Submission | null;
@@ -161,7 +162,7 @@ export function SubmissionDetail({
           id: submission.id,
           status: submission.status, // Keep same status, just update documents
           actor: userRole === 'Bendahara' ? 'bendahara' : 
-                 userRole === 'Pejabat Pembuat Komitmen' ? 'ppk' :
+                 isPpkOrAdministrator(userRole) ? 'ppk' :
                  userRole === 'Pejabat Penandatangan Surat Perintah Membayar' ? 'ppspm' : 'arsip',
           action: 'checklist', // Special action for just saving checklist
           kelengkapan, // Include checked documents

@@ -16,6 +16,7 @@ import { readSheetValues } from "@/lib/sheets-read";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const SPREADSHEET_ID = "1x3v4BFYt6NiBq8XGP9Y-MgyD4CZXDhzuCT1eFAhzNxU";
 const DEFAULT_MASTER_SPREADSHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM"; // Fallback to satker 3210
@@ -152,7 +153,7 @@ export default function EntriPengelola() {
   });
 
   // Role-based permissions
-  const isPPK = user?.role === "Pejabat Pembuat Komitmen";
+  const isPPK = isPpkOrAdministrator(user?.role);
   const canEditPengelola = isPPK;
   const canAddMitra = isPPK;
   const canDeleteMitra = isPPK;
@@ -707,7 +708,7 @@ export default function EntriPengelola() {
           </p>
           {user && (
             <p className="text-xs text-primary/70 mt-1">
-              Role: {user.role} {isPPK && "(PPK - Akses penuh)"} {!isPPK && "(Dapat edit mitra)"}
+              Role: {user.role} {isPPK && `(${user.role === "Administrator" ? "Administrator" : "PPK"} - Akses penuh)`} {!isPPK && "(Dapat edit mitra)"}
             </p>
           )}
         </div>
@@ -1159,7 +1160,7 @@ export default function EntriPengelola() {
                 <User className="h-6 w-6 text-primary" />
                 <CardTitle>Mitra Kepka</CardTitle>
                 <span className="text-sm text-green-600 font-medium">
-                  {isPPK ? "(PPK - Akses penuh)" : "(Dapat edit)"}
+                  {isPPK ? `(${user?.role === "Administrator" ? "Administrator" : "PPK"} - Akses penuh)` : "(Dapat edit)"}
                 </span>
               </div>
             </CardHeader>

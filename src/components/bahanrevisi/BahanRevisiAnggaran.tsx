@@ -30,6 +30,7 @@ import { toast } from '@/hooks/use-toast';
 import SummaryCardsBar from './SummaryCardsBar';
 import { MatchResult } from '@/hooks/use-import-monthly-csv';
 import { ParsedMonthlyData } from '@/utils/bahanrevisi-monthly-csv-parser';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface BahanRevisiAnggaranProps {}
 
@@ -408,8 +409,8 @@ const BahanRevisiAnggaran: React.FC<BahanRevisiAnggaranProps> = () => {
           }
           </div>
 
-          {/* Excel Import/Export Controls - Only for PPK */}
-          {user?.role === 'Pejabat Pembuat Komitmen' &&
+          {/* Excel Import/Export Controls - PPK and Administrator */}
+          {isPpkOrAdministrator(user?.role) &&
         <BahanRevisiExcelImportExport
           sheetId={sheetId}
           onImportSuccess={async (budgetItems, rpdItems) => {
@@ -442,14 +443,14 @@ const BahanRevisiAnggaran: React.FC<BahanRevisiAnggaranProps> = () => {
 
           {/* Tabs */}
           <Tabs value={selectedTab} onValueChange={setSelectedTab} className="space-y-4">
-            <TabsList className={`grid w-full ${user?.role === 'Pejabat Pembuat Komitmen' ? 'grid-cols-4' : 'grid-cols-3'} bg-slate-200`}>
+            <TabsList className={`grid w-full ${isPpkOrAdministrator(user?.role) ? 'grid-cols-4' : 'grid-cols-3'} bg-slate-200`}>
               <TabsTrigger value="anggaran" className="text-sm">
                 Anggaran
                 <span className="ml-2 text-xs bg-blue-600 text-white px-2 py-0.5 rounded">
                   {itemsVisibleByHideZero.length}
                 </span>
               </TabsTrigger>
-              {user?.role === 'Pejabat Pembuat Komitmen' && (
+              {isPpkOrAdministrator(user?.role) && (
                 <TabsTrigger value="rpd" className="text-sm">
                   Rencana Penarikan Dana
                   <span className="ml-2 text-xs bg-blue-600 text-white px-2 py-0.5 rounded">

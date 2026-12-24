@@ -15,6 +15,7 @@ import { broadcastTemplates, renderMessage } from '@/lib/karir/broadcastTemplate
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import type { Karyawan } from '@/types';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface ManualWABroadcastProps {
   userRole: string[];
@@ -35,14 +36,14 @@ export const ManualWABroadcast: React.FC<ManualWABroadcastProps> = ({
   const { toast } = useToast();
 
   // Check if user is PPK
-  const isPPK = userRole.includes('Pejabat Pembuat Komitmen');
+  const isPPK = userRole.some(isPpkOrAdministrator);
 
   if (!isPPK) {
     return (
       <div className="flex items-center justify-center p-8 bg-red-50 rounded-lg border border-red-200">
         <AlertCircle className="w-5 h-5 text-red-600 mr-2" />
         <span className="text-red-700 font-medium">
-          ⛔ Hanya Pejabat Pembuat Komitmen yang dapat mengakses fitur ini
+          ⛔ Hanya PPK atau Administrator yang dapat mengakses fitur ini
         </span>
       </div>
     );

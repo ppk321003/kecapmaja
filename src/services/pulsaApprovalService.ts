@@ -1,10 +1,11 @@
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 /**
  * Service untuk PPK Approval/Rejection di Manajemen Pulsa
  * Uses pulsa-sheets-bridge Supabase Edge Function
  * 
  * Roles:
  * - User: Can add draft pulsa and submit for approval
- * - PPK (Pejabat Pembuat Komitmen): Can approve or reject pending pulsa
+ * - PPK and Administrator: Can approve or reject pending pulsa
  * - Bendahara: Can view all and track completed
  */
 
@@ -44,10 +45,10 @@ export async function approvePulsa(
   userRole: string
 ): Promise<PulsaActionResponse> {
   try {
-    if (!userRole || userRole !== "Pejabat Pembuat Komitmen") {
+    if (!userRole || !isPpkOrAdministrator(userRole)) {
       return {
         success: false,
-        message: "❌ Only PPK (Pejabat Pembuat Komitmen) can approve pulsa",
+        message: "❌ Only PPK or Administrator can approve pulsa",
       };
     }
 
@@ -94,10 +95,10 @@ export async function rejectPulsa(
   userRole: string
 ): Promise<PulsaActionResponse> {
   try {
-    if (!userRole || userRole !== "Pejabat Pembuat Komitmen") {
+    if (!userRole || !isPpkOrAdministrator(userRole)) {
       return {
         success: false,
-        message: "❌ Only PPK (Pejabat Pembuat Komitmen) can reject pulsa",
+        message: "❌ Only PPK or Administrator can reject pulsa",
       };
     }
 
@@ -135,6 +136,7 @@ export async function rejectPulsa(
 export function getRoleDisplayName(role: string): string {
   const roleMap: Record<string, string> = {
     "Pejabat Pembuat Komitmen": "PPK",
+    "Administrator": "Administrator",
     "User": "User",
     "Bendahara": "Bendahara",
   };
@@ -145,7 +147,7 @@ export function getRoleDisplayName(role: string): string {
  * Check if user is PPK
  */
 export function isUserPPK(userRole: string): boolean {
-  return userRole === "Pejabat Pembuat Komitmen";
+  return isPpkOrAdministrator(userRole);
 }
 
 /**

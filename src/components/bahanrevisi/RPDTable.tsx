@@ -9,6 +9,7 @@ import { toast } from '@/hooks/use-toast';
 import { BahanRevisiFilters } from '@/types/bahanrevisi';
 import { useAuth } from '@/contexts/AuthContext';
 import RPDInputDialog from './RPDInputDialog';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface RPDItem {
   id: string;
@@ -82,7 +83,7 @@ const RPDTable: React.FC<RPDTableProps> = ({
   const { user } = useAuth();
   // Role-based access: PPK dan Fungsi xxx can edit, others read-only
   // Supports roles like: "Fungsi PEJABAT_PEMBUAT_KOMITMEN", "Fungsi KUASA_PENGGUNA", etc.
-  const canEditRPD = user?.role === 'Pejabat Pembuat Komitmen' || user?.role?.startsWith('Fungsi') === true;
+  const canEditRPD = isPpkOrAdministrator(user?.role) || user?.role?.startsWith('Fungsi') === true;
   const isReadOnly = !canEditRPD;
 
   const [rpdDialogOpen, setRpdDialogOpen] = useState(false);

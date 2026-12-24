@@ -39,6 +39,7 @@ import {
 import { useSearchParams } from "react-router-dom";
 import * as XLSX from "xlsx";
 import OutlierGenericTab from "./OutlierGenericTab";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 // Google Sheets ID and Sheet Names
 const SPREADSHEET_ID = "12_gOs_3ONM1E2o_SXnljRM0Sx_YMkpXIN7yTfIRi2uU";
@@ -801,7 +802,7 @@ export default function OutlierSE26() {
                   active={activeTab === sheetName}
                   isPmlUser={isPmlUser}
                   allowedKecamatan={allowedKecamatan}
-                  canDownload={user?.role === "Pejabat Pembuat Komitmen"}
+                  canDownload={isPpkOrAdministrator(user?.role)}
                 />
               </TabsContent>
             ))}
@@ -841,7 +842,7 @@ export default function OutlierSE26() {
                 <option value="Tidak diperbaiki">Tidak diperbaiki</option>
               </select>
 
-              {user?.role === "Pejabat Pembuat Komitmen" && (
+              {isPpkOrAdministrator(user?.role) && (
                 <button
                   onClick={downloadExcel}
                   disabled={loading || !!error}

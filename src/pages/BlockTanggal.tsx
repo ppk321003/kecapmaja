@@ -18,6 +18,7 @@ import { isSameMonth, isSameYear } from "date-fns";
 import { id } from "date-fns/locale";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import { Combobox } from "@/components/ui/combobox";
+import { isPpkOrAdministrator } from "@/lib/roleAccess";
 
 interface Mitra {
   nama: string;
@@ -123,6 +124,14 @@ const KECAMATAN_JABATAN_COL = 5;
 const ALLOWED_ROLES = Object.keys(ROLE_MAPPING);
 const DISABLED_ROLES = ['Bendahara', 'Pejabat Pengadaan'];
 
+const getEffectiveRole = (role: string) =>
+  isPpkOrAdministrator(role) ? 'Pejabat Pembuat Komitmen' : role;
+
+const getStoredEffectiveRole = () => {
+  const userData = localStorage.getItem("simaja_user");
+  return userData ? getEffectiveRole(JSON.parse(userData).role || "") : "";
+};
+
 const generateBlockKey = (tanggal: string, role: string, kegiatanIndex: number) => {
   return `${tanggal}-${role}-${kegiatanIndex}`;
 };
@@ -198,7 +207,7 @@ function EditTanggalModal({
   const [kegiatanInput, setKegiatanInput] = useState("");
   const [kegiatanIndex, setKegiatanIndex] = useState<number>(0);
   const { toast } = useToast();
-  const userRole = localStorage.getItem("simaja_user") ? JSON.parse(localStorage.getItem("simaja_user")!).role : "";
+  const userRole = getStoredEffectiveRole();
   const bulan = new Date().toLocaleString('id-ID', { month: 'long' });
   const tahun = new Date().getFullYear();
 
@@ -391,7 +400,7 @@ function TambahKegiatanModal({
   const [selectedDates, setSelectedDates] = useState<Date[]>([]);
   const [kegiatanInput, setKegiatanInput] = useState("");
   const { toast } = useToast();
-  const userRole = localStorage.getItem("simaja_user") ? JSON.parse(localStorage.getItem("simaja_user")!).role : "";
+  const userRole = getStoredEffectiveRole();
   const bulan = new Date().toLocaleString('id-ID', { month: 'long' });
   const tahun = new Date().getFullYear();
 
@@ -541,6 +550,7 @@ export default function BlockTanggal() {
   const [showTambahKegiatanModal, setShowTambahKegiatanModal] = useState(false);
   const [dataToEdit, setDataToEdit] = useState<DataRow | null>(null);
   const [kegiatanToDelete, setKegiatanToDelete] = useState<KegiatanToDelete[]>([]);
+  const [displayRole, setDisplayRole] = useState<string>("");
   const { toast } = useToast();
 
   const canUserTag = useMemo(() => {
@@ -561,7 +571,8 @@ export default function BlockTanggal() {
     const userData = localStorage.getItem("simaja_user");
     if (userData) {
       const user = JSON.parse(userData);
-      setUserRole(user.role || "User");
+      setDisplayRole(user.role || "User");
+      setUserRole(getEffectiveRole(user.role || "User"));
     }
   }, []);
 
@@ -1627,7 +1638,7 @@ export default function BlockTanggal() {
           </p>
           <div className="flex items-center gap-2 mt-1.5">
             <UserCheck className="h-4 w-4 text-primary" />
-            <span className="text-xs text-muted-foreground">Login sebagai: <strong className="text-primary">{userRole}</strong></span>
+            <span className="text-xs text-muted-foreground">Login sebagai: <strong className="text-primary">{displayRole}</strong></span>
             {!canUserTag && (
               <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded-md flex items-center gap-1">
                 <Ban className="h-3 w-3" />

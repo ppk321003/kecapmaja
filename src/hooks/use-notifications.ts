@@ -167,13 +167,13 @@ export function useNotifications() {
         if (status === 'incomplete_sm') {
           title = 'Sigap SPJ - Pengajuan Ditolak';
           // Pembuat pengajuan ATAU roles di Fungsi* yang melakukan pengembalian
-          targetRoles = ['Fungsi', 'Bendahara', 'Pejabat Pembuat Komitmen'];
+          targetRoles = ['Fungsi', 'Bendahara', 'Pejabat Pembuat Komitmen', 'Administrator'];
           isCreatorOnly = true; // Prioritas: pembuat pengajuan
           message = `${judul} ditolak Bendahara. Mohon untuk segera memperbaiki`;
         }
         // Draft status
         else if (status === 'draft') {
-          targetRoles = ['Fungsi', 'Bendahara', 'Pejabat Pembuat Komitmen'];
+          targetRoles = ['Fungsi', 'Bendahara', 'Pejabat Pembuat Komitmen', 'Administrator'];
           isCreatorOnly = true; // Prioritas: pembuat pengajuan
           message = `${judul} masih belum dilengkapi Subjek Metter`;
         }
@@ -186,7 +186,7 @@ export function useNotifications() {
         }
         else if (status === 'incomplete_ppk') {
           title = 'Sigap SPJ - Pengajuan Ditolak';
-          targetRoles = ['PPK', 'Pejabat Pembuat Komitmen'];
+          targetRoles = ['PPK', 'Pejabat Pembuat Komitmen', 'Administrator'];
           isCreatorOnly = true;
           message = `${judul} ditolak PPSPM. Mohon segera memperbaiki`;
         }
@@ -209,7 +209,7 @@ export function useNotifications() {
         }
         // Pending at PPK
         else if (status === 'pending_ppk') {
-          targetRoles = ['PPK', 'Pejabat Pembuat Komitmen'];
+          targetRoles = ['PPK', 'Pejabat Pembuat Komitmen', 'Administrator'];
           message = `${judul} untuk diperiksa`;
         }
         // Pending at PPSPM

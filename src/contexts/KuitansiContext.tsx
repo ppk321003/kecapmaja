@@ -4,6 +4,7 @@ import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { readSheetValues } from "@/lib/sheets-read";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export interface Kuitansi {
   [key: string]: any;
@@ -49,7 +50,7 @@ export const KuitansiProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsLoading(false);
       return;
     }
-    if (user?.role === "Pejabat Pembuat Komitmen" && user?.satker === "3210") {
+    if (isPpkOrAdministrator(user?.role) && user?.satker === "3210") {
       console.log("KuitansiProvider: Loading kuitansi");
       loadKuitansi();
     } else {

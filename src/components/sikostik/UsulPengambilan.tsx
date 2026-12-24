@@ -12,6 +12,7 @@ import { UsulPengambilan as UsulPengambilanType } from '@/types/sikostik';
 import { cn } from '@/lib/utils';
 import { FormPengajuanPengambilan } from './FormPengajuanPengambilan';
 import { useAuth } from '@/contexts/AuthContext';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export const UsulPengambilan = () => {
   const { 
@@ -32,7 +33,7 @@ export const UsulPengambilan = () => {
   const [formOpen, setFormOpen] = useState(false);
   const [isApproving, setIsApproving] = useState<string | null>(null);
 
-  const isApprover = user?.role === 'Pejabat Pembuat Komitmen' || user?.role === 'operator';
+  const isApprover = isPpkOrAdministrator(user?.role) || user?.role === 'operator';
 
   const loadData = async () => {
     setIsLoading(true);

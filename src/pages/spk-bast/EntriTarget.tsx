@@ -26,6 +26,7 @@ import { useMitraStatistik } from "@/hooks/use-database";
 import { supabase } from "@/integrations/supabase/client";
 import { readSheetValues } from "@/lib/sheets-read";
 import { buildSpkAuditStatus, isSpkDeleted, resolveSpkFunction } from "@/lib/spk-bast-audit";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 // =============================================
 // FUNGSI UTILITY BARU UNTUK KONSISTENSI
@@ -479,7 +480,7 @@ export default function EntriTarget() {
   const [isDuplicating, setIsDuplicating] = useState(false);
   const periodKey = `${selectedPeriod} ${selectedYear}-${selectedJobType}`;
   let activities = activitiesByPeriod[periodKey] || [];
-  if (user?.role && user.role !== "Pejabat Pembuat Komitmen") {
+  if (user?.role && !isPpkOrAdministrator(user.role)) {
     const allActivitiesForPeriod = Object.entries(activitiesByPeriod).filter(([key]) => key.startsWith(`${selectedPeriod} ${selectedYear}-`)).flatMap(([, acts]) => acts);
     const allowedActivityNames = activityOptions.map(opt => opt.namaKegiatan);
     activities = activities.filter(act => allowedActivityNames.includes(act.namaKegiatan));
@@ -767,7 +768,7 @@ export default function EntriTarget() {
         if (key.includes(month.month) && key.includes(selectedYear)) {
           // PERBAIKAN: Filter activities berdasarkan role user
           let filteredActivities = monthActivities;
-          if (user?.role && user.role !== "Pejabat Pembuat Komitmen") {
+          if (user?.role && !isPpkOrAdministrator(user.role)) {
             const allowedActivityNames = activityOptions.map(opt => opt.namaKegiatan);
             filteredActivities = monthActivities.filter(act => allowedActivityNames.includes(act.namaKegiatan));
           }
@@ -836,7 +837,7 @@ export default function EntriTarget() {
 
       // PERBAIKAN: Filter activities berdasarkan role user
       let filteredJobActivities = jobActivities;
-      if (user?.role && user.role !== "Pejabat Pembuat Komitmen") {
+      if (user?.role && !isPpkOrAdministrator(user.role)) {
         const allowedActivityNames = activityOptions.map(opt => opt.namaKegiatan);
         filteredJobActivities = jobActivities.filter(act => allowedActivityNames.includes(act.namaKegiatan));
       }

@@ -5,6 +5,7 @@ import { FileImage, FileText, FileSpreadsheet } from 'lucide-react';
 import { formatCurrency } from '@/utils/bahanrevisi-calculations';
 import { toast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface BudgetChangesSummaryProps {
   totalSemula: number;
@@ -29,7 +30,7 @@ const BudgetChangesSummary: React.FC<BudgetChangesSummaryProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const { user } = useAuth();
-  const isAdmin = user?.role === 'Pejabat Pembuat Komitmen';
+  const isAdmin = isPpkOrAdministrator(user?.role);
 
   const handleExportJPEG = async () => {
     if (!cardRef.current) return;

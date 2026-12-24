@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSatkerConfigContext } from '@/contexts/SatkerConfigContext';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export default function ResetStatusSPKBAST() {
   const { user } = useAuth();
@@ -21,7 +22,7 @@ export default function ResetStatusSPKBAST() {
   const [spreadsheetId, setSpreadsheetId] = useState<string>('');
   const [folderId, setFolderId] = useState<string>('');
 
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
   if (!isPPK) {
     return null;
   }

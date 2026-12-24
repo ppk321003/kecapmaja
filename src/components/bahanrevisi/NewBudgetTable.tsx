@@ -6,6 +6,7 @@ import { FileImage, Edit, Trash2 } from 'lucide-react';
 import { formatCurrency } from '@/utils/bahanrevisi-calculations';
 import { toast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface NewBudgetItem {
   id: string;
@@ -25,7 +26,7 @@ interface NewBudgetTableProps {
 
 export const NewBudgetTable: React.FC<NewBudgetTableProps> = ({ items, onEdit, onDelete }) => {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'Pejabat Pembuat Komitmen';
+  const isAdmin = isPpkOrAdministrator(user?.role);
 
   const handleExportJPEG = async () => {
     try {

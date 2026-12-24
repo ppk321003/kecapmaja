@@ -7,6 +7,7 @@ import { Karyawan } from '@/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSatkerConfigContext } from '@/contexts/SatkerConfigContext';
 import { supabase } from '@/integrations/supabase/client';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 interface LayananKarirProps {
   karyawan: Karyawan;
@@ -15,7 +16,7 @@ interface LayananKarirProps {
 const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
   const { user } = useAuth();
   const satkerConfig = useSatkerConfigContext();
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
   const userRole = user?.role ? [user.role] : [];
 
   const [activeTab, setActiveTab] = useState<'generate' | 'broadcast'>('generate');
@@ -199,7 +200,7 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
                 </TooltipContent>
               </Tooltip>
 
-              {/* Broadcast WA Tab — Hanya untuk PPK */}
+              {/* Broadcast WA tab — PPK and Administrator */}
               {isPPK && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -218,7 +219,7 @@ const LayananKarir: React.FC<LayananKarirProps> = ({ karyawan }) => {
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="max-w-xs">
                     <p>Kirim notifikasi WhatsApp manual ke karyawan yang dipilih atau grup tertentu</p>
-                    <p className="text-xs mt-1 opacity-75">Hanya Pejabat Pembuat Komitmen (PPK) yang dapat mengakses</p>
+                    <p className="text-xs mt-1 opacity-75">Hanya PPK atau Administrator yang dapat mengakses</p>
                   </TooltipContent>
                 </Tooltip>
               )}

@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSatkerConfigContext } from '@/contexts/SatkerConfigContext';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 export default function ResetAndDeleteSPKBAST() {
   const { user } = useAuth();
@@ -23,7 +24,7 @@ export default function ResetAndDeleteSPKBAST() {
   const [folderId, setFolderId] = useState<string>('');
   const [pendingPeriode, setPendingPeriode] = useState<string>('');
 
-  const isPPK = user?.role === 'Pejabat Pembuat Komitmen';
+  const isPPK = isPpkOrAdministrator(user?.role);
   if (!isPPK) {
     return null;
   }

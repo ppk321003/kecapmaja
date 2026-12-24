@@ -85,12 +85,13 @@ import TamuSaya from "./pages/TamuSaya";
 import KarierSaya from "./pages/KarierSaya";
 import BankDokumen from "./pages/BankDokumen";
 import AiMonitoring from "./pages/AiMonitoring";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const queryClient = new QueryClient();
 
 const MonitoringLapanganAccessGate = () => {
   const { user } = useAuth();
-  const isPPK = user?.role === "Pejabat Pembuat Komitmen";
+  const isPPK = isPpkOrAdministrator(user?.role);
 
   if (isPPK) {
     return (

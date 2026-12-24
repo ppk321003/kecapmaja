@@ -439,7 +439,7 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* PPK Role Indicator */}
+      {/* PPK and Administrator role indicator */}
       {isPPK && (
         <Card className="bg-blue-50 border-blue-200">
           <CardContent className="pt-6">
@@ -447,7 +447,9 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-5 h-5 text-blue-600" />
                 <div>
-                  <p className="font-semibold text-blue-900">Anda Login Sebagai PPK (Pejabat Pembuat Komitmen)</p>
+                  <p className="font-semibold text-blue-900">
+                    Anda Login Sebagai {userRole === 'Administrator' ? 'Administrator' : 'PPK (Pejabat Pembuat Komitmen)'}
+                  </p>
                   <p className="text-sm text-blue-700">
                     {pendingCount > 0
                       ? `Ada ${pendingCount} item(s) menunggu approval Anda`
@@ -455,7 +457,9 @@ export const TabelPulsaBulanan: React.FC<TabelPulsaBulananProps> = ({
                   </p>
                 </div>
               </div>
-              <Badge bg-blue-200 text-blue-900>PPK</Badge>
+              <Badge bg-blue-200 text-blue-900>
+                {userRole === 'Administrator' ? 'Administrator' : 'PPK'}
+              </Badge>
             </div>
           </CardContent>
         </Card>

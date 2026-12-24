@@ -67,7 +67,7 @@ export default function AkiToBendahara() {
   // Fungsi untuk mengecek apakah user memiliki akses ke fitur spreadsheet dan download
   const canAccessSpreadsheetAndDownload = () => {
     if (!currentUser) return false;
-    const allowedRoles = ['Pejabat Pembuat Komitmen', 'Bendahara', 'Pejabat Pengadaan'];
+    const allowedRoles = ['Pejabat Pembuat Komitmen', 'Administrator', 'Bendahara', 'Pejabat Pengadaan'];
     return allowedRoles.includes(currentUser.role);
   };
 
@@ -609,7 +609,7 @@ export default function AkiToBendahara() {
               </h3>
               <div className="mt-2 text-sm text-yellow-700">
                 <p>
-                  Anda login sebagai <strong>{currentUser.role}</strong>. Akses fitur spreadsheet/download excel hanya tersedia untuk role Pejabat Pembuat Komitmen, Bendahara, atau Pejabat Pengadaan.
+                  Anda login sebagai <strong>{currentUser.role}</strong>. Akses fitur spreadsheet/download excel hanya tersedia untuk role PPK, Administrator, Bendahara, atau Pejabat Pengadaan.
                 </p>
               </div>
             </div>

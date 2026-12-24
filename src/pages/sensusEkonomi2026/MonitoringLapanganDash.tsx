@@ -16,6 +16,7 @@ import IdentifikasiUTTTab from "./IdentifikasiUTTTab";
 import SkalaUsahaTab from "./SkalaUsahaTab";
 import KeluargaTab, { KELUARGA_SPREADSHEET_ID, useKeluargaDashboardSummary, useKeluargaDebugInfo } from "./KeluargaTab";
 import HarianTabV2 from "./HarianTabV2";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const STACKING_SPREADSHEET_ID = "1_LNMJ2NSujoSegGQgG4jkLCR0GFHgP6PNHeQjp6WSCo";
 const STACKING_SHEET = "STACKING";
@@ -959,7 +960,7 @@ export default function MonitoringLapanganDash() {
 
   const { user } = useAuth();
   const isLoggedIn = !!user?.username;
-  const isPpk = user?.role === "Pejabat Pembuat Komitmen";
+  const isPpk = isPpkOrAdministrator(user?.role);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [expandedPPL, setExpandedPPL] = useState<Set<string>>(new Set());
@@ -3399,7 +3400,7 @@ export default function MonitoringLapanganDash() {
 
   const handleRecordToHarian = async (recordDate?: Date) => {
     if (!isPpk) {
-      toast({ title: "Error", description: "Hanya PPK yang dapat merekam data", variant: "destructive" });
+      toast({ title: "Error", description: "Hanya PPK atau Administrator yang dapat merekam data", variant: "destructive" });
       return;
     }
 

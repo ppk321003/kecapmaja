@@ -40,6 +40,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { KuitansiStoreProfile } from "@/contexts/KuitansiStoreContext";
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const formSchema = z.object({
   storageName: z.string().min(1, "Nama toko harus diisi"),
@@ -60,7 +61,7 @@ const CetakKuitansi: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   // Check authorization
-  const isAuthorized = user?.role === "Pejabat Pembuat Komitmen" && user?.satker === "3210";
+  const isAuthorized = isPpkOrAdministrator(user?.role) && user?.satker === "3210";
 
   // Settings form
   const form = useForm<FormValues>({

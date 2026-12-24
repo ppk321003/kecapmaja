@@ -1,3 +1,4 @@
+import { isPpkOrAdministrator } from '@/lib/roleAccess';
 // Types untuk Usulan Pencairan
 
 export type SubmissionStatus = 
@@ -21,6 +22,7 @@ export type UserRole =
   | 'Fungsi IPDS'
   | 'Bendahara'
   | 'Pejabat Pembuat Komitmen'
+  | 'Administrator'
   | 'Pejabat Pengadaan'
   | 'Pejabat Penandatangan Surat Perintah Membayar'
   | 'Padamel BPS 3210'
@@ -38,6 +40,7 @@ export const SUBMITTER_ROLES: UserRole[] = [
   'Fungsi IPDS',
   'Bendahara', // 🆕 Bendahara bisa membuat pengajuan
   'Pejabat Pembuat Komitmen', // 🆕 PPK bisa membuat pengajuan
+  'Administrator',
   'Pejabat Pengadaan', // 🆕 Pejabat Pengadaan bisa membuat pengajuan
   'Pejabat Penandatangan Surat Perintah Membayar', // 🆕 PPSPM bisa membuat pengajuan
 ];
@@ -45,6 +48,7 @@ export const SUBMITTER_ROLES: UserRole[] = [
 // 🆕 Roles yang bisa melihat SEMUA data pengajuan
 export const ROLES_CAN_VIEW_ALL: UserRole[] = [
   'Pejabat Pembuat Komitmen',
+  'Administrator',
   'Bendahara',
   'Pejabat Pengadaan',
   'Padamel BPS 3210',
@@ -375,7 +379,7 @@ export function canCreateSubmission(role: UserRole): boolean {
 export function canTakeAction(role: UserRole, status: SubmissionStatus): boolean {
   if (role === 'admin') return true;
   if (role === 'Bendahara' && (status === 'pending_bendahara' || status === 'incomplete_bendahara')) return true;
-  if (role === 'Pejabat Pembuat Komitmen' && (status === 'pending_ppk' || status === 'incomplete_ppk')) return true;
+  if (isPpkOrAdministrator(role) && (status === 'pending_ppk' || status === 'incomplete_ppk')) return true;
   if (role === 'Pejabat Penandatangan Surat Perintah Membayar' && (status === 'pending_ppspm' || status === 'incomplete_ppspm')) return true;
   if (role === 'Arsip' && (status === 'sent_kppn' || status === 'incomplete_kppn')) return true;
   return false;
