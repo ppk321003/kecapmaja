@@ -24,8 +24,8 @@ import { cn } from '@/lib/utils';
 import { buildStatus, canAdd, canModify } from '@/lib/kalender-kerja';
 import { PaketSpkBast } from '@/components/plotting/PaketSpkBast';
 import {
-  PLOTTING_SHEET, MASTER_KEGIATAN_ID, JENIS_TUGAS, Plotting, parsePlotting, parseRupiah, parseNum,
-  fmtRp, guessJenis, SbmlLimit, monthlyTotals, effectiveLimit, statusHonor, roleMatches,
+  PLOTTING_SHEET, MASTER_KEGIATAN_ID, FUNGSI_PLOTTING, JENIS_TUGAS, Plotting, parsePlotting, parseRupiah, parseNum,
+  fmtRp, guessJenis, SbmlLimit, monthlyTotals, effectiveLimit, statusHonor, roleMatches, plottingYearOptions, defaultPlottingYear,
 } from '@/lib/plotting-mitra';
 
 const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -60,7 +60,8 @@ export default function PlottingMitra() {
   const spkSheetId = satker?.getUserSatkerSheetId('entrikegiatan') || '1ShNjmKUkkg00aAc2yNduv4kAJ8OO58lb2UfaBX8P_BA';
   const qc = useQueryClient();
   const now = new Date();
-  const [tahun, setTahun] = useState(now.getFullYear());
+  const currentYear = now.getFullYear();
+  const [tahun, setTahun] = useState(() => defaultPlottingYear(currentYear));
   const [bulanFilter, setBulanFilter] = useState('semua');
   const [fungsiFilter, setFungsiFilter] = useState('semua');
   const [q, setQ] = useState('');
@@ -75,6 +76,10 @@ export default function PlottingMitra() {
     queryFn: async () => parsePlotting((await readSheetValues({ spreadsheetId: sheetId, range: `${PLOTTING_SHEET}!A:P` })).values),
     staleTime: 60_000,
   });
+  const yearOptions = useMemo(() => Array.from(new Set([
+    ...plottingYearOptions(currentYear),
+    ...all.map((p) => p.tahun).filter((year) => year > 0),
+  ])).sort((a, b) => a - b), [all, currentYear]);
 
   const { data: kegiatanAll = [], isLoading: loadingKeg } = useQuery({
     queryKey: ['master-kegiatan-honor'],
@@ -122,7 +127,7 @@ export default function PlottingMitra() {
   };
 
   const openAdd = () => setForm({
-    fungsi: /fungsi/i.test(role) ? role : '', nama_kegiatan: '', jenis_tugas: 'Pendataan', bulan: String(now.getMonth() + 1), tahun: String(tahun),
+    fungsi: /fungsi/i.test(role) ? role : '', nama_kegiatan: '', jenis_tugas: 'Pendataan', bulan: String(now.getMonth() + 1), tahun: String(Math.max(2027, tahun)),
     tanggal_mulai: '', tanggal_selesai: '', mitra: [], volume: '', satuan: '', honor_satuan: '', keterangan: '',
   });
   const openEdit = (p: Plotting) => setForm({
@@ -197,7 +202,7 @@ export default function PlottingMitra() {
       <div className="flex flex-wrap gap-2">
         <Select value={String(tahun)} onValueChange={(v) => setTahun(Number(v))}>
           <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
-          <SelectContent>{[0, 1, 2, 3, 4].map((i) => now.getFullYear() - 2 + i).map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}</SelectContent>
+          <SelectContent>{yearOptions.map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}</SelectContent>
         </Select>
         <Select value={bulanFilter} onValueChange={setBulanFilter}>
           <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
@@ -324,7 +329,7 @@ export default function PlottingMitra() {
         <Dialog open onOpenChange={(o) => !o && setForm(null)}>
           <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
             <DialogHeader><DialogTitle>{form.rowNumber ? 'Edit Plotting' : 'Tambah Plotting Mitra'}</DialogTitle></DialogHeader>
-            <PlotForm form={form} setForm={setForm} role={role} kegiatanOpts={kegiatanOpts} loadingKeg={loadingKeg}
+            <PlotForm form={form} setForm={setForm} kegiatanOpts={kegiatanOpts} loadingKeg={loadingKeg}
               mitraList={mitraList.filter((m) => m.name).map((m) => ({ id: m.nik, name: m.name, kec: m.kecamatan }))}
               sbml={sbml} existing={(m) => totalOf((m.id || m.name).trim().toLowerCase(), Number(form.bulan), form.rowNumber)} />
             <DialogFooter>
@@ -355,8 +360,8 @@ function Kpi({ label, value, danger, small }: { label: string; value: string | n
   );
 }
 
-function PlotForm({ form, setForm, role, kegiatanOpts, loadingKeg, mitraList, sbml, existing }: {
-  form: FormState; setForm: (f: FormState) => void; role: string; kegiatanOpts: KegiatanOpt[]; loadingKeg: boolean;
+function PlotForm({ form, setForm, kegiatanOpts, loadingKeg, mitraList, sbml, existing }: {
+  form: FormState; setForm: (f: FormState) => void; kegiatanOpts: KegiatanOpt[]; loadingKeg: boolean;
   mitraList: { id: string; name: string; kec: string }[]; sbml: SbmlLimit | null; existing: (m: MitraPick) => Plotting[];
 }) {
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm({ ...form, [k]: v });
@@ -368,16 +373,20 @@ function PlotForm({ form, setForm, role, kegiatanOpts, loadingKeg, mitraList, sb
     setForm({ ...form, nama_kegiatan: nama, satuan: k?.satuan ?? form.satuan, honor_satuan: k ? String(k.harga) : form.honor_satuan, jenis_tugas: guessJenis(nama) });
   };
   const toggle = (m: MitraPick) => set('mitra', form.mitra.some((x) => x.name === m.name) ? form.mitra.filter((x) => x.name !== m.name) : form.rowNumber ? [m] : [...form.mitra, m]);
-  const fungsiOpts = Array.from(new Set([role, form.fungsi].filter((r) => r && /fungsi/i.test(r))));
+  const fungsiOpts = Array.from(new Set([...FUNGSI_PLOTTING, form.fungsi].filter(Boolean)));
+  const yearOptions = plottingYearOptions();
+  const selectedYear = Number(form.tahun);
+  if (Number.isInteger(selectedYear) && selectedYear > 0 && !yearOptions.includes(selectedYear)) {
+    yearOptions.push(selectedYear);
+    yearOptions.sort((a, b) => a - b);
+  }
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-1">
         <Label>Fungsi *</Label>
-        {fungsiOpts.length > 0 && !/admin|ppk|pejabat/i.test(role)
-          ? <Select value={form.fungsi} onValueChange={(v) => set('fungsi', v)}><SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>{fungsiOpts.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent></Select>
-          : <Input value={form.fungsi} onChange={(e) => set('fungsi', e.target.value)} placeholder="mis. Fungsi Sosial" />}
+        <Select value={form.fungsi} onValueChange={(v) => set('fungsi', v)}><SelectTrigger><SelectValue placeholder="Pilih Fungsi" /></SelectTrigger>
+          <SelectContent>{fungsiOpts.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent></Select>
       </div>
       <div className="space-y-1">
         <Label>Jenis Tugas *</Label>
@@ -396,7 +405,11 @@ function PlotForm({ form, setForm, role, kegiatanOpts, loadingKeg, mitraList, sb
         <Select value={form.bulan} onValueChange={(v) => set('bulan', v)}><SelectTrigger><SelectValue /></SelectTrigger>
           <SelectContent>{BULAN.map((b, i) => <SelectItem key={b} value={String(i + 1)}>{b}</SelectItem>)}</SelectContent></Select>
       </div>
-      <div className="space-y-1"><Label>Tahun *</Label><Input type="number" value={form.tahun} onChange={(e) => set('tahun', e.target.value)} /></div>
+      <div className="space-y-1">
+        <Label>Tahun *</Label>
+        <Select value={form.tahun} onValueChange={(v) => set('tahun', v)}><SelectTrigger><SelectValue placeholder="Pilih Tahun" /></SelectTrigger>
+          <SelectContent>{yearOptions.map((year) => <SelectItem key={year} value={String(year)}>{year}</SelectItem>)}</SelectContent></Select>
+      </div>
       <div className="space-y-1"><Label>Tanggal mulai (opsional)</Label><Input type="date" value={form.tanggal_mulai} onChange={(e) => set('tanggal_mulai', e.target.value)} /></div>
       <div className="space-y-1"><Label>Tanggal selesai (opsional)</Label><Input type="date" value={form.tanggal_selesai} onChange={(e) => set('tanggal_selesai', e.target.value)} /></div>
 

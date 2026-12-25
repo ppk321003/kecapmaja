@@ -1,8 +1,18 @@
 export const PLOTTING_SPREADSHEET_ID = '1ABe64y-ou_L1xIBmN4or5aLpXM8rB9IEr-2e9dDnL98';
 export const PLOTTING_SHEET = 'Sheet1';
 export const MASTER_KEGIATAN_ID = '1G9E1CxP_ohSgc7mRl0GY_xPmvKGxylQh3asKM4aWwL8';
+export const FUNGSI_PLOTTING = ['Fungsi Sosial', 'Fungsi Neraca', 'Fungsi Produksi', 'Fungsi Distribusi', 'Fungsi IPDS'] as const;
 export const JENIS_TUGAS = ['Pendataan', 'Pemeriksaan', 'Pengolahan'] as const;
 export type JenisTugas = (typeof JENIS_TUGAS)[number];
+
+export function plottingYearOptions(currentYear = new Date().getFullYear()): number[] {
+  const lastYear = Math.max(2030, currentYear);
+  return Array.from({ length: lastYear - 2027 + 1 }, (_, index) => 2027 + index);
+}
+
+export function defaultPlottingYear(currentYear = new Date().getFullYear()): number {
+  return Math.max(2027, currentYear);
+}
 
 export interface Plotting {
   rowNumber: number; id: string; fungsi: string; nama_kegiatan: string; jenis_tugas: string;
