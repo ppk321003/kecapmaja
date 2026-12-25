@@ -15,7 +15,7 @@ const corsHeaders = {
 };
 
 const USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
-const PROVIDERS = ['openrouter', 'cloudflare', 'gemini', 'groq', 'kilo', 'anyapi'] as const;
+const PROVIDERS = ['openrouter', 'openrouter2', 'cloudflare', 'gemini', 'groq', 'kilo', 'anyapi', 'nvidia'] as const;
 type Provider = typeof PROVIDERS[number];
 type HistoricalProvider = Provider | 'sambanova';
 
@@ -224,6 +224,7 @@ async function loadMonitoringData(rangeDays: number) {
   const rows = (usageResult.data ?? []) as UsageRow[];
   const chatActivity = (chatActivityResult.data ?? []) as ChatActivityRow[];
   const openRouterKey = Deno.env.get('OPENROUTER_API_KEY')?.trim() ?? '';
+  const openRouterKey2 = Deno.env.get('OPENROUTER_API_KEY_2')?.trim() ?? '';
   let openRouterQuota: Record<string, unknown> = {
     source: 'provider_api',
     status: 'not_configured',
@@ -239,9 +240,25 @@ async function loadMonitoringData(rangeDays: number) {
       };
     }
   }
+  let openRouterQuota2: Record<string, unknown> = {
+    source: 'provider_api',
+    status: 'not_configured',
+  };
+  if (openRouterKey2) {
+    try {
+      openRouterQuota2 = await getOpenRouterQuota(openRouterKey2);
+    } catch {
+      openRouterQuota2 = {
+        source: 'provider_api',
+        status: 'unavailable',
+        message: 'Status kuota OpenRouter cadangan belum dapat diambil.',
+      };
+    }
+  }
 
   const quotaByProvider: Record<Provider, Record<string, unknown>> = {
     openrouter: openRouterQuota,
+    openrouter2: openRouterQuota2,
     cloudflare: {
       source: 'kaja_logs',
       status: 'not_available',
@@ -268,6 +285,11 @@ async function loadMonitoringData(rangeDays: number) {
       source: 'anyapi_free_model',
       status: 'not_available',
       message: 'Batas model gratis AnyAPI dipakai bersama; kuota harian tidak tersedia dari endpoint Kaja.',
+    },
+    nvidia: {
+      source: 'nvidia_trial',
+      status: 'no_data',
+      message: 'NVIDIA NIM memakai API trial; kuota dan limit tersedia pada detail respons atau dashboard akun NVIDIA.',
     },
   };
 

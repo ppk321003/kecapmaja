@@ -26,13 +26,14 @@ type ChatMessage = {
   content: string;
 };
 
-type AiProvider = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi';
+type AiProvider = 'openrouter' | 'openrouter2' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi' | 'nvidia';
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
 const GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
 const KILO_CHAT_MODEL = 'upstage/solar-mini-4-5-free';
 const ANYAPI_CHAT_MODEL = 'nvidia/nemotron-3.5-lightning:free';
+const NVIDIA_CHAT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 const COST_BOUND_KNOWLEDGE_CHAR_LIMIT = 8000;
 const ENABLE_CLOUDFLARE_PROVIDER = true;
 const KNOWLEDGE_PREFIX = 'Basis pengetahuan Google Sheets:\n';
@@ -59,13 +60,32 @@ function removeKnowledgeSourceIds(answer: string): string {
   return answer.replace(/\s*\(KM-\d+\)/gi, '').trim();
 }
 
-function shuffleProviders(providers: AiProvider[]): AiProvider[] {
-  const shuffled = [...providers];
-  for (let index = shuffled.length - 1; index > 0; index -= 1) {
-    const randomIndex = Math.floor(Math.random() * (index + 1));
-    [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+async function fairRotateProviders(providers: AiProvider[]): Promise<AiProvider[]> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
+  let startIndex = 0;
+
+  if (supabaseUrl && serviceRoleKey) {
+    try {
+      const response = await fetch(`${supabaseUrl}/rest/v1/rpc/ai_provider_next_rotation`, {
+        method: 'POST',
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ p_provider_count: providers.length }),
+      });
+      if (response.ok) {
+        const value = await response.json();
+        if (Number.isInteger(value)) startIndex = Number(value) % providers.length;
+      }
+    } catch (error) {
+      console.warn('[ai-chat] Rotasi adil tidak tersedia, memakai urutan awal:', error);
+    }
   }
-  return shuffled;
+
+  return providers.map((_, index) => providers[(startIndex + index) % providers.length]);
 }
 
 function selectKnowledgeExcerpt(
@@ -642,9 +662,52 @@ async function getAnyApiAnswer(messages: ChatMessage[], apiKey: string): Promise
   return answer;
 }
 
-async function getOpenRouterAnswer(messages: ChatMessage[], apiKey: string): Promise<string> {
+async function getNvidiaAnswer(messages: ChatMessage[], apiKey: string): Promise<string> {
+  if (!apiKey) throw new Error('Secret NVIDIA_API_KEY belum dikonfigurasi.');
+
   const response = await trackedProviderFetch(
-    'openrouter',
+    'nvidia',
+    NVIDIA_CHAT_MODEL,
+    'https://integrate.api.nvidia.com/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: NVIDIA_CHAT_MODEL,
+        messages: preparePilotMessages(messages),
+        temperature: 0.2,
+        max_tokens: 512,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
+  );
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const providerError = isRecord(data) && isRecord(data.error) ? data.error : {};
+    const detail = providerError.message ?? providerError.code ?? 'NVIDIA NIM menolak permintaan.';
+    throw new Error(`NVIDIA NIM mengembalikan HTTP ${response.status}: ${String(detail).slice(0, 240)}`);
+  }
+  if (!isRecord(data)) throw new Error('NVIDIA NIM mengembalikan format respons yang tidak valid.');
+
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const choice = isRecord(choices[0]) ? choices[0] : {};
+  const assistantMessage = isRecord(choice.message) ? choice.message : {};
+  const answer = removeKnowledgeSourceIds(getAssistantText(assistantMessage.content));
+  if (!answer) throw new Error('NVIDIA NIM tidak mengembalikan jawaban.');
+  return answer;
+}
+
+async function getOpenRouterAnswer(
+  provider: 'openrouter' | 'openrouter2',
+  messages: ChatMessage[],
+  apiKey: string,
+): Promise<string> {
+  const response = await trackedProviderFetch(
+    provider,
     'openrouter/free',
     'https://openrouter.ai/api/v1/chat/completions',
     {
@@ -684,11 +747,15 @@ async function getProviderAnswer(
   provider: AiProvider,
   messages: ChatMessage[],
   openRouterApiKey: string,
+  openRouterApiKey2: string,
   anyApiApiKey: string,
+  nvidiaApiKey: string,
 ): Promise<string> {
   switch (provider) {
     case 'openrouter':
-      return await getOpenRouterAnswer(messages, openRouterApiKey);
+      return await getOpenRouterAnswer('openrouter', messages, openRouterApiKey);
+    case 'openrouter2':
+      return await getOpenRouterAnswer('openrouter2', messages, openRouterApiKey2);
     case 'cloudflare':
       return await getCloudflareAnswer(messages);
     case 'gemini':
@@ -699,6 +766,8 @@ async function getProviderAnswer(
       return await getKiloAnswer(messages);
     case 'anyapi':
       return await getAnyApiAnswer(messages, anyApiApiKey);
+    case 'nvidia':
+      return await getNvidiaAnswer(messages, nvidiaApiKey);
   }
 }
 
@@ -706,12 +775,14 @@ async function rotatingProviderResponse(
   messages: ChatMessage[],
   providers: AiProvider[],
   openRouterApiKey: string,
+  openRouterApiKey2: string,
   anyApiApiKey: string,
+  nvidiaApiKey: string,
 ): Promise<Response> {
-  const orderedProviders = shuffleProviders(providers);
+  const orderedProviders = await fairRotateProviders(providers);
   for (const [index, provider] of orderedProviders.entries()) {
     try {
-      const answer = await getProviderAnswer(provider, messages, openRouterApiKey, anyApiApiKey);
+      const answer = await getProviderAnswer(provider, messages, openRouterApiKey, openRouterApiKey2, anyApiApiKey, nvidiaApiKey);
       if (index > 0) {
         console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
       }
@@ -851,13 +922,16 @@ Deno.serve(async (request: Request) => {
   const history = Array.isArray(body.history) ? body.history : [];
 
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim() ?? '';
+  const apiKey2 = Deno.env.get('OPENROUTER_API_KEY_2')?.trim() ?? '';
   const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
   const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
   const anyApiApiKey = Deno.env.get('ANYAPI_API_KEY')?.trim() ?? '';
+  const nvidiaApiKey = Deno.env.get('NVIDIA_API_KEY')?.trim() ?? '';
   const providers: AiProvider[] = [
     ...(apiKey ? ['openrouter' as const] : []),
+    ...(apiKey2 ? ['openrouter2' as const] : []),
     ...(ENABLE_CLOUDFLARE_PROVIDER && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken
       ? ['cloudflare' as const]
       : []),
@@ -865,6 +939,7 @@ Deno.serve(async (request: Request) => {
     ...(groqApiKey ? ['groq' as const] : []),
     'kilo',
     ...(anyApiApiKey ? ['anyapi' as const] : []),
+    ...(nvidiaApiKey ? ['nvidia' as const] : []),
   ];
   if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
@@ -925,7 +1000,9 @@ Deno.serve(async (request: Request) => {
       messages,
       providers,
       apiKey,
+      apiKey2,
       anyApiApiKey,
+      nvidiaApiKey,
     );
   } catch (error) {
     console.error(error);

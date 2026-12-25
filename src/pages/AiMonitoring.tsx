@@ -31,7 +31,7 @@ import {
   PaginationPrevious,
 } from '@/components/ui/pagination';
 
-type ProviderName = 'openrouter' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi';
+type ProviderName = 'openrouter' | 'openrouter2' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi' | 'nvidia';
 type HistoricalProviderName = ProviderName | 'sambanova';
 type ProviderStatus = 'available' | 'limit' | 'error' | 'no_data';
 
@@ -104,11 +104,13 @@ interface MonitoringData {
 
 const providerLabels: Record<ProviderName, string> = {
   openrouter: 'OpenRouter',
+  openrouter2: 'OpenRouter Cadangan',
   cloudflare: 'Cloudflare Workers AI',
   gemini: 'Gemini',
   groq: 'Groq',
   kilo: 'Kilo AI (pilot)',
   anyapi: 'AnyAPI Nemotron (pilot)',
+  nvidia: 'NVIDIA NIM',
 };
 const historicalProviderLabels: Record<HistoricalProviderName, string> = {
   ...providerLabels,
@@ -133,7 +135,7 @@ function formatDate(value: string | null): string {
 }
 
 function formatQuota(provider: ProviderSummary): string {
-  if (provider.provider === 'openrouter' && provider.quota.status === 'available') {
+  if ((provider.provider === 'openrouter' || provider.provider === 'openrouter2') && provider.quota.status === 'available') {
     const remaining = provider.quota.limitRemaining;
     const freeRemaining = provider.quota.freeRequestsRemaining;
     const parts: string[] = [];
