@@ -91,6 +91,8 @@ interface UsageEvent {
 interface ChatActivity {
   username: string;
   requested_at: string;
+  user_message: string | null;
+  assistant_answer: string | null;
 }
 
 interface MonitoringData {
@@ -510,7 +512,7 @@ export default function AiMonitoring() {
             <CardHeader>
               <CardTitle>Aktivitas chat Kaja</CardTitle>
               <CardDescription>
-                Hanya sesi dengan identitas terverifikasi yang dicatat. Isi pesan tidak disimpan dan data dihapus setelah 3 hari.
+                Hanya sesi dengan identitas terverifikasi yang dicatat. Pertanyaan pengguna dan jawaban Kaja dibatasi masing-masing 2.000 dan 4.000 karakter, lalu dihapus setelah 3 hari.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -526,6 +528,8 @@ export default function AiMonitoring() {
                         <TableRow>
                           <TableHead>Pengguna</TableHead>
                           <TableHead>Waktu</TableHead>
+                          <TableHead>Pertanyaan pengguna</TableHead>
+                          <TableHead>Jawaban Kaja</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -533,6 +537,8 @@ export default function AiMonitoring() {
                           <TableRow key={`${activity.requested_at}-${activity.username}-${(safeChatActivityPage - 1) * chatActivityPageSize + index}`}>
                             <TableCell>{activity.username}</TableCell>
                             <TableCell className="whitespace-nowrap">{formatDate(activity.requested_at)}</TableCell>
+                            <TableCell className="max-w-xs whitespace-pre-wrap break-words">{activity.user_message || '—'}</TableCell>
+                            <TableCell className="max-w-xs whitespace-pre-wrap break-words">{activity.assistant_answer || '—'}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>

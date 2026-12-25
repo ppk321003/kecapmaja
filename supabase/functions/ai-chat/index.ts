@@ -393,7 +393,11 @@ async function recordProviderAttempt(
   }
 }
 
-async function recordChatActivity(username: string): Promise<void> {
+async function recordChatActivity(
+  username: string,
+  userMessage = '',
+  assistantAnswer = '',
+): Promise<void> {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
   if (!supabaseUrl || !serviceRoleKey) {
@@ -408,7 +412,11 @@ async function recordChatActivity(username: string): Promise<void> {
       'Content-Type': 'application/json',
       Prefer: 'return=minimal',
     },
-    body: JSON.stringify({ username }),
+    body: JSON.stringify({
+      username,
+      user_message: userMessage.slice(0, 2000),
+      assistant_answer: assistantAnswer.slice(0, 4000),
+    }),
   });
   if (!response.ok) {
     throw new Error(`Supabase menolak pencatatan aktivitas Kaja (HTTP ${response.status}).`);
@@ -785,11 +793,20 @@ async function rotatingProviderResponse(
   openRouterApiKey2: string,
   anyApiApiKey: string,
   nvidiaApiKey: string,
+  verifiedUsername: string | null,
 ): Promise<Response> {
   const orderedProviders = await fairRotateProviders(providers);
   for (const [index, provider] of orderedProviders.entries()) {
     try {
       const answer = await getProviderAnswer(provider, messages, openRouterApiKey, openRouterApiKey2, anyApiApiKey, nvidiaApiKey);
+      if (verifiedUsername) {
+        const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
+        try {
+          await recordChatActivity(verifiedUsername, latestUserMessage, answer);
+        } catch (error) {
+          console.error('[ai-chat] Aktivitas Kaja dengan isi percakapan tidak dapat dicatat:', error);
+        }
+      }
       if (index > 0) {
         console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
       }
@@ -953,13 +970,6 @@ Deno.serve(async (request: Request) => {
   }
 
   const verifiedUsername = await getVerifiedChatUsername(body.sessionToken);
-  if (verifiedUsername) {
-    try {
-      await recordChatActivity(verifiedUsername);
-    } catch (error) {
-      console.error('[ai-chat] Aktivitas Kaja tidak dapat dicatat:', error);
-    }
-  }
 
   try {
     let accessToken: string | null = null;
@@ -1014,6 +1024,7 @@ Deno.serve(async (request: Request) => {
       apiKey2,
       anyApiApiKey,
       nvidiaApiKey,
+      verifiedUsername,
     );
   } catch (error) {
     console.error(error);

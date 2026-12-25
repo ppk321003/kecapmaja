@@ -47,6 +47,8 @@ interface UsageRow {
 interface ChatActivityRow {
   username: string;
   requested_at: string;
+  user_message: string | null;
+  assistant_answer: string | null;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -213,7 +215,7 @@ async function loadMonitoringData(rangeDays: number) {
       .limit(5000),
     client
       .from('ai_chat_activity')
-      .select('username,requested_at')
+      .select('username,requested_at,user_message,assistant_answer')
       .gte('requested_at', chatActivitySince)
       .order('requested_at', { ascending: false })
       .limit(1000),
