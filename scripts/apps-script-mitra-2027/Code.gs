@@ -146,14 +146,15 @@ function getMitra2027Invitations_(user, candidateRows) {
       if (!candidatesByEmail.has(email)) candidatesByEmail.set(email, []);
       candidatesByEmail.get(email).push({
         name,
-        kecamatan: normalizeMitra2027Kecamatan_(row[7]),
+        kecamatan: normalizeMitra2027Kecamatan_(row[7]) || '-',
       });
     });
   }
 
-  const allowedKecamatan = user.allowedKecamatan === null
+  let allowedKecamatan = user.allowedKecamatan === null
     ? null
     : new Set(user.allowedKecamatan);
+  if (allowedKecamatan) allowedKecamatan.add('-');
   const rows = [];
   for (let index = headerIndex + 1; index < values.length; index += 1) {
     const row = values[index];
@@ -187,6 +188,9 @@ function getMitra2027Invitations_(user, candidateRows) {
 
 function mitra2027Update(request) {
   const user = requireMitra2027User_(request);
+  if (!user.canEdit) {
+    throw new Error('Peran Anda hanya memiliki akses lihat data Mitra 2027.');
+  }
   const rowNumber = Number(request && request.rowNumber);
   if (!Number.isInteger(rowNumber) || rowNumber < 2) {
     throw new Error('Nomor baris sheet tidak valid.');
@@ -342,11 +346,12 @@ function authorizeMitra2027User_(row) {
   if (satker !== '3210') throw new Error('Mitra 2027 hanya tersedia untuk Satker 3210.');
 
   const allowedKecamatan = getMitra2027AllowedKecamatan_(role);
-  if (allowedKecamatan !== null && allowedKecamatan.length === 0) {
-    throw new Error('Peran Anda tidak memiliki akses ke data Mitra 2027.');
-  }
+  const normalizedRole = role.toLowerCase();
+  const canEdit = normalizedRole === 'pejabat pembuat komitmen'
+    || normalizedRole === 'administrator'
+    || normalizedRole.indexOf('pj kecamatan') >= 0;
 
-  return { username, role, allowedKecamatan };
+  return { username, role, allowedKecamatan, canEdit };
 }
 
 function getMitra2027LoginRateLimitKey_(username) {
@@ -449,7 +454,7 @@ function getMitra2027AllowedKecamatan_(role) {
 
   const marker = 'pj kecamatan';
   const markerIndex = normalizedRole.indexOf(marker);
-  if (markerIndex < 0) return [];
+  if (markerIndex < 0) return null;
 
   return role.slice(markerIndex + marker.length).trim()
     .split(/\s+dan\s+|,|&|\//i)

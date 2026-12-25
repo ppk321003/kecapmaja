@@ -152,7 +152,7 @@ const getAllowedKecamatanFromRole = (roleRaw: string): string[] | null => {
   const lower = role.toLowerCase();
   const marker = "pj kecamatan";
   const idx = lower.indexOf(marker);
-  if (idx === -1) return [];
+  if (idx === -1) return null; // role lain: lihat semua, tidak edit
   const after = role.slice(idx + marker.length).trim();
   if (!after) return [];
   const parts = after
@@ -163,9 +163,9 @@ const getAllowedKecamatanFromRole = (roleRaw: string): string[] | null => {
 };
 
 const canUserEditKecamatan = (userRole: string | undefined, kecamatanRaw: string): boolean => {
+  if (isPpkOrAdministrator(userRole)) return true;
   const allowed = getAllowedKecamatanFromRole(userRole || "");
-  if (allowed === null) return true; // PPK
-  if (!allowed || allowed.length === 0) return false;
+  if (!Array.isArray(allowed) || allowed.length === 0) return false;
   const kecKey = normalizeRoleKey(normalizeKecamatanName(kecamatanRaw || ""));
   return allowed.includes(kecKey);
 };
@@ -323,8 +323,9 @@ export default function Mitra2027() {
 
   const userRole = user?.role || "";
   const canEditAny = useMemo(() => {
+    if (isPpkOrAdministrator(userRole)) return true;
     const allowed = getAllowedKecamatanFromRole(userRole);
-    return allowed === null || (Array.isArray(allowed) && allowed.length > 0);
+    return Array.isArray(allowed) && allowed.length > 0;
   }, [userRole]);
 
   const fetchData = async () => {
@@ -680,8 +681,7 @@ export default function Mitra2027() {
   const invitationKecamatanOptions = useMemo(() => {
     if (!invitations || invitationKecamatanIndex < 0) return [];
     return Array.from(new Set(invitations.rows
-      .map((row) => (row.values[invitationKecamatanIndex] || "").trim())
-      .filter(Boolean)))
+      .map((row) => (row.values[invitationKecamatanIndex] || "").trim() || "-")))
       .sort((a, b) => a.localeCompare(b, "id"));
   }, [invitations, invitationKecamatanIndex]);
 
@@ -730,8 +730,8 @@ export default function Mitra2027() {
 
     invitations.rows.forEach((row) => {
       const rawKecamatan = (row.values[invitationKecamatanIndex] || "").trim();
-      const key = normalizeKey(rawKecamatan) || "(tanpa kecamatan)";
-      const label = normalizeKecamatanName(rawKecamatan) || "(Tanpa Kecamatan)";
+      const key = normalizeKey(rawKecamatan) || "-";
+      const label = normalizeKecamatanName(rawKecamatan) || "-";
       if (!map.has(key)) {
         map.set(key, { key, label, ...emptyTotals });
       }
@@ -821,8 +821,8 @@ export default function Mitra2027() {
         : "";
       if (invitationStatusFilter !== "all" && status !== invitationStatusFilter) return false;
       const kecamatan = invitationKecamatanIndex >= 0
-        ? (row.values[invitationKecamatanIndex] || "").trim()
-        : "";
+        ? ((row.values[invitationKecamatanIndex] || "").trim() || "-")
+        : "-";
       if (invitationKecamatanFilter !== "all" && kecamatan !== invitationKecamatanFilter) return false;
       if (!query) return true;
 
