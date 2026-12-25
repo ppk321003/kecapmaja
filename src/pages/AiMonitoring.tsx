@@ -522,27 +522,25 @@ export default function AiMonitoring() {
                 </p>
               ) : (
                 <div>
-                  <div className="overflow-x-auto">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Pengguna</TableHead>
-                          <TableHead>Waktu</TableHead>
-                          <TableHead>Pertanyaan pengguna</TableHead>
-                          <TableHead>Jawaban Kaja</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {paginatedChatActivity.map((activity, index) => (
-                          <TableRow key={`${activity.requested_at}-${activity.username}-${(safeChatActivityPage - 1) * chatActivityPageSize + index}`}>
-                            <TableCell>{activity.username}</TableCell>
-                            <TableCell className="whitespace-nowrap">{formatDate(activity.requested_at)}</TableCell>
-                            <TableCell className="max-w-xs whitespace-pre-wrap break-words">{activity.user_message || '—'}</TableCell>
-                            <TableCell className="max-w-xs whitespace-pre-wrap break-words">{activity.assistant_answer || '—'}</TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                  <div className="grid gap-3">
+                    {paginatedChatActivity.map((activity, index) => (
+                      <Card key={`${activity.requested_at}-${activity.username}-${(safeChatActivityPage - 1) * chatActivityPageSize + index}`} className="shadow-sm">
+                        <CardContent className="space-y-3 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-medium">{activity.username}</span>
+                            <span className="text-xs text-muted-foreground">{formatDate(activity.requested_at)}</span>
+                          </div>
+                          <div>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Pertanyaan pengguna</p>
+                            <p className="whitespace-pre-wrap break-words text-sm">{activity.user_message?.trim() || 'Isi pertanyaan belum tersedia.'}</p>
+                          </div>
+                          <div>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Jawaban Kaja</p>
+                            <p className="whitespace-pre-wrap break-words text-sm">{activity.assistant_answer?.trim() || 'Isi jawaban belum tersedia.'}</p>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
                   </div>
                   <MonitoringPagination
                     page={safeChatActivityPage}

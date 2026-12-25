@@ -200,13 +200,6 @@ export function HoloChatWidget() {
           throw new Error('Sesi untuk memeriksa Master Organik belum siap. Keluar lalu masuk kembali untuk memperbaruinya.');
         }
 
-        const { error: activityError } = await supabase.functions.invoke('ai-chat', {
-          body: { action: 'record-activity', sessionToken },
-        });
-        if (activityError) {
-          console.warn('[Kaja] Aktivitas chat tidak dapat dicatat:', activityError);
-        }
-
         const { data, error } = await supabase.functions.invoke<UpcomingBirthdaysResponse>('google-sheets', {
           body: {
             operation: 'sitatan-upcoming-birthdays',
@@ -228,6 +221,17 @@ export function HoloChatWidget() {
         const answer = upcomingBirthdays.length
           ? `Tiga ulang tahun terdekat di Master Organik Satker Anda dalam 12 bulan ke depan (${data.rangeLabel}):\n${upcomingBirthdays.map((birthday) => `• ${birthday.name}: ${birthday.date}`).join('\n')}`
           : `Tidak ada pegawai di Master Organik Satker Anda yang berulang tahun dalam 12 bulan ke depan (${data.rangeLabel}).`;
+        const { error: activityError } = await supabase.functions.invoke('ai-chat', {
+          body: {
+            action: 'record-activity',
+            sessionToken,
+            userMessage: message,
+            assistantAnswer: answer,
+          },
+        });
+        if (activityError) {
+          console.warn('[Kaja] Aktivitas chat tidak dapat dicatat:', activityError);
+        }
         setMessages((current) => [...current, { role: 'assistant', content: answer }]);
         return;
       }
