@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, RotateCcw, Send, Smile, X } from 'lucide-react';
+import { RotateCcw, Send, Smile, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -28,6 +28,15 @@ interface PersistedChatState {
   input: string;
   open: boolean;
 }
+
+interface KajaPosition {
+  x: number;
+  y: number;
+}
+
+const KAJA_POSITION_STORAGE_KEY = 'simaja_kaja_position';
+const KAJA_FAB_SIZE = 60;
+const KAJA_EDGE_MARGIN = 20;
 
 function isPersistedMessage(value: unknown): value is Message {
   return typeof value === 'object'
@@ -60,6 +69,21 @@ function isEmployeeBirthdayQuery(message: string): boolean {
 
 function createWelcomeMessage(): Message {
   return { role: 'assistant', content: '', isWelcome: true };
+}
+
+function loadKajaPosition(): KajaPosition | null {
+  try {
+    const saved = localStorage.getItem(KAJA_POSITION_STORAGE_KEY);
+    if (!saved) return null;
+    const parsed = JSON.parse(saved) as Partial<KajaPosition>;
+    if (typeof parsed.x !== 'number' || typeof parsed.y !== 'number') return null;
+    return {
+      x: Math.max(KAJA_EDGE_MARGIN, Math.min(window.innerWidth - KAJA_FAB_SIZE - KAJA_EDGE_MARGIN, parsed.x)),
+      y: Math.max(KAJA_EDGE_MARGIN, Math.min(window.innerHeight - KAJA_FAB_SIZE - KAJA_EDGE_MARGIN, parsed.y)),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function loadPersistedChatState(storageKey: string): {
@@ -155,6 +179,17 @@ export function HoloChatWidget() {
   const [messages, setMessages] = useState<Message[]>(initialChat.state.messages);
   const [input, setInput] = useState(initialChat.state.input);
   const [busy, setBusy] = useState(false);
+  const [kajaPosition, setKajaPosition] = useState<KajaPosition | null>(() => loadKajaPosition());
+  const kajaDragRef = useRef<{
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+  const kajaDragMovedRef = useRef(false);
+  const kajaWrapperRef = useRef<HTMLDivElement | null>(null);
+  const CHAT_WIDTH = 360;
+  const CHAT_HEIGHT = 520;
+  const CHAT_EDGE_MARGIN = 20;
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const persistenceWarningShownRef = useRef(false);
@@ -185,6 +220,64 @@ export function HoloChatWidget() {
   useEffect(() => {
     if (open && !busy) inputRef.current?.focus();
   }, [busy, open]);
+
+  useEffect(() => {
+    let dragFrame: number | null = null;
+    let pendingPosition: { x: number; y: number } | null = null;
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const drag = kajaDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      kajaDragMovedRef.current = true;
+      const wrapper = kajaWrapperRef.current;
+      if (!wrapper) return;
+      wrapper.classList.add('kaja-dragging');
+      const x = Math.max(
+        KAJA_EDGE_MARGIN,
+        Math.min(window.innerWidth - KAJA_FAB_SIZE - KAJA_EDGE_MARGIN, event.clientX - drag.offsetX),
+      );
+      const y = Math.max(
+        KAJA_EDGE_MARGIN,
+        Math.min(window.innerHeight - KAJA_FAB_SIZE - KAJA_EDGE_MARGIN, event.clientY - drag.offsetY),
+      );
+      pendingPosition = { x, y };
+      if (dragFrame !== null) return;
+      dragFrame = window.requestAnimationFrame(() => {
+        dragFrame = null;
+        if (!pendingPosition || !kajaWrapperRef.current) return;
+        const wrapperElement = kajaWrapperRef.current;
+        wrapperElement.style.setProperty('left', `${pendingPosition.x}px`, 'important');
+        wrapperElement.style.setProperty('top', `${pendingPosition.y}px`, 'important');
+        wrapperElement.style.setProperty('right', 'auto', 'important');
+        wrapperElement.style.setProperty('bottom', 'auto', 'important');
+        wrapperElement.style.transform = 'translate3d(0,0,0)';
+        pendingPosition = null;
+      });
+    };
+
+    const finishPointerDrag = (event: PointerEvent) => {
+      if (kajaDragRef.current?.pointerId !== event.pointerId) return;
+      kajaDragRef.current = null;
+      const wrapper = kajaWrapperRef.current;
+      if (wrapper) {
+        wrapper.classList.remove('kaja-dragging');
+        const rect = wrapper.getBoundingClientRect();
+        const next = { x: rect.left, y: rect.top };
+        setKajaPosition(next);
+        localStorage.setItem(KAJA_POSITION_STORAGE_KEY, JSON.stringify(next));
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: false });
+    window.addEventListener('pointerup', finishPointerDrag);
+    window.addEventListener('pointercancel', finishPointerDrag);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', finishPointerDrag);
+      window.removeEventListener('pointercancel', finishPointerDrag);
+    };
+  }, []);
 
   const sendMessage = async (text = input) => {
     const message = text.trim();
@@ -273,26 +366,93 @@ export function HoloChatWidget() {
     setInput('');
   };
 
+  const getChatPanelPosition = (): { left: number; top: number } => {
+    const position = kajaPosition
+      ?? {
+        x: window.innerWidth - KAJA_FAB_SIZE - CHAT_EDGE_MARGIN,
+        y: window.innerHeight - KAJA_FAB_SIZE - CHAT_EDGE_MARGIN,
+      };
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const iconRight = position.x + KAJA_FAB_SIZE;
+    const iconBottom = position.y + KAJA_FAB_SIZE;
+
+    let left = iconRight - CHAT_WIDTH;
+    if (left < CHAT_EDGE_MARGIN) left = position.x - CHAT_WIDTH - 12;
+    if (left < CHAT_EDGE_MARGIN) left = CHAT_EDGE_MARGIN;
+    left = Math.min(left, viewportWidth - CHAT_WIDTH - CHAT_EDGE_MARGIN);
+
+    let top = iconBottom - CHAT_HEIGHT;
+    if (top < CHAT_EDGE_MARGIN) top = position.y + KAJA_FAB_SIZE + 12;
+    top = Math.min(top, viewportHeight - CHAT_HEIGHT - CHAT_EDGE_MARGIN);
+    top = Math.max(CHAT_EDGE_MARGIN, top);
+
+    return { left, top };
+  };
+
+  const tooltipOnRight = (kajaPosition?.x ?? window.innerWidth - KAJA_FAB_SIZE - CHAT_EDGE_MARGIN)
+    < window.innerWidth / 2;
+
   if (!open) {
     return (
-      <div className="group fixed bottom-5 right-5 z-[70]">
+      <div
+        ref={kajaWrapperRef}
+        className="group fixed z-[70]"
+        style={kajaPosition
+          ? { left: kajaPosition.x, top: kajaPosition.y, bottom: 'auto', right: 'auto' }
+          : { bottom: 20, right: 20 }}
+      >
         <span
           role="tooltip"
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-full right-2 mb-3 w-max max-w-[calc(100vw-2rem)] -translate-y-1 scale-95 rounded-lg bg-slate-950 px-3 py-2 text-left text-xs text-white opacity-0 shadow-xl transition-all duration-200 group-hover:translate-y-0 group-hover:scale-100 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:scale-100 group-focus-within:opacity-100"
+          className={`pointer-events-none absolute w-max max-w-[calc(100vw-2rem)] scale-95 rounded-[22px] border border-sky-200/80 bg-white px-4 py-3 text-left text-xs text-slate-700 opacity-0 shadow-[0_16px_45px_rgba(14,165,233,0.22)] transition-all duration-200 group-hover:scale-100 group-hover:opacity-100 group-focus-within:scale-100 group-focus-within:opacity-100 ${
+            tooltipOnRight
+              ? 'left-full top-1/2 ml-3 -translate-y-1/2 group-hover:translate-y-[-50%] group-focus-within:translate-y-[-50%]'
+              : 'bottom-full right-2 mb-3 -translate-y-1 group-hover:translate-y-0 group-focus-within:translate-y-0'
+          }`}
         >
-          <span className="block font-semibold">Si Kaja (Asisten Kecap Maja)</span>
-          <span className="block">Klik untuk chat</span>
-          <span className="absolute -bottom-1 right-5 h-2 w-2 rotate-45 bg-slate-950" />
+          <span className="block font-semibold text-slate-900">Si Kaja (Asisten Kecap Maja)</span>
+          <span className="mt-0.5 block text-sky-700">Klik untuk chat</span>
+          <span
+            className={`absolute h-3 w-3 rotate-45 border-sky-200/80 bg-white ${
+              tooltipOnRight
+                ? '-left-1.5 top-1/2 -translate-y-1/2 border-b border-l'
+                : '-bottom-1.5 right-5 border-b border-r'
+            }`}
+          />
         </span>
         <Button
           type="button"
           size="icon"
-          className="relative h-12 w-12 rounded-full border border-primary-foreground/30 bg-primary text-primary-foreground shadow-xl hover:bg-primary/90 hover:text-primary-foreground"
-          onClick={() => setOpen(true)}
+          className="kaja-fab kaja-fab-draggable relative h-[60px] w-[60px] touch-none select-none cursor-grab rounded-full bg-transparent p-0 text-primary-foreground"
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            kajaDragMovedRef.current = false;
+            const rect = event.currentTarget.getBoundingClientRect();
+            kajaDragRef.current = {
+              pointerId: event.pointerId,
+              offsetX: event.clientX - rect.left,
+              offsetY: event.clientY - rect.top,
+            };
+          }}
+          onClick={(event) => {
+            if (kajaDragMovedRef.current) {
+              event.preventDefault();
+              kajaDragMovedRef.current = false;
+              return;
+            }
+            setOpen(true);
+          }}
           aria-label="Si Kaja (Asisten Kecap Maja). Klik untuk chat"
         >
-          <Bot className="h-6 w-6" />
+          <span className="kaja-orbit absolute inset-[-7px] rounded-full" aria-hidden="true" />
+          <img
+            src="/icons/kaja-robot.svg"
+            alt=""
+            className="kaja-avatar relative h-full w-full object-contain"
+          />
           <span aria-hidden="true" className="absolute right-1 top-1 flex h-3.5 w-3.5">
             <span className="kaja-presence-ripple absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
             <span className="kaja-presence-dot relative m-auto inline-flex h-3 w-3 rounded-full border-2 border-primary" />
@@ -304,15 +464,16 @@ export function HoloChatWidget() {
 
   return (
     <section
-      className="fixed bottom-5 right-5 z-[70] flex h-[520px] max-h-[calc(100vh-40px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border bg-card shadow-2xl"
+      className="fixed z-[70] flex h-[520px] max-h-[calc(100vh-40px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border bg-card shadow-2xl"
+      style={getChatPanelPosition()}
       aria-label="Chat Si Kaja"
     >
       <header className="flex items-center gap-3 bg-primary px-4 py-3 text-primary-foreground">
-        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-primary-foreground/15">
+        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-sky-50/95">
           <img
             src="/icons/icon-192.png"
-            alt=""
-            className="h-full w-full scale-[1.9] translate-y-[5px] object-cover"
+            alt="Si Kaja"
+            className="h-full w-full scale-[2.15] object-cover object-[50%_35%]"
           />
         </div>
         <div className="min-w-0 flex-1">

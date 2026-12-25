@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="Si Kaja">
+  <defs>
+    <linearGradient id="body" x1="42" y1="38" x2="196" y2="205" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#70D7FF"/>
+      <stop offset=".48" stop-color="#1A86E8"/>
+      <stop offset="1" stop-color="#12389C"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="72" y1="90" x2="168" y2="174" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#082C67"/>
+      <stop offset="1" stop-color="#071A3D"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#92E8FF" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <style>
+    .antenna{transform-origin:120px 68px;animation:antenna 3.2s ease-in-out infinite}
+    .eye{animation:blink 4.2s ease-in-out infinite;transform-origin:center}
+    .smile{stroke-dasharray:44;stroke-dashoffset:44;animation:smile 3.8s ease-in-out infinite}
+    .float-ring{animation:ring 3s ease-out infinite;transform-origin:120px 190px}
+    @keyframes antenna{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(6deg)}}
+    @keyframes blink{0%,46%,50%,100%{transform:scaleY(1)}48%{transform:scaleY(.12)}}
+    @keyframes smile{0%,35%,100%{stroke-dashoffset:44}55%,85%{stroke-dashoffset:0}}
+    @keyframes ring{0%,100%{opacity:.28;transform:scale(.78)}50%{opacity:.75;transform:scale(1)}}
+  </style>
+
+  <ellipse cx="120" cy="197" rx="82" ry="24" fill="url(#glow)" opacity=".62"/>
+  <ellipse class="float-ring" cx="120" cy="190" rx="92" ry="21" fill="none" stroke="#69D6FF" stroke-width="5" opacity=".7"/>
+  <ellipse cx="120" cy="194" rx="72" ry="16" fill="#3AC6FF" opacity=".18"/>
+
+  <g class="antenna">
+    <path d="M120 66V42" stroke="#67D1FF" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="120" cy="34" r="10" fill="#50E0FF" stroke="#A8F1FF" stroke-width="4"/>
+    <circle cx="120" cy="34" r="4" fill="#FFFFFF"/>
+  </g>
+
+  <rect x="44" y="70" width="152" height="118" rx="50" fill="url(#body)" stroke="#8BE2FF" stroke-width="7"/>
+  <rect x="57" y="82" width="126" height="88" rx="38" fill="url(#glass)" stroke="#58C8FF" stroke-width="5"/>
+  <path d="M67 94c15-16 91-18 106 0" fill="none" stroke="#80DAFF" stroke-width="6" stroke-linecap="round" opacity=".72"/>
+
+  <g class="eye" fill="#35E6F3">
+    <ellipse cx="91" cy="128" rx="13" ry="8"/>
+    <ellipse cx="149" cy="128" rx="13" ry="8"/>
+  </g>
+  <circle cx="87" cy="125" r="3" fill="#FFFFFF"/>
+  <circle cx="145" cy="125" r="3" fill="#FFFFFF"/>
+
+  <path class="smile" d="M96 151c13 13 35 13 48 0" fill="none" stroke="#65EFFF" stroke-width="7" stroke-linecap="round"/>
+
+  <rect x="18" y="112" width="28" height="50" rx="14" fill="#1C83DB" stroke="#77D7FF" stroke-width="5"/>
+  <rect x="194" y="112" width="28" height="50" rx="14" fill="#1C83DB" stroke="#77D7FF" stroke-width="5"/>
+  <circle cx="32" cy="137" r="7" fill="#72E5FF"/>
+  <circle cx="208" cy="137" r="7" fill="#72E5FF"/>
+
+  <rect x="76" y="174" width="88" height="28" rx="14" fill="#0E55AE" opacity=".78"/>
+</svg>
