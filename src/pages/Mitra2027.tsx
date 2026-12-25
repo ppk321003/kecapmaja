@@ -182,6 +182,8 @@ type SortDir = "asc" | "desc";
 type MonSortKey = "label" | "total" | "ditawarkan" | "tidakDitawarkan" | "belum" | "ideal" | "batas" | "progres";
 type InvitationMonitorSortKey =
   | "label"
+  | "batas"
+  | "ditawarkan"
   | "total"
   | "canceled"
   | "accepted"
@@ -711,6 +713,9 @@ export default function Mitra2027() {
       key: string;
       label: string;
       total: number;
+      ideal: number;
+      batas: number;
+      ditawarkan: number;
       canceled: number;
       accepted: number;
       rejected: number;
@@ -718,6 +723,9 @@ export default function Mitra2027() {
     };
     const emptyTotals = {
       total: 0,
+      ideal: 0,
+      batas: 0,
+      ditawarkan: 0,
       canceled: 0,
       accepted: 0,
       rejected: 0,
@@ -727,13 +735,36 @@ export default function Mitra2027() {
     if (!invitations || invitationKecamatanIndex < 0) {
       return { list: [], totals: emptyTotals };
     }
+    const penawaranByKecamatan = new Map<
+      string,
+      { batas: number; ditawarkan: number }
+    >();
+    monitoring.list.forEach((item) => {
+      const normalizedItemKey = normalizeKey(item.label);
+      penawaranByKecamatan.set(normalizedItemKey, {
+        batas: item.batas,
+        ditawarkan: item.ditawarkan,
+      });
+    });
 
     invitations.rows.forEach((row) => {
       const rawKecamatan = (row.values[invitationKecamatanIndex] || "").trim();
       const key = normalizeKey(rawKecamatan) || "-";
       const label = normalizeKecamatanName(rawKecamatan) || "-";
       if (!map.has(key)) {
-        map.set(key, { key, label, ...emptyTotals });
+        const penawaran = penawaranByKecamatan.get(normalizeKey(label))
+          ?? {
+            batas: getIdealLimit(label),
+            ditawarkan: 0,
+          };
+        map.set(key, {
+          ...emptyTotals,
+          key,
+          label,
+          ideal: getIdealTarget(label),
+          batas: penawaran.batas,
+          ditawarkan: penawaran.ditawarkan,
+        });
       }
 
       const item = map.get(key)!;
@@ -759,6 +790,9 @@ export default function Mitra2027() {
     const totals = list.reduce(
       (acc, item) => {
         acc.total += item.total;
+        acc.ideal += item.ideal;
+        acc.batas += item.batas;
+        acc.ditawarkan += item.ditawarkan;
         acc.canceled += item.canceled;
         acc.accepted += item.accepted;
         acc.rejected += item.rejected;
@@ -768,7 +802,7 @@ export default function Mitra2027() {
       { ...emptyTotals },
     );
     return { list, totals };
-  }, [invitations, invitationKecamatanIndex, invitationStatusIndex]);
+  }, [invitations, invitationKecamatanIndex, invitationStatusIndex, monitoring.list]);
 
   const invitationMonitoringList = invitationMonitoring.list;
   const sortedInvitationMonitoringList = useMemo(() => {
@@ -782,11 +816,13 @@ export default function Mitra2027() {
       const value = (item: (typeof invitationMonitoringList)[number]) => {
         switch (invitationMonitorSortKey) {
           case "total": return item.total;
+          case "progress": return pct(item.accepted, item.batas);
+          case "batas": return item.batas;
+          case "ditawarkan": return item.ditawarkan;
           case "canceled": return item.canceled;
           case "accepted": return item.accepted;
           case "rejected": return item.rejected;
           case "pending": return item.pending;
-          case "progress": return pct(getInvitationProgressCount(item.canceled, item.accepted), item.total);
         }
       };
       const difference = (value(a) - value(b)) * direction;
@@ -1202,7 +1238,7 @@ export default function Mitra2027() {
                 <Users className="h-4 w-4" /> Monitoring Penerimaan Undangan per Kecamatan
               </CardTitle>
               <CardDescription className="text-xs leading-tight">
-                Progres = <strong>DIBATALKAN SATKER + DITERIMA (LOLOS)</strong>, dibanding total undangan.
+                Progres = <strong>DITERIMA (LOLOS) / Ideal + Cadangan (10%)</strong>.
                 Status undangan lainnya dirinci pada kolom masing-masing.
               </CardDescription>
             </CardHeader>
@@ -1238,24 +1274,15 @@ export default function Mitra2027() {
                     <div className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1.5">
                       <div className="text-[10px] leading-tight text-blue-700">Progres Penerimaan</div>
                       <div className="text-lg font-semibold leading-tight tabular-nums text-blue-800">
-                        {pct(
-                          getInvitationProgressCount(
-                            invitationMonitoring.totals.canceled,
-                            invitationMonitoring.totals.accepted,
-                          ),
-                          invitationMonitoring.totals.total,
-                        )}%
+                        {pct(invitationMonitoring.totals.accepted, invitationMonitoring.totals.batas)}%
                       </div>
                       <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-200">
                         <div
                           className="h-full rounded-full bg-green-500 transition-all"
                           style={{
                             width: `${Math.min(100, pct(
-                              getInvitationProgressCount(
-                                invitationMonitoring.totals.canceled,
-                                invitationMonitoring.totals.accepted,
-                              ),
-                              invitationMonitoring.totals.total,
+                              invitationMonitoring.totals.accepted,
+                              invitationMonitoring.totals.batas,
                             ))}%`,
                           }}
                         />
@@ -1270,7 +1297,9 @@ export default function Mitra2027() {
                           <TableHead className="w-8 px-1 py-1 text-center text-[10px] leading-tight">No</TableHead>
                           {([
                             ["label", "Kecamatan", "w-[110px] text-left"],
-                            ["total", "Total", "w-[58px] text-right"],
+                            ["batas", "Ideal + Cadangan (10%)", "w-[105px] text-right"],
+                            ["ditawarkan", "Ditawarkan", "w-[78px] text-right"],
+                            ["total", "Total Undangan", "w-[58px] text-right"],
                             ["canceled", "DIBATALKAN SATKER", "w-[88px] text-right"],
                             ["accepted", "DITERIMA (LOLOS)", "w-[88px] text-right"],
                             ["rejected", "DITOLAK KANDIDAT", "w-[88px] text-right"],
@@ -1300,19 +1329,20 @@ export default function Mitra2027() {
                       <TableBody>
                         {sortedInvitationMonitoringList.length === 0 ? (
                           <TableRow>
-                            <TableCell colSpan={8} className="py-8 text-center text-slate-500">
+                            <TableCell colSpan={10} className="py-8 text-center text-slate-500">
                               {loading ? "Memuat data..." : "Tidak ada data undangan."}
                             </TableCell>
                           </TableRow>
                         ) : (
                           <>
                             {sortedInvitationMonitoringList.map((item, index) => {
-                              const progressCount = getInvitationProgressCount(item.canceled, item.accepted);
-                              const percent = pct(progressCount, item.total);
+                              const percent = pct(item.accepted, item.batas);
                               return (
                                 <TableRow key={item.key}>
                                   <TableCell className="px-1 py-1 text-center tabular-nums text-slate-600">{index + 1}</TableCell>
                                   <TableCell className="px-2 py-1 font-medium">{item.label}</TableCell>
+                                  <TableCell className="px-1.5 py-1 text-right tabular-nums text-violet-700">{item.batas}</TableCell>
+                                  <TableCell className="px-1.5 py-1 text-right font-medium tabular-nums text-green-700">{item.ditawarkan}</TableCell>
                                   <TableCell className="px-1.5 py-1 text-right tabular-nums">{item.total}</TableCell>
                                   <TableCell className="px-1.5 py-1 text-right tabular-nums">{item.canceled}</TableCell>
                                   <TableCell className="px-1.5 py-1 text-right font-medium tabular-nums text-green-700">
@@ -1327,8 +1357,8 @@ export default function Mitra2027() {
                                         role="progressbar"
                                         aria-label={`Undangan diproses di Kecamatan ${item.label}`}
                                         aria-valuemin={0}
-                                        aria-valuemax={item.total}
-                                        aria-valuenow={progressCount}
+                                        aria-valuemax={item.batas}
+                                        aria-valuenow={item.accepted}
                                       >
                                         <div
                                           className="h-full rounded-full bg-green-500 transition-all"
@@ -1346,6 +1376,12 @@ export default function Mitra2027() {
                             <TableRow className="h-auto border-t border-slate-300 bg-slate-100/80 font-semibold">
                               <TableCell />
                               <TableCell className="px-2 py-1">Jumlah</TableCell>
+                              <TableCell className="px-1.5 py-1 text-right tabular-nums text-violet-700">
+                                {invitationMonitoring.totals.batas}
+                              </TableCell>
+                              <TableCell className="px-1.5 py-1 text-right tabular-nums text-green-700">
+                                {invitationMonitoring.totals.ditawarkan}
+                              </TableCell>
                               <TableCell className="px-1.5 py-1 text-right tabular-nums">
                                 {invitationMonitoring.totals.total}
                               </TableCell>
@@ -1362,13 +1398,7 @@ export default function Mitra2027() {
                                 {invitationMonitoring.totals.pending}
                               </TableCell>
                               <TableCell className="px-2 py-1 text-xs text-slate-700">
-                                {pct(
-                                  getInvitationProgressCount(
-                                    invitationMonitoring.totals.canceled,
-                                    invitationMonitoring.totals.accepted,
-                                  ),
-                                  invitationMonitoring.totals.total,
-                                )}%
+                                {pct(invitationMonitoring.totals.accepted, invitationMonitoring.totals.batas)}%
                                 {" selesai diproses"}
                               </TableCell>
                             </TableRow>
