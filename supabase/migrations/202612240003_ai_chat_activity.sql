@@ -23,7 +23,7 @@ BEGIN
     PERFORM cron.schedule(
       'prune-ai-chat-activity',
       '*/15 * * * *',
-      $job$DELETE FROM public.ai_chat_activity WHERE requested_at < now() - interval '3 days'$job$
+      $job$DELETE FROM public.ai_chat_activity WHERE requested_at < now() - interval '1 day'$job$
     );
   END IF;
 END;
