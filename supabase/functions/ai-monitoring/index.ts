@@ -202,7 +202,7 @@ async function loadMonitoringData(rangeDays: number) {
   });
   const since = new Date(Date.now() - rangeDays * 24 * 60 * 60 * 1000).toISOString();
   const chatActivitySince = new Date(
-    Date.now() - Math.min(rangeDays, 3) * 24 * 60 * 60 * 1000,
+    Date.now() - 24 * 60 * 60 * 1000,
   ).toISOString();
   const [usageResult, chatActivityResult] = await Promise.all([
     client
