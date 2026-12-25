@@ -182,7 +182,7 @@ const ensureSheetHeaders = async (targetSheetId: string): Promise<void> => {
     module: "dokpengadaan",
     operation: "update",
     range: `${SHEET_NAME}!AN1:AO1`,
-    values: [CREATOR_HEADERS],
+    values: [[...CREATOR_HEADERS]],
   });
 };
 

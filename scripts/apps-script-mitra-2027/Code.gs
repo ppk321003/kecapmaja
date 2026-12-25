@@ -445,7 +445,7 @@ function constantTimeStringEquals_(left, right) {
 
 function getMitra2027AllowedKecamatan_(role) {
   const normalizedRole = String(role || '').trim().toLowerCase();
-  if (normalizedRole === 'pejabat pembuat komitmen') return null;
+  if (normalizedRole === 'pejabat pembuat komitmen' || normalizedRole === 'administrator') return null;
 
   const marker = 'pj kecamatan';
   const markerIndex = normalizedRole.indexOf(marker);

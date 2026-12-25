@@ -117,7 +117,7 @@ const ensureCreatorHeaders = async (targetSheetId: string): Promise<void> => {
     module: "kuiperjadin",
     operation: "update",
     range: "KuitansiPerjalananDinas!BB1:BC1",
-    values: [CREATOR_HEADERS],
+    values: [[...CREATOR_HEADERS]],
   });
 };
 
