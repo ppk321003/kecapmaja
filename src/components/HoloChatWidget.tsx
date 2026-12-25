@@ -473,7 +473,7 @@ export function HoloChatWidget() {
           <img
             src="/icons/icon-192.png"
             alt="Si Kaja"
-            className="h-full w-full scale-[2.15] object-cover object-[50%_35%]"
+            className="h-full w-full scale-[1.9] translate-y-[2px] object-cover object-center"
           />
         </div>
         <div className="min-w-0 flex-1">
