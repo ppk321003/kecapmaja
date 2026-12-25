@@ -357,7 +357,6 @@ export function HoloChatWidget() {
             value={input}
             onChange={(event) => setInput(event.target.value)}
             placeholder="Ketik pertanyaan Anda..."
-            maxLength={2000}
             disabled={busy}
           />
           <Button type="submit" size="icon" disabled={busy || !input.trim()} aria-label="Kirim pesan">

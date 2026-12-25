@@ -512,7 +512,7 @@ export default function AiMonitoring() {
             <CardHeader>
               <CardTitle>Aktivitas chat Kaja</CardTitle>
               <CardDescription>
-                Hanya sesi dengan identitas terverifikasi yang dicatat. Pertanyaan pengguna dan jawaban Kaja dibatasi masing-masing 2.000 dan 4.000 karakter, lalu dihapus setelah 1 hari.
+                Hanya sesi dengan identitas terverifikasi yang dicatat. Isi percakapan tersimpan utuh sesuai pesan yang dikirim dan dijawab, lalu dihapus setelah 1 hari.
               </CardDescription>
             </CardHeader>
             <CardContent>
