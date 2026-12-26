@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link as LinkIcon, Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download as DownloadIcon, Pencil } from "lucide-react";
+import { Link as LinkIcon, Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download as DownloadIcon, Pencil, Files, Clock3, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable } from "@/components/DataTable";
@@ -808,6 +808,7 @@ const DownloadDokumen = () => {
 
   const totalPages = Math.ceil((currentFilteredData?.length || 0) / (pageSize || 1));
   const totalItems = currentFilteredData?.length || 0;
+  const isActiveTabLoading = activeTab === 'siap-meeting' ? siapMeetingQuery.isLoading : isLoading;
 
   // Reset pagination when data changes
   const handleTabChange = (value) => {
@@ -832,26 +833,70 @@ const DownloadDokumen = () => {
   ].sort((a, b) => a.title.localeCompare(b.title, 'id', { sensitivity: 'base' }));
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-orange-600 tracking-tight">Download Dokumen</h1>
-          <p className="text-muted-foreground">
-            Lihat dan download dokumen yang tersedia dalam format tabel.
-          </p>
-          <p className="text-xs text-muted-foreground mt-1">
-            Waktu server: {new Date().toLocaleString('id-ID', indonesianOptions)}
-          </p>
+    <div className="space-y-6 pb-12">
+      <header className="dashboard-futuristic-card relative w-full rounded-2xl border p-5 shadow-lg sm:p-7">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-start gap-4">
+            <span className="dashboard-futuristic-heading-icon h-12 w-12">
+              <DownloadIcon className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Pusat e-Dokumen
+              </div>
+              <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+                Unduh <span className="text-primary">e-Dokumen</span>
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+                Temukan arsip dokumen yang sudah dibuat, lalu buka atau unduh kembali dengan mudah.
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:w-auto">
+            <div className="flex items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
+              <span className="dashboard-futuristic-feature-icon h-10 w-10">
+                <Files className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span>
+                <span className="block text-xl font-bold leading-none text-foreground">
+                  {documentsNoActions.length + 1}
+                </span>
+                <span className="mt-1 block text-xs text-muted-foreground">jenis dokumen</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-3 rounded-xl border border-border/70 bg-background/60 px-4 py-3">
+              <span className="dashboard-futuristic-feature-icon h-10 w-10">
+                <Clock3 className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold text-foreground">Waktu server</span>
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  {new Date().toLocaleString('id-ID', indonesianOptions)}
+                </span>
+              </span>
+            </div>
+          </div>
         </div>
-      </div>
+      </header>
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
-        <TabsList className="w-full h-auto flex flex-wrap mb-4 overflow-x-auto bg-muted/80 p-1 rounded-full shadow-inner justify-center">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Arsip digital</p>
+            <h2 className="mt-1 text-xl font-semibold tracking-tight">Dokumen siap diunduh</h2>
+          </div>
+          <span className="rounded-full border border-primary/20 bg-primary/5 px-3 py-1 text-xs font-medium text-muted-foreground" aria-live="polite">
+            {isActiveTabLoading ? 'Memuat dokumen...' : `${totalItems} dokumen ditemukan`}
+          </span>
+        </div>
+
+        <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-center gap-1.5 rounded-2xl border border-primary/15 bg-muted/50 p-2 shadow-inner">
           {downloadTabs.map(doc => (
             <TabsTrigger 
               key={doc.id} 
               value={doc.id} 
-              className="flex items-center gap-1 rounded-full px-3 py-2 text-sm font-medium transition-all data-[state=active]:bg-background data-[state=active]:shadow-md data-[state=active]:text-primary whitespace-nowrap"
+              className="min-w-0 max-w-56 whitespace-normal rounded-lg border border-transparent px-3 py-2 text-center text-xs font-medium leading-tight transition-all hover:border-primary/20 hover:bg-primary/5 data-[state=active]:border-primary/30 data-[state=active]:bg-primary/10 data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-sm sm:text-sm"
             >
               {doc.title}
             </TabsTrigger>
@@ -861,7 +906,7 @@ const DownloadDokumen = () => {
         {documentsNoActions.map(doc => (
           <TabsContent key={doc.id} value={doc.id} className="mt-0 space-y-4">
             {/* Search and Page Size Controls */}
-            <div className="flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center">
+            <div className="dashboard-futuristic-card flex flex-col gap-4 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative w-full sm:w-64">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
                 <Input
@@ -976,7 +1021,7 @@ const DownloadDokumen = () => {
         ))}
 
         <TabsContent value="siap-meeting" className="mt-0 space-y-4">
-          <div className="flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center">
+          <div className="dashboard-futuristic-card flex flex-col gap-4 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative w-full sm:w-64">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
               <Input
