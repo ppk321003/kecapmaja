@@ -39,10 +39,20 @@
     transform: scale(0.9);
     box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.2);
   }
+
   50% {
     opacity: 0.9;
     transform: scale(1);
     box-shadow: 0 0 18px 5px rgba(56, 189, 248, 0.28);
+  }
+}
+
+@keyframes announcement-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(var(--announcement-marquee-offset, -50%), 0, 0);
   }
 }
 
@@ -69,6 +79,109 @@
   .kaja-orbit {
     border: 1px solid rgba(125, 211, 252, 0.78);
     animation: kaja-orbit-pulse 2.8s ease-in-out infinite;
+  }
+  .announcement-marquee-track {
+    will-change: transform;
+    animation: announcement-marquee var(--announcement-marquee-duration, 40s) linear infinite;
+  }
+  .announcement-marquee-viewport:hover .announcement-marquee-track {
+    animation-play-state: paused;
+  }
+  .announcement-ticker-surface {
+    background-color: color-mix(in srgb, hsl(var(--primary)) 55%, black);
+  }
+  .dashboard-futuristic-card {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-color: hsl(var(--primary) / 0.22);
+    background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / 0.035));
+    box-shadow:
+      0 18px 48px -36px hsl(var(--primary) / 0.7),
+      inset 0 1px 0 hsl(var(--primary) / 0.12);
+    transition:
+      border-color 0.3s ease,
+      box-shadow 0.3s ease,
+      transform 0.3s ease;
+  }
+  .dashboard-futuristic-card::before {
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    background:
+      radial-gradient(ellipse at 94% 4%, hsl(var(--primary) / 0.12), transparent 36%),
+      linear-gradient(135deg, hsl(var(--primary) / 0.025), transparent 55%);
+    content: "";
+    pointer-events: none;
+  }
+  .dashboard-futuristic-card::after {
+    position: absolute;
+    z-index: 0;
+    top: 0;
+    right: 2rem;
+    left: 2rem;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, hsl(var(--primary) / 0.55), transparent);
+    content: "";
+    pointer-events: none;
+  }
+  .dashboard-futuristic-card > * {
+    position: relative;
+    z-index: 1;
+  }
+  .dashboard-futuristic-card:hover {
+    transform: translateY(-2px);
+    border-color: hsl(var(--primary) / 0.42);
+    box-shadow:
+      0 24px 52px -34px hsl(var(--primary) / 0.78),
+      inset 0 1px 0 hsl(var(--primary) / 0.18);
+  }
+  .dashboard-futuristic-heading-icon,
+  .dashboard-futuristic-feature-icon {
+    display: inline-grid;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid hsl(var(--primary) / 0.25);
+    background: hsl(var(--primary) / 0.08);
+    color: hsl(var(--primary));
+    box-shadow: 0 0 22px hsl(var(--primary) / 0.14);
+  }
+  .dashboard-futuristic-heading-icon {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 0.875rem;
+  }
+  .dashboard-futuristic-feature-icon {
+    padding: 0.5rem;
+    border-radius: 0.875rem;
+  }
+  .dashboard-futuristic-heading-rule {
+    height: 1px;
+    flex: 1 1 auto;
+    background: linear-gradient(90deg, hsl(var(--primary) / 0.55), transparent);
+  }
+  .dashboard-futuristic-benefit-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    border: 1px solid hsl(var(--primary) / 0.12);
+    border-radius: 0.875rem;
+    background: hsl(var(--primary) / 0.025);
+    padding: 0.625rem 0.75rem;
+  }
+  .dashboard-futuristic-benefit-bullet {
+    display: inline-grid;
+    width: 1.25rem;
+    height: 1.25rem;
+    flex: 0 0 auto;
+    place-items: center;
+    margin-top: 0.125rem;
+    border: 1px solid hsl(var(--primary) / 0.3);
+    border-radius: 9999px;
+    background: hsl(var(--primary) / 0.1);
+    color: hsl(var(--primary));
+    font-size: 0.625rem;
+    line-height: 1;
   }
 }
 

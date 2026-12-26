@@ -85,6 +85,7 @@ import TamuSaya from "./pages/TamuSaya";
 import KarierSaya from "./pages/KarierSaya";
 import BankDokumen from "./pages/BankDokumen";
 import AiMonitoring from "./pages/AiMonitoring";
+import DashboardAnnouncements from "./pages/DashboardAnnouncements";
 import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const queryClient = new QueryClient();
@@ -171,6 +172,7 @@ const App = () => (
             <Route path="/monitoring-pulsa" element={<ProtectedRoute><Layout><ManajemenPulsa /></Layout></ProtectedRoute>} />
             <Route path="/user-management" element={<ProtectedRoute><Layout><UserManagement /></Layout></ProtectedRoute>} />
             <Route path="/monitoring-ai" element={<ProtectedRoute><AdministratorOnly><Layout><AiMonitoring /></Layout></AdministratorOnly></ProtectedRoute>} />
+            <Route path="/pengumuman-dashboard" element={<ProtectedRoute><AdministratorOnly><Layout><DashboardAnnouncements /></Layout></AdministratorOnly></ProtectedRoute>} />
             <Route path="/ganti-password" element={<ProtectedRoute><Layout><GantiPassword /></Layout></ProtectedRoute>} />
             <Route path="/sikostik28" element={<ProtectedRoute><Layout><Sikostik28 /></Layout></ProtectedRoute>} />
             <Route path="/cetak-kuitansi" element={<ProtectedRoute><Layout><CetakKuitansi /></Layout></ProtectedRoute>} />

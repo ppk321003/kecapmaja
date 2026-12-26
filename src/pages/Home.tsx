@@ -1,6 +1,16 @@
 import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { FileText, BarChart3, Users, Download } from "lucide-react";
+import {
+  FileText,
+  BarChart3,
+  Users,
+  Download,
+  CalendarDays,
+  Sparkles,
+  Lightbulb,
+  Cpu,
+  ShieldCheck,
+} from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Cake, Heart, ChevronLeft, ChevronRight } from "lucide-react";
@@ -8,7 +18,7 @@ import { readSheetValues } from "@/lib/sheets-read";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
-import heroBanner from "@/assets/hero-banner.jpg";
+import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 
 const DEFAULT_MASTER_ORGANIK_SHEET_ID = "1Sj1r_LrYmiUi9ABtjABHGC2bp5GqhVXcjBD9mGCvvtM"; // Fallback satker 3210
 
@@ -28,8 +38,16 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
   const { user } = useAuth();
+  const { data: masterProfile } = useMasterOrganikProfile();
   const satkerContext = useSatkerConfigContext();
   const satkerNama = useMemo(() => satkerContext?.getUserSatkerConfig()?.satker_nama || 'BPS', [satkerContext]);
+  const formattedDate = useMemo(() => new Intl.DateTimeFormat("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date()), []);
+  const displayName = masterProfile?.name?.trim() || user?.role || "Pengguna";
   
   // Get satker-specific organik sheet ID
   const masterOrganikSheetId = satkerContext?.getUserSatkerSheetId('masterorganik') || DEFAULT_MASTER_ORGANIK_SHEET_ID;
@@ -213,7 +231,7 @@ export default function Home() {
   const currentPegawai = ultahPegawai[currentIndex];
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 max-w-full overflow-x-hidden space-y-8">
       {/* Dialog Ulang Tahun */}
       <Dialog open={showDialog} onOpenChange={setShowDialog}>
         <DialogContent className="max-w-md bg-gradient-to-br from-pink-50 to-red-50 border-pink-200">
@@ -320,26 +338,54 @@ export default function Home() {
         </DialogContent>
       </Dialog>
 
-      {/* Hero Section */}
-      <section className="relative rounded-lg overflow-hidden">
-        <img 
-          src={heroBanner} 
-          alt="SIMAJA Hero Banner" 
-          className="w-full h-64 object-cover"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-primary/90 to-accent/80 flex items-center">
-          <div className="px-8 text-primary-foreground">
-            <h1 className="text-4xl font-bold mb-2">KECAP MAJA</h1>
-            <p className="text-xl">Kerja Efisien, Cepat, Akurat, Profesional - Maju, Aman Jeung Amanah</p>
+      <div className="space-y-0">
+        <section
+          className="relative overflow-hidden rounded-b-[2rem] border border-primary-foreground/20 px-6 py-5 text-primary-foreground shadow-[0_18px_48px_-24px_hsl(var(--primary)/0.78)] md:px-8"
+          style={{ background: "var(--gradient-header)" }}
+        >
+          <div className="pointer-events-none absolute inset-0 opacity-70 [background-image:linear-gradient(rgba(125,211,252,.08)_1px,transparent_1px),linear-gradient(90deg,rgba(125,211,252,.08)_1px,transparent_1px)] [background-size:28px_28px]" />
+          <div className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full border border-cyan-200/20 bg-cyan-300/10 blur-[1px]" />
+          <div className="pointer-events-none absolute -right-7 -top-12 h-32 w-32 rounded-full border border-cyan-100/25 shadow-[0_0_45px_rgba(34,211,238,.22)]" />
+          <div className="pointer-events-none absolute bottom-0 left-0 h-px w-full bg-gradient-to-r from-transparent via-cyan-200/70 to-transparent" />
+
+          <div className="relative flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <div className="grid h-9 w-9 place-items-center rounded-xl bg-white/15 ring-1 ring-white/25 backdrop-blur-md">
+                <Sparkles className="h-4 w-4" />
+              </div>
+              <p className="text-sm font-semibold uppercase tracking-[0.16em]">
+                Selamat Datang
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-sm font-medium text-primary-foreground/90">
+              <CalendarDays className="h-4 w-4" />
+              <span>{formattedDate}</span>
+            </div>
           </div>
-        </div>
-      </section>
+          <div className="relative mt-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+            <div>
+              <p className="text-2xl font-bold tracking-tight text-white">{displayName}</p>
+            </div>
+            <div className="text-right">
+              <h1 className="text-2xl font-bold tracking-[0.08em] text-white">KECAP MAJA</h1>
+              <p className="text-sm text-cyan-50/80">
+                Kerja Efisien, Cepat, Akurat, Profesional - Maju, Aman Jeung Amanah
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
 
       {/* Introduction */}
       <section className="prose max-w-none">
-        <Card>
+        <Card className="dashboard-futuristic-card">
           <CardHeader>
-            <CardTitle className="text-2xl">Tentang Kecap Maja</CardTitle>
+            <CardTitle className="flex items-center gap-3 text-2xl">
+              <span className="dashboard-futuristic-heading-icon">
+                <Lightbulb className="h-5 w-5" />
+              </span>
+              Tentang Kecap Maja
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-foreground">
             <p className="text-justify leading-relaxed">
@@ -354,11 +400,17 @@ export default function Home() {
 
       {/* Features Grid */}
       <section>
-        <h2 className="text-2xl font-bold mb-6 text-foreground">Fitur Utama</h2>
+        <div className="mb-6 flex items-center gap-3">
+          <span className="dashboard-futuristic-heading-icon">
+            <Cpu className="h-5 w-5" />
+          </span>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">Fitur Utama</h2>
+          <span className="dashboard-futuristic-heading-rule" aria-hidden="true" />
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <Card className="hover:shadow-lg transition-shadow">
+          <Card className="dashboard-futuristic-card dashboard-futuristic-feature-card">
             <CardHeader>
-              <FileText className="h-10 w-10 text-primary mb-2" />
+              <FileText className="dashboard-futuristic-feature-icon mb-2 h-10 w-10" />
               <CardTitle>Administrasi SPK & BAST</CardTitle>
               <CardDescription>
                 Pembuatan dan pengelolaan Surat Perjanjian Kerja serta Berita Acara Serah Terima secara digital
@@ -366,9 +418,9 @@ export default function Home() {
             </CardHeader>
           </Card>
 
-          <Card className="hover:shadow-lg transition-shadow">
+          <Card className="dashboard-futuristic-card dashboard-futuristic-feature-card">
             <CardHeader>
-              <BarChart3 className="h-10 w-10 text-primary mb-2" />
+              <BarChart3 className="dashboard-futuristic-feature-icon mb-2 h-10 w-10" />
               <CardTitle>Dashboard Monitoring</CardTitle>
               <CardDescription>
                 Visualisasi data target dan realisasi kegiatan mitra statistik secara real-time
@@ -376,9 +428,9 @@ export default function Home() {
             </CardHeader>
           </Card>
 
-          <Card className="hover:shadow-lg transition-shadow">
+          <Card className="dashboard-futuristic-card dashboard-futuristic-feature-card">
             <CardHeader>
-              <Users className="h-10 w-10 text-primary mb-2" />
+              <Users className="dashboard-futuristic-feature-icon mb-2 h-10 w-10" />
               <CardTitle>Block Tanggal</CardTitle>
               <CardDescription>
                 Fitur tagging yang digunakan untuk mencatat, mengunci, dan memvalidasi tanggal perjalanan dinas bagi pegawai organik maupun mitra statistik
@@ -386,9 +438,9 @@ export default function Home() {
             </CardHeader>
           </Card>
 
-          <Card className="hover:shadow-lg transition-shadow">
+          <Card className="dashboard-futuristic-card dashboard-futuristic-feature-card">
             <CardHeader>
-              <Download className="h-10 w-10 text-primary mb-2" />
+              <Download className="dashboard-futuristic-feature-icon mb-2 h-10 w-10" />
               <CardTitle>e-Dokumen</CardTitle>
               <CardDescription>
                 Pengelolaan dan penyusunan dokumen administrasi secara otomatis dan terintegrasi
@@ -400,30 +452,35 @@ export default function Home() {
 
       {/* Benefits Section */}
       <section>
-        <Card>
+        <Card className="dashboard-futuristic-card">
           <CardHeader>
-            <CardTitle className="text-2xl">Manfaat KECAP MAJA</CardTitle>
+            <CardTitle className="flex items-center gap-3 text-2xl">
+              <span className="dashboard-futuristic-heading-icon">
+                <ShieldCheck className="h-5 w-5" />
+              </span>
+              Manfaat KECAP MAJA
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <ul className="space-y-3 text-foreground">
-              <li className="flex items-start">
-                <span className="text-primary mr-2">•</span>
+              <li className="dashboard-futuristic-benefit-item">
+                <span className="dashboard-futuristic-benefit-bullet" aria-hidden="true">•</span>
                 <span><strong>Efisiensi Administrasi:</strong> Mengurangi pekerjaan manual melalui otomatisasi dalam pembuatan dan pengelolaan dokumen</span>
               </li>
-              <li className="flex items-start">
-                <span className="text-primary mr-2">•</span>
+              <li className="dashboard-futuristic-benefit-item">
+                <span className="dashboard-futuristic-benefit-bullet" aria-hidden="true">•</span>
                 <span><strong>Transparansi Data:</strong> Menyajikan informasi target dan realisasi kegiatan secara terbuka dan mudah diakses</span>
               </li>
-              <li className="flex items-start">
-                <span className="text-primary mr-2">•</span>
+              <li className="dashboard-futuristic-benefit-item">
+                <span className="dashboard-futuristic-benefit-bullet" aria-hidden="true">•</span>
                 <span><strong>Tata Kelola Terstruktur:</strong> Setiap proses administrasi tercatat rapi dengan alur kerja yang jelas dan terdokumentasi</span>
               </li>
-              <li className="flex items-start">
-                <span className="text-primary mr-2">•</span>
+              <li className="dashboard-futuristic-benefit-item">
+                <span className="dashboard-futuristic-benefit-bullet" aria-hidden="true">•</span>
                 <span><strong>Kemudahan Monitoring:</strong> Menyediakan dashboard interaktif untuk memantau perkembangan kegiatan secara real-time</span>
               </li>
-              <li className="flex items-start">
-                <span className="text-primary mr-2">•</span>
+              <li className="dashboard-futuristic-benefit-item">
+                <span className="dashboard-futuristic-benefit-bullet" aria-hidden="true">•</span>
                 <span><strong>Otomasi Pelaporan:</strong> Menghasilkan laporan dan dokumen administrasi secara otomatis, cepat, dan akurat</span>
               </li>
             </ul>

@@ -35,3 +35,6 @@ verify_jwt = false
 
 [functions.portal-mitra]
 verify_jwt = false
+
+[functions.dashboard-announcements]
+verify_jwt = false

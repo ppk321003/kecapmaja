@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { useAuth } from "@/contexts/AuthContext";
@@ -37,6 +37,7 @@ import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 import { HoloChatWidget } from "@/components/HoloChatWidget";
+import { DashboardAnnouncementBar } from "@/components/DashboardAnnouncementBar";
 
 interface LayoutProps {
   children: ReactNode;
@@ -44,6 +45,7 @@ interface LayoutProps {
 
 export function Layout({ children }: LayoutProps) {
   const { user, logout } = useAuth();
+  const location = useLocation();
   const { unreadCount } = useNotificationsContext();
   const [profileOpen, setProfileOpen] = useState(false);
   const {
@@ -60,7 +62,7 @@ export function Layout({ children }: LayoutProps) {
     <SidebarProvider>
       <div className="min-h-screen flex w-full">
         {isAuthenticated && <AppSidebar />}
-        <div className="flex-1 flex flex-col">
+        <div className="min-w-0 flex-1 flex flex-col overflow-x-clip">
           <header className="h-16 border-b bg-card flex items-center justify-between px-6 sticky top-0 z-40" style={{ background: "var(--gradient-header)" }}>
             <div className="flex items-center">
               {isAuthenticated && <SidebarTrigger className="text-primary-foreground hover:bg-primary-foreground/10" />}
@@ -222,7 +224,10 @@ export function Layout({ children }: LayoutProps) {
               )}
             </div>
           </header>
-          <main className="flex-1 p-6 bg-background">{children}</main>
+          <div className="sticky top-16 z-30 w-full max-w-full overflow-hidden">
+            <DashboardAnnouncementBar showAllAnnouncements={location.pathname === "/"} />
+          </div>
+          <main className="min-w-0 flex-1 overflow-x-hidden p-6 bg-background">{children}</main>
         </div>
       </div>
       {isAuthenticated && <HoloChatWidget />}
