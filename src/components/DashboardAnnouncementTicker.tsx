@@ -10,17 +10,23 @@ import {
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { AnnouncementActivation } from "@/lib/dashboard-announcement-schedule";
 
 const MARQUEE_SPEED_PX_PER_SECOND = 50;
 
-export interface DashboardAnnouncement {
+export interface DashboardAnnouncement extends AnnouncementActivation {
   id: string;
   message: string;
   icon_key: string;
-  is_active: boolean;
   sort_order: number;
   created_at?: string;
   updated_at?: string;
+}
+
+export type AnnouncementColorScheme = "theme" | "yellow" | "red";
+
+export interface DashboardAnnouncementSettings {
+  color_scheme: AnnouncementColorScheme;
 }
 
 const iconMap = {
@@ -91,10 +97,10 @@ function renderAnnouncementMessage(message: string): ReactNode[] {
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="whitespace-nowrap font-semibold text-fuchsia-200 underline decoration-fuchsia-200/70 underline-offset-2"
+        className="announcement-ticker-link whitespace-nowrap font-semibold underline underline-offset-2"
       >
         {url}
-        <ExternalLink className="ml-1 inline h-3 w-3" aria-hidden="true" />
+        <ExternalLink className="announcement-ticker-link-icon ml-1 inline h-3 w-3" aria-hidden="true" />
       </a>,
     );
     if (trailingPunctuation) parts.push(trailingPunctuation);
@@ -120,9 +126,11 @@ export function AnnouncementIcon({
 
 export function AnnouncementTicker({
   announcements,
+  colorScheme = "theme",
   className,
 }: {
   announcements: DashboardAnnouncement[];
+  colorScheme?: AnnouncementColorScheme;
   className?: string;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -167,6 +175,11 @@ export function AnnouncementTicker({
     ? Math.max(1, Math.ceil(marqueeSize.viewportWidth / marqueeSize.contentWidth))
     : 1;
   const setDistance = marqueeSize.contentWidth * copiesPerSet;
+  const colorSchemeClass = {
+    theme: "announcement-ticker-theme",
+    yellow: "announcement-ticker-yellow",
+    red: "announcement-ticker-red",
+  }[colorScheme];
   const marqueeStyle = {
     "--announcement-marquee-offset": `-${setDistance}px`,
     "--announcement-marquee-duration": `${setDistance / MARQUEE_SPEED_PX_PER_SECOND}s`,
@@ -182,12 +195,12 @@ export function AnnouncementTicker({
       className="flex shrink-0 items-center gap-2 pr-6"
       aria-hidden={hidden || undefined}
     >
-      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-fuchsia-200/50 bg-fuchsia-200/10 px-2 py-0.5 text-[10px] font-bold tracking-wide text-fuchsia-100">
+      <span className="announcement-ticker-badge inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide">
         <AnnouncementIcon iconKey={announcement.icon_key} className="h-3.5 w-3.5" />
         {iconLabelMap[announcement.icon_key as keyof typeof iconLabelMap] ?? "Informasi"}
       </span>
-      <span className="text-white">{renderAnnouncementMessage(announcement.message)}</span>
-      <span className="text-white/40" aria-hidden="true">•</span>
+      <span className="announcement-ticker-message">{renderAnnouncementMessage(announcement.message)}</span>
+      <span className="announcement-ticker-separator" aria-hidden="true">•</span>
     </span>
   );
 
@@ -227,7 +240,8 @@ export function AnnouncementTicker({
   return (
     <div
       className={cn(
-        "announcement-ticker-surface w-full max-w-full overflow-hidden border border-white/20",
+        "announcement-ticker-surface w-full max-w-full overflow-hidden border",
+        colorSchemeClass,
         className,
       )}
       aria-live="polite"

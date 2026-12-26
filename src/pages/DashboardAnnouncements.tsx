@@ -4,11 +4,19 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   AnnouncementIcon,
   AnnouncementTicker,
+  type AnnouncementColorScheme,
   type DashboardAnnouncement,
+  type DashboardAnnouncementSettings,
 } from "@/components/DashboardAnnouncementTicker";
+import {
+  isAnnouncementActiveOnDate,
+  type AnnouncementActivationMode,
+} from "@/lib/dashboard-announcement-schedule";
+import { useJakartaDateKey } from "@/hooks/use-jakarta-date-key";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -25,6 +33,7 @@ import { ArrowDown, ArrowUp, Edit2, Eye, Plus, RefreshCw, Trash2 } from "lucide-
 interface AnnouncementResponse {
   announcements?: DashboardAnnouncement[];
   announcement?: DashboardAnnouncement;
+  settings?: DashboardAnnouncementSettings;
   deleted?: boolean;
   error?: string;
 }
@@ -35,6 +44,10 @@ interface AnnouncementDraft {
   icon_key: string;
   is_active: boolean;
   sort_order: number;
+  activation_mode: AnnouncementActivationMode;
+  activation_day_of_month: number | null;
+  activation_start_date: string | null;
+  activation_end_date: string | null;
 }
 
 const iconOptions = [
@@ -52,14 +65,40 @@ const emptyDraft = (): AnnouncementDraft => ({
   icon_key: "info",
   is_active: true,
   sort_order: 0,
+  activation_mode: "manual",
+  activation_day_of_month: null,
+  activation_start_date: null,
+  activation_end_date: null,
 });
+
+function isAnnouncementColorScheme(value: string): value is AnnouncementColorScheme {
+  return value === "theme" || value === "yellow" || value === "red";
+}
+
+function isAnnouncementActivationMode(value: string): value is AnnouncementActivationMode {
+  return value === "manual" || value === "monthly_day" || value === "date_range";
+}
+
+function getActivationDescription(announcement: DashboardAnnouncement): string {
+  if (announcement.activation_mode === "monthly_day") {
+    return `Otomatis tanggal ${announcement.activation_day_of_month} setiap bulan`;
+  }
+  if (announcement.activation_mode === "date_range") {
+    return `Otomatis ${announcement.activation_start_date} s.d. ${announcement.activation_end_date}`;
+  }
+  return "Manual oleh admin";
+}
 
 export default function DashboardAnnouncements() {
   const { user } = useAuth();
+  const dateKey = useJakartaDateKey();
   const [announcements, setAnnouncements] = useState<DashboardAnnouncement[]>([]);
+  const [colorScheme, setColorScheme] = useState<AnnouncementColorScheme>("theme");
+  const [savedColorScheme, setSavedColorScheme] = useState<AnnouncementColorScheme>("theme");
   const [draft, setDraft] = useState<AnnouncementDraft>(emptyDraft);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingColorScheme, setSavingColorScheme] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [updatingAnnouncementId, setUpdatingAnnouncementId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -89,12 +128,73 @@ export default function DashboardAnnouncements() {
       return;
     }
     setAnnouncements(data?.announcements ?? []);
+    const loadedColorScheme = data?.settings?.color_scheme;
+    const nextColorScheme = loadedColorScheme && isAnnouncementColorScheme(loadedColorScheme)
+      ? loadedColorScheme
+      : "theme";
+    setColorScheme(nextColorScheme);
+    setSavedColorScheme(nextColorScheme);
     setLoading(false);
   };
 
   useEffect(() => {
     void loadAnnouncements();
   }, []);
+
+  const handleSaveColorScheme = async () => {
+    if (!user?.sitatanEdgeSessionToken) {
+      toast.error("Sesi Administrator tidak tersedia. Silakan keluar lalu masuk kembali.");
+      return;
+    }
+
+    setSavingColorScheme(true);
+    try {
+      const { data, error } = await supabase.functions.invoke<AnnouncementResponse>(
+        "dashboard-announcements",
+        {
+          body: {
+            action: "save_settings",
+            sessionToken: user.sitatanEdgeSessionToken,
+            settings: { color_scheme: colorScheme },
+          },
+        },
+      );
+
+      if (error) {
+        toast.error("Warna running text gagal disimpan.", { description: error.message });
+        return;
+      }
+      if (data?.error || !data?.settings) {
+        toast.error("Warna running text gagal disimpan.", {
+          description: data?.error ?? "Respons penyimpanan tidak valid.",
+        });
+        return;
+      }
+
+      const savedScheme = isAnnouncementColorScheme(data.settings.color_scheme)
+        ? data.settings.color_scheme
+        : null;
+      if (!savedScheme) {
+        toast.error("Warna running text gagal disimpan.", {
+          description: "Respons penyimpanan berisi pilihan warna yang tidak valid.",
+        });
+        return;
+      }
+
+      setColorScheme(savedScheme);
+      setSavedColorScheme(savedScheme);
+      window.dispatchEvent(new CustomEvent("dashboard-announcement-settings-changed", {
+        detail: { color_scheme: savedScheme },
+      }));
+      toast.success("Warna running text diperbarui.");
+    } catch (error) {
+      toast.error("Warna running text gagal disimpan.", {
+        description: error instanceof Error ? error.message : "Coba lagi.",
+      });
+    } finally {
+      setSavingColorScheme(false);
+    }
+  };
 
   const resetDraft = () => {
     setDraft({
@@ -106,6 +206,29 @@ export default function DashboardAnnouncements() {
   const handleSave = async () => {
     if (!draft.message.trim()) {
       toast.error("Tuliskan isi pengumuman terlebih dahulu.");
+      return;
+    }
+    if (
+      draft.activation_mode === "monthly_day"
+      && (
+        draft.activation_day_of_month === null
+        || !Number.isInteger(draft.activation_day_of_month)
+        || draft.activation_day_of_month < 1
+        || draft.activation_day_of_month > 31
+      )
+    ) {
+      toast.error("Pilih tanggal bulanan antara 1 dan 31.");
+      return;
+    }
+    if (
+      draft.activation_mode === "date_range"
+      && (
+        !draft.activation_start_date
+        || !draft.activation_end_date
+        || draft.activation_start_date > draft.activation_end_date
+      )
+    ) {
+      toast.error("Pilih rentang tanggal yang valid.");
       return;
     }
     if (!user?.sitatanEdgeSessionToken) {
@@ -181,6 +304,7 @@ export default function DashboardAnnouncements() {
     announcement: DashboardAnnouncement,
     isActive: boolean,
   ) => {
+    if (announcement.activation_mode !== "manual") return;
     if (isActive === announcement.is_active) return;
     if (!user?.sitatanEdgeSessionToken) {
       toast.error("Sesi Administrator tidak tersedia. Silakan keluar lalu masuk kembali.");
@@ -201,6 +325,10 @@ export default function DashboardAnnouncements() {
               icon_key: announcement.icon_key,
               is_active: isActive,
               sort_order: announcement.sort_order,
+              activation_mode: announcement.activation_mode,
+              activation_day_of_month: announcement.activation_day_of_month,
+              activation_start_date: announcement.activation_start_date,
+              activation_end_date: announcement.activation_end_date,
             },
           },
         },
@@ -259,6 +387,10 @@ export default function DashboardAnnouncements() {
               icon_key: announcement.icon_key,
               is_active: announcement.is_active,
               sort_order: sortOrder,
+              activation_mode: announcement.activation_mode,
+              activation_day_of_month: announcement.activation_day_of_month,
+              activation_start_date: announcement.activation_start_date,
+              activation_end_date: announcement.activation_end_date,
             },
           },
         })
@@ -290,32 +422,38 @@ export default function DashboardAnnouncements() {
       icon_key: announcement.icon_key,
       is_active: announcement.is_active,
       sort_order: announcement.sort_order,
+      activation_mode: announcement.activation_mode,
+      activation_day_of_month: announcement.activation_day_of_month,
+      activation_start_date: announcement.activation_start_date,
+      activation_end_date: announcement.activation_end_date,
     });
   };
 
-  const previewAnnouncements = useMemo(
-    () => {
-      const activeAnnouncements = sortedAnnouncements.filter(
-        (announcement) => announcement.is_active,
-      );
-      if (!draft.message.trim()) return activeAnnouncements;
+  const previewAnnouncements = useMemo(() => {
+    const activeAnnouncements = sortedAnnouncements.filter((announcement) =>
+      isAnnouncementActiveOnDate(announcement, dateKey)
+    );
+    if (!draft.message.trim()) return activeAnnouncements;
 
-      const previewDraft: DashboardAnnouncement = {
-        id: draft.id ?? "preview-draft",
-        message: draft.message,
-        icon_key: draft.icon_key,
-        is_active: true,
-        sort_order: draft.id ? draft.sort_order : sortedAnnouncements.length,
-      };
+    const previewDraft: DashboardAnnouncement = {
+      id: draft.id ?? "preview-draft",
+      message: draft.message,
+      icon_key: draft.icon_key,
+      is_active: true,
+      sort_order: draft.id ? draft.sort_order : sortedAnnouncements.length,
+      activation_mode: draft.activation_mode,
+      activation_day_of_month: draft.activation_day_of_month,
+      activation_start_date: draft.activation_start_date,
+      activation_end_date: draft.activation_end_date,
+    };
 
-      return draft.id
-        ? activeAnnouncements.map((announcement) =>
-          announcement.id === draft.id ? previewDraft : announcement
-        )
-        : [...activeAnnouncements, previewDraft];
-    },
-    [draft, sortedAnnouncements],
-  );
+    return draft.id
+      ? [
+        ...activeAnnouncements.filter((announcement) => announcement.id !== draft.id),
+        previewDraft,
+      ]
+      : [...activeAnnouncements, previewDraft];
+  }, [dateKey, draft, sortedAnnouncements]);
 
   return (
     <div className="min-w-0 max-w-full overflow-x-hidden space-y-6">
@@ -330,16 +468,51 @@ export default function DashboardAnnouncements() {
         <div className="w-full max-w-full overflow-hidden">
           <AnnouncementTicker
             announcements={previewAnnouncements}
+            colorScheme={colorScheme}
           />
         </div>
       )}
 
       <Card>
         <CardHeader>
-          <CardTitle>{draft.id ? "Edit Pengumuman" : "Tambah Pengumuman"}</CardTitle>
+          <CardTitle>Warna Running Text</CardTitle>
           <CardDescription>
-            Isi maksimal 500 karakter. Pengumuman baru aktif secara default; statusnya dapat diubah dari daftar.
+            Pilih warna running text Beranda. Di halaman lain, running text khusus peringatan selalu merah.
           </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-end">
+          <div className="w-full space-y-2 sm:max-w-sm">
+            <Label htmlFor="announcement-color-scheme">Warna latar</Label>
+            <Select
+              value={colorScheme}
+              onValueChange={(value) => {
+                if (isAnnouncementColorScheme(value)) setColorScheme(value);
+              }}
+            >
+              <SelectTrigger id="announcement-color-scheme">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="theme">Sesuai Tema</SelectItem>
+                <SelectItem value="yellow">Kuning</SelectItem>
+                <SelectItem value="red">Merah</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <Button
+            type="button"
+            onClick={() => void handleSaveColorScheme()}
+            disabled={savingColorScheme || loading || colorScheme === savedColorScheme}
+          >
+            {savingColorScheme ? "Menyimpan..." : "Simpan Warna"}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{draft.id ? "Edit Pengumuman" : "Tambah Pengumuman"}</CardTitle>
+          <CardDescription>Isi maksimal 500 karakter dan tentukan kapan pengumuman ditampilkan.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
@@ -383,6 +556,84 @@ export default function DashboardAnnouncements() {
               </Select>
           </div>
 
+          <div className="space-y-2">
+            <Label htmlFor="announcement-activation-mode">Aktivasi pengumuman</Label>
+            <Select
+              value={draft.activation_mode}
+              onValueChange={(value) => {
+                if (isAnnouncementActivationMode(value)) {
+                  setDraft((current) => ({ ...current, activation_mode: value }));
+                }
+              }}
+            >
+              <SelectTrigger id="announcement-activation-mode">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="manual">Manual oleh admin</SelectItem>
+                <SelectItem value="monthly_day">Otomatis setiap tanggal dalam bulan</SelectItem>
+                <SelectItem value="date_range">Otomatis selama rentang tanggal</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              Jadwal mengikuti waktu WIB. Rentang tanggal berlaku termasuk tanggal mulai dan selesai.
+            </p>
+          </div>
+
+          {draft.activation_mode === "monthly_day" && (
+            <div className="space-y-2 sm:max-w-xs">
+              <Label htmlFor="announcement-activation-day">Tanggal setiap bulan</Label>
+              <Input
+                id="announcement-activation-day"
+                type="number"
+                min={1}
+                max={31}
+                step={1}
+                value={draft.activation_day_of_month ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setDraft((current) => ({
+                    ...current,
+                    activation_day_of_month: value === "" ? null : Number(value),
+                  }));
+                }}
+                placeholder="Contoh: 16"
+              />
+              <p className="text-xs text-muted-foreground">
+                Tampil satu hari setiap bulan pada tanggal ini, lalu otomatis nonaktif sampai bulan berikutnya.
+              </p>
+            </div>
+          )}
+
+          {draft.activation_mode === "date_range" && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="announcement-activation-start">Tanggal mulai</Label>
+                <Input
+                  id="announcement-activation-start"
+                  type="date"
+                  value={draft.activation_start_date ?? ""}
+                  onChange={(event) => setDraft((current) => ({
+                    ...current,
+                    activation_start_date: event.target.value || null,
+                  }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="announcement-activation-end">Tanggal selesai</Label>
+                <Input
+                  id="announcement-activation-end"
+                  type="date"
+                  value={draft.activation_end_date ?? ""}
+                  onChange={(event) => setDraft((current) => ({
+                    ...current,
+                    activation_end_date: event.target.value || null,
+                  }))}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={() => void handleSave()} disabled={saving}>
               {saving ? "Menyimpan..." : draft.id ? "Simpan Perubahan" : "Tambah Pengumuman"}
@@ -410,7 +661,7 @@ export default function DashboardAnnouncements() {
           <div>
             <CardTitle>Daftar Pengumuman</CardTitle>
             <CardDescription>
-              Atur pengumuman mana yang tampil di dashboard dengan sakelar pada setiap baris.
+              Atur aktivasi manual atau otomatis; status jadwal diperbarui mengikuti tanggal WIB saat ini.
             </CardDescription>
           </div>
           <div className="flex gap-2">
@@ -431,7 +682,9 @@ export default function DashboardAnnouncements() {
             <p className="text-sm text-muted-foreground">Belum ada pengumuman.</p>
           ) : (
             <div className="space-y-3">
-              {sortedAnnouncements.map((announcement, index) => (
+              {sortedAnnouncements.map((announcement, index) => {
+                const isActive = isAnnouncementActiveOnDate(announcement, dateKey);
+                return (
                 <div
                   key={announcement.id}
                   className="flex items-start justify-between gap-3 rounded-lg border p-3"
@@ -440,18 +693,21 @@ export default function DashboardAnnouncements() {
                     <AnnouncementIcon iconKey={announcement.icon_key} className="mt-1" />
                     <div className="min-w-0">
                       <p className="text-sm">{announcement.message}</p>
-                      <div className="mt-2 flex items-center gap-2">
-                        <Badge variant={announcement.is_active ? "default" : "secondary"}>
-                          {announcement.is_active ? "Aktif" : "Nonaktif"}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Badge variant={isActive ? "default" : "secondary"}>
+                          {isActive ? "Aktif" : "Nonaktif"}
                         </Badge>
-                        <Switch
-                          checked={announcement.is_active}
-                          aria-label={`${announcement.is_active ? "Nonaktifkan" : "Aktifkan"}: ${announcement.message.slice(0, 80)}`}
-                          disabled={saving || reordering || updatingAnnouncementId !== null}
-                          onCheckedChange={(checked) => {
-                            void handleToggleActive(announcement, checked);
-                          }}
-                        />
+                        <Badge variant="outline">{getActivationDescription(announcement)}</Badge>
+                        {announcement.activation_mode === "manual" && (
+                          <Switch
+                            checked={announcement.is_active}
+                            aria-label={`${announcement.is_active ? "Nonaktifkan" : "Aktifkan"}: ${announcement.message.slice(0, 80)}`}
+                            disabled={saving || reordering || updatingAnnouncementId !== null}
+                            onCheckedChange={(checked) => {
+                              void handleToggleActive(announcement, checked);
+                            }}
+                          />
+                        )}
                         <span className="text-xs text-muted-foreground">
                           Urutan {announcement.sort_order}
                         </span>
@@ -499,7 +755,8 @@ export default function DashboardAnnouncements() {
                     </Button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>

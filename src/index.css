@@ -87,8 +87,59 @@
   .announcement-marquee-viewport:hover .announcement-marquee-track {
     animation-play-state: paused;
   }
-  .announcement-ticker-surface {
+  .announcement-ticker-surface.announcement-ticker-theme {
     background-color: color-mix(in srgb, hsl(var(--primary)) 55%, black);
+    border-color: rgb(255 255 255 / 20%);
+    color: white;
+  }
+  .announcement-ticker-surface.announcement-ticker-yellow {
+    background-color: hsl(48 96% 53%);
+    border-color: hsl(45 80% 37% / 70%);
+    color: hsl(222 47% 11%);
+  }
+  .announcement-ticker-surface.announcement-ticker-red {
+    background-color: hsl(0 72% 39%);
+    border-color: hsl(0 85% 80% / 45%);
+    color: white;
+  }
+  .announcement-ticker-message {
+    color: inherit;
+  }
+  .announcement-ticker-badge {
+    border-color: hsl(300 100% 85% / 50%);
+    background-color: hsl(300 100% 85% / 10%);
+    color: hsl(300 100% 92%);
+  }
+  .announcement-ticker-link {
+    color: hsl(300 100% 88%);
+    text-decoration-color: hsl(300 100% 88% / 70%);
+  }
+  .announcement-ticker-separator {
+    color: rgb(255 255 255 / 40%);
+  }
+  .announcement-ticker-yellow .announcement-ticker-badge {
+    border-color: hsl(222 47% 11% / 35%);
+    background-color: hsl(222 47% 11% / 8%);
+    color: hsl(222 47% 11%);
+  }
+  .announcement-ticker-yellow .announcement-ticker-link {
+    color: hsl(222 75% 28%);
+    text-decoration-color: hsl(222 75% 28% / 70%);
+  }
+  .announcement-ticker-yellow .announcement-ticker-separator {
+    color: hsl(222 47% 11% / 45%);
+  }
+  .announcement-ticker-red .announcement-ticker-badge {
+    border-color: hsl(48 100% 78% / 65%);
+    background-color: hsl(48 100% 78% / 12%);
+    color: hsl(48 100% 78%);
+  }
+  .announcement-ticker-red .announcement-ticker-link {
+    color: hsl(48 100% 78%);
+    text-decoration-color: hsl(48 100% 78% / 75%);
+  }
+  .announcement-ticker-red .announcement-ticker-separator {
+    color: rgb(255 255 255 / 40%);
   }
   .dashboard-futuristic-card {
     position: relative;
