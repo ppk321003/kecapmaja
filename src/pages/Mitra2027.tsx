@@ -62,6 +62,7 @@ const INVITATION_COLUMNS = [
   "Batas Respon",
   "Waktu Keputusan",
 ] as const;
+const INVITATION_SORT_COLUMNS = ["No", ...INVITATION_COLUMNS] as const;
 
 const INVITATION_STATUS = {
   canceled: "DIBATALKAN SATKER",
@@ -90,7 +91,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   sindang: 10,
   palasah: 19,
   dawuan: 19,
-  bantarujeg: 19,
+  bantarujeg: 18,
   jatitujuh: 16,
   kadipaten: 20,
   lemahsugih: 25,
@@ -107,7 +108,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   sumberjaya: 22,
   cigasong: 14,
   malausma: 17,
-  talaga: 30,
+  talaga: 31,
   majalengka: 43,
   sukahaji: 20,
 };
@@ -191,6 +192,52 @@ type InvitationMonitorSortKey =
   | "rejected"
   | "pending"
   | "progress";
+type InvitationSortKey = typeof INVITATION_SORT_COLUMNS[number];
+
+const parseInvitationDateValue = (value: string): number | null => {
+  const localDate = value.trim().match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/,
+  );
+  if (localDate) {
+    const [, day, month, year, hour = "0", minute = "0", second = "0"] = localDate;
+    const timestamp = Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour),
+      Number(minute),
+      Number(second),
+    );
+    const date = new Date(timestamp);
+    if (
+      date.getUTCFullYear() === Number(year)
+      && date.getUTCMonth() === Number(month) - 1
+      && date.getUTCDate() === Number(day)
+    ) {
+      return timestamp;
+    }
+  }
+
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : null;
+};
+
+const compareInvitationValues = (left: string, right: string, column: InvitationSortKey): number => {
+  const leftValue = left.trim();
+  const rightValue = right.trim();
+  if (!leftValue || !rightValue) {
+    if (!leftValue && !rightValue) return 0;
+    return leftValue ? -1 : 1;
+  }
+
+  if (column === "Batas Respon" || column === "Waktu Keputusan") {
+    const leftDate = parseInvitationDateValue(leftValue);
+    const rightDate = parseInvitationDateValue(rightValue);
+    if (leftDate !== null && rightDate !== null) return leftDate - rightDate;
+  }
+
+  return leftValue.localeCompare(rightValue, "id", { numeric: true, sensitivity: "base" });
+};
 
 interface Mitra2027ReadResult {
   headers: string[];
@@ -323,6 +370,8 @@ export default function Mitra2027() {
   const [invitationStatusFilter, setInvitationStatusFilter] = useState("all");
   const [invitationPage, setInvitationPage] = useState(1);
   const [invitationPageSize, setInvitationPageSize] = useState(10);
+  const [invitationSortKey, setInvitationSortKey] = useState<InvitationSortKey | null>(null);
+  const [invitationSortDir, setInvitationSortDir] = useState<SortDir>("asc");
 
   const userRole = user?.role || "";
   const canEditAny = useMemo(() => {
@@ -849,6 +898,24 @@ export default function Mitra2027() {
       : <ArrowDown className="h-3 w-3 shrink-0 text-slate-700" />;
   };
 
+  const toggleInvitationSort = (key: InvitationSortKey) => {
+    if (invitationSortKey === key) {
+      setInvitationSortDir((direction) => (direction === "asc" ? "desc" : "asc"));
+    } else {
+      setInvitationSortKey(key);
+      setInvitationSortDir("asc");
+    }
+  };
+
+  const renderInvitationSortIcon = (key: InvitationSortKey) => {
+    if (invitationSortKey !== key) {
+      return <ArrowUpDown className="h-3 w-3 shrink-0 text-slate-400" />;
+    }
+    return invitationSortDir === "asc"
+      ? <ArrowUp className="h-3 w-3 shrink-0 text-slate-700" />
+      : <ArrowDown className="h-3 w-3 shrink-0 text-slate-700" />;
+  };
+
   const filteredInvitations = useMemo(() => {
     if (!invitations) return [];
     const query = invitationSearch.trim().toLocaleLowerCase("id");
@@ -878,6 +945,22 @@ export default function Mitra2027() {
     invitationStatusIndex,
   ]);
 
+  const sortedInvitations = useMemo(() => {
+    if (!invitationSortKey || !invitations) return filteredInvitations;
+    const columnIndex = invitations.headers.indexOf(invitationSortKey);
+    const direction = invitationSortDir === "asc" ? 1 : -1;
+    return [...filteredInvitations].sort((left, right) => {
+      const comparison = compareInvitationValues(
+        columnIndex >= 0 ? left.values[columnIndex] || "" : "",
+        columnIndex >= 0 ? right.values[columnIndex] || "" : "",
+        invitationSortKey,
+      );
+      return comparison === 0
+        ? left.rowNumber - right.rowNumber
+        : direction * comparison;
+    });
+  }, [filteredInvitations, invitations, invitationSortDir, invitationSortKey]);
+
   const invitationTotalPages = Math.max(1, Math.ceil(filteredInvitations.length / invitationPageSize));
   const safeInvitationPage = Math.min(invitationPage, invitationTotalPages);
   const invitationPageStart = filteredInvitations.length === 0
@@ -885,16 +968,23 @@ export default function Mitra2027() {
     : (safeInvitationPage - 1) * invitationPageSize + 1;
   const invitationPageEnd = Math.min(filteredInvitations.length, safeInvitationPage * invitationPageSize);
   const pagedInvitations = useMemo(
-    () => filteredInvitations.slice(
+    () => sortedInvitations.slice(
       (safeInvitationPage - 1) * invitationPageSize,
       safeInvitationPage * invitationPageSize,
     ),
-    [filteredInvitations, safeInvitationPage, invitationPageSize],
+    [sortedInvitations, safeInvitationPage, invitationPageSize],
   );
 
   useEffect(() => {
     setInvitationPage(1);
-  }, [invitationSearch, invitationKecamatanFilter, invitationStatusFilter, invitationPageSize]);
+  }, [
+    invitationSearch,
+    invitationKecamatanFilter,
+    invitationStatusFilter,
+    invitationPageSize,
+    invitationSortKey,
+    invitationSortDir,
+  ]);
 
   useEffect(() => {
     if (invitationPage !== safeInvitationPage) setInvitationPage(safeInvitationPage);
@@ -1518,10 +1608,26 @@ export default function Mitra2027() {
                     <Table>
                       <TableHeader>
                         <TableRow className="border-b border-slate-200 bg-slate-100 hover:bg-slate-100">
-                          <TableHead className="whitespace-nowrap px-4 py-3 text-center font-semibold text-slate-700">No</TableHead>
-                          {INVITATION_COLUMNS.map((column) => (
-                            <TableHead key={column} className="whitespace-nowrap px-4 py-3 font-semibold text-slate-700">
-                              {column}
+                          {INVITATION_SORT_COLUMNS.map((column) => (
+                            <TableHead
+                              key={column}
+                              className={`whitespace-nowrap px-4 py-3 font-semibold text-slate-700 ${
+                                column === "No" ? "text-center" : ""
+                              }`}
+                              aria-sort={invitationSortKey === column
+                                ? invitationSortDir === "asc" ? "ascending" : "descending"
+                                : "none"}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => toggleInvitationSort(column)}
+                                className={`inline-flex items-center gap-1.5 hover:text-slate-900 ${
+                                  column === "No" ? "justify-center" : ""
+                                }`}
+                              >
+                                {column}
+                                {renderInvitationSortIcon(column)}
+                              </button>
                             </TableHead>
                           ))}
                         </TableRow>
