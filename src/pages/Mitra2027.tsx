@@ -93,7 +93,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   bantarujeg: 19,
   jatitujuh: 16,
   kadipaten: 20,
-  lemahsugih: 24,
+  lemahsugih: 25,
   maja: 25,
   ligung: 28,
   panyingkiran: 18,
@@ -108,13 +108,14 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   cigasong: 14,
   malausma: 17,
   talaga: 30,
-  majalengka: 44,
+  majalengka: 43,
   sukahaji: 20,
 };
 
 const IDEAL_LIMIT_BY_KECAMATAN: Record<string, number> = {
   jatitujuh: 17,
   cigasong: 16,
+  lemahsugih: 27,
 };
 
 const getIdealTarget = (kecamatan: string): number =>
