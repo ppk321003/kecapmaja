@@ -6,10 +6,14 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useMasterOrganikProfile } from '@/hooks/use-master-organik-profile';
+import { KajaStatsChart } from '@/components/KajaStatsChart';
+import { isKajaStatsChartPayload } from '@/components/KajaStatsChartTypes';
+import type { KajaStatsChartPayload } from '@/components/KajaStatsChartTypes';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
+  chart?: KajaStatsChartPayload;
   isWelcome?: boolean;
 }
 
@@ -54,6 +58,7 @@ function isPersistedMessage(value: unknown): value is Message {
     && (value.role === 'user' || value.role === 'assistant')
     && 'content' in value
     && typeof value.content === 'string'
+    && (!('chart' in value) || isKajaStatsChartPayload(value.chart))
     && (!('isWelcome' in value) || typeof value.isWelcome === 'boolean');
 }
 
@@ -457,17 +462,30 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
         return;
       }
 
-      const { data, error } = await supabase.functions.invoke<{ answer?: string; error?: string }>('ai-chat', {
+      const { data, error } = await supabase.functions.invoke<{
+        answer?: string;
+        error?: string;
+        chart?: unknown;
+      }>('ai-chat', {
         body: {
           message,
-          history: messages.filter((item) => !item.isWelcome),
+          history: messages
+            .filter((item) => !item.isWelcome)
+            .map(({ role, content }) => ({ role, content })),
         },
       });
       if (error) throw new Error(await getChatErrorMessage(error));
       if (!data || typeof data.answer !== 'string') {
         throw new Error(typeof data?.error === 'string' ? data.error : 'Chatbot belum dapat dijalankan.');
       }
-      setMessages((current) => [...current, { role: 'assistant', content: data.answer }]);
+      if (data.chart !== undefined && data.chart !== null && !isKajaStatsChartPayload(data.chart)) {
+        throw new Error('Data grafik dari Kaja tidak valid.');
+      }
+      setMessages((current) => [...current, {
+        role: 'assistant',
+        content: data.answer,
+        ...(isKajaStatsChartPayload(data.chart) ? { chart: data.chart } : {}),
+      }]);
       queueChatActivity(message, data.answer);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '';
@@ -623,13 +641,18 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
         {messages.map((message, index) => (
           <div key={`${message.role}-${index}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 ${message.role === 'user' ? 'text-sm bg-primary text-primary-foreground' : index === 0 ? 'text-xs border bg-muted/40' : 'text-sm border bg-muted/40'}`}>
+            <div className={`${message.chart ? 'w-[96%]' : 'max-w-[88%]'} whitespace-pre-wrap rounded-2xl px-3 py-2 ${message.role === 'user' ? 'text-sm bg-primary text-primary-foreground' : index === 0 ? 'text-xs border bg-muted/40' : 'text-sm border bg-muted/40'}`}>
             {message.isWelcome ? (
               <span className="inline-flex items-center gap-1">
                 Halo{displayName ? ` ${displayName},` : ''} Punya pertanyaan atau butuh bantuan? Kaja siap membantu melalui chat ini.
                 <Smile className="h-4 w-4 shrink-0" aria-hidden="true" />
               </span>
-            ) : message.role === 'assistant' ? renderAssistantContent(message.content) : message.content}
+            ) : message.role === 'assistant' ? (
+              <>
+                {renderAssistantContent(message.content)}
+                {message.chart && <KajaStatsChart chart={message.chart} />}
+              </>
+            ) : message.content}
             </div>
           </div>
         ))}

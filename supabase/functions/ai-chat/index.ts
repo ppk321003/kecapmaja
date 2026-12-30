@@ -2,9 +2,14 @@ import { getAccessToken, readGoogleSheetValues } from '../_shared/portalGoogleSh
 import {
   formatRegionalStatsSheet,
   getRegionalStatsReadRange,
+  getMostRelevantRegionalStatsSheets,
   getRelevantRegionalStatsSheets,
   REGIONAL_STATS_SPREADSHEET_ID,
 } from './regionalStats.ts';
+import {
+  buildRegionalStatsChart,
+  isRegionalStatsChartRequest,
+} from './regionalStatsChart.ts';
 
 declare const Deno: {
   env: {
@@ -928,23 +933,7 @@ async function loadRegionalStatisticsKnowledge(
 
   const sections = await Promise.all(sheets.map(async (sheet) => {
     try {
-      const range = getRegionalStatsReadRange(sheet);
-      let rows: string[][];
-      try {
-        rows = await readPublicSheetValues(
-          sheet.title,
-          REGIONAL_STATS_SPREADSHEET_ID,
-          range,
-          true,
-        );
-      } catch (error) {
-        if (!accessToken) throw error;
-        rows = await readGoogleSheetValues(
-          REGIONAL_STATS_SPREADSHEET_ID,
-          `${sheet.title}!${range}`,
-          accessToken,
-        );
-      }
+      const rows = await readRegionalStatisticsSheet(accessToken, sheet);
       return formatRegionalStatsSheet(sheet, rows);
     } catch (error) {
       console.warn(`[ai-chat] Tab statistik ${sheet.title} tidak dapat dibaca:`, error);
@@ -959,6 +948,52 @@ async function loadRegionalStatisticsKnowledge(
     MAX_LOADED_KNOWLEDGE_CHAR_LIMIT,
     true,
   );
+}
+
+async function readRegionalStatisticsSheet(
+  accessToken: string | null,
+  sheet: ReturnType<typeof getRelevantRegionalStatsSheets>[number],
+): Promise<string[][]> {
+  const range = getRegionalStatsReadRange(sheet);
+  try {
+    return await readPublicSheetValues(
+      sheet.title,
+      REGIONAL_STATS_SPREADSHEET_ID,
+      range,
+      true,
+    );
+  } catch (error) {
+    if (!accessToken) throw error;
+    return await readGoogleSheetValues(
+      REGIONAL_STATS_SPREADSHEET_ID,
+      `${sheet.title}!${range}`,
+      accessToken,
+    );
+  }
+}
+
+async function loadRegionalStatisticsChart(
+  accessToken: string | null,
+  query: string,
+): Promise<ReturnType<typeof buildRegionalStatsChart>> {
+  const sheets = getMostRelevantRegionalStatsSheets(query)
+    .filter((sheet) => sheet.dynamicYearColumns);
+  if (!sheets.length) {
+    return {
+      answer: 'Untuk membuat grafik statistik, sebutkan satu indikator BPS dan wilayahnya. Contoh: “Buat grafik tren IPM Kabupaten Bogor 2020-2026.”',
+      chart: null,
+    };
+  }
+  if (sheets.length > 1) {
+    return {
+      answer: `Indikator masih ambigu (${sheets.map((sheet) => sheet.title).join(', ')}). Sebutkan satu indikator yang ingin digrafikkan.`,
+      chart: null,
+    };
+  }
+
+  const [sheet] = sheets;
+  const rows = await readRegionalStatisticsSheet(accessToken, sheet);
+  return buildRegionalStatsChart(sheet, rows, query);
 }
 
 async function readPublicSheetValues(
@@ -1068,6 +1103,9 @@ Deno.serve(async (request: Request) => {
       accessToken = await getAccessToken();
     } catch (error) {
       console.warn('Google service account fallback tidak tersedia:', error);
+    }
+    if (isRegionalStatsChartRequest(message)) {
+      return jsonResponse(await loadRegionalStatisticsChart(accessToken, message));
     }
     const knowledge = await loadKnowledge(accessToken, message);
     if (knowledge === null) {

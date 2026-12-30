@@ -1,6 +1,7 @@
 export interface RegionalStatsSheetSpec {
   title: string;
   indicator: string;
+  englishName: string;
   range: string;
   headerRows: number;
   labelColumns: number[];
@@ -17,12 +18,13 @@ export const REGIONAL_STATS_SHEETS: RegionalStatsSheetSpec[] = [
   {
     title: 'IPM',
     indicator: 'Indeks Pembangunan Manusia (IPM)',
+    englishName: 'Human Development Index (HDI)',
     range: 'A4:Y32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['ipm', 'pembangunan manusia'],
+    keywords: ['ipm', 'pembangunan manusia', 'hdi', 'human development index'],
     columnGroups: [
       { start: 2, end: 16, label: 'IPM data menurut Sensus Penduduk 2010' },
       { start: 18, label: 'IPM data menurut Sensus Penduduk 2020 Long Form' },
@@ -31,12 +33,13 @@ export const REGIONAL_STATS_SHEETS: RegionalStatsSheetSpec[] = [
   {
     title: 'UHH',
     indicator: 'Usia Harapan Hidup (UHH)',
+    englishName: 'Life Expectancy at Birth',
     range: 'A4:Y32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['uhh', 'usia harapan hidup', 'angka harapan hidup'],
+    keywords: ['uhh', 'usia harapan hidup', 'angka harapan hidup', 'life expectancy', 'life expectancy at birth'],
     columnGroups: [
       { start: 2, end: 16, label: 'UHH data menurut Sensus Penduduk 2010' },
       { start: 18, label: 'UHH data menurut Sensus Penduduk 2020 Long Form' },
@@ -45,42 +48,46 @@ export const REGIONAL_STATS_SHEETS: RegionalStatsSheetSpec[] = [
   {
     title: 'EYS',
     indicator: 'Harapan Lama Sekolah (HLS)',
+    englishName: 'Expected Years of Schooling (EYS)',
     range: 'A4:S32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['hls', 'harapan lama sekolah', 'pendidikan'],
+    keywords: ['eys', 'hls', 'harapan lama sekolah', 'expected years of schooling', 'pendidikan'],
   },
   {
     title: 'MYS',
     indicator: 'Rata-rata Lama Sekolah (RLS)',
+    englishName: 'Mean Years of Schooling (MYS)',
     range: 'A4:S32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['rls', 'rata-rata lama sekolah', 'pendidikan'],
+    keywords: ['rls', 'rata-rata lama sekolah', 'mys', 'mean years of schooling', 'pendidikan'],
   },
   {
     title: 'PPP',
     indicator: 'Pengeluaran per Kapita Disesuaikan (PPP), dalam ribu rupiah',
+    englishName: 'Adjusted Per Capita Expenditure (purchasing-power-parity adjusted)',
     range: 'A4:S32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['ppp', 'pengeluaran per kapita', 'daya beli'],
+    keywords: ['ppp', 'pengeluaran per kapita', 'daya beli', 'adjusted per capita expenditure', 'adjusted expenditure per capita', 'purchasing power parity'],
   },
   {
     title: 'IPG',
     indicator: 'Indeks Pembangunan Gender (IPG)',
+    englishName: 'Gender Development Index (GDI)',
     range: 'A4:W32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['ipg', 'pembangunan gender', 'gender'],
+    keywords: ['ipg', 'pembangunan gender', 'gender', 'gdi', 'gender development index'],
     columnGroups: [
       { start: 2, end: 16, label: 'IPG data menurut seri utama' },
       { start: 17, label: 'IPG data menurut SP2020-LF' },
@@ -89,82 +96,90 @@ export const REGIONAL_STATS_SHEETS: RegionalStatsSheetSpec[] = [
   {
     title: 'IDG',
     indicator: 'Indeks Pemberdayaan Gender (IDG)',
+    englishName: 'Gender Empowerment Index (GEI)',
     range: 'A4:P32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['idg', 'pemberdayaan gender', 'gender'],
+    keywords: ['idg', 'pemberdayaan gender', 'gender', 'gei', 'gender empowerment index'],
   },
   {
     title: 'IKG',
     indicator: 'Indeks Ketimpangan Gender (IKG)',
+    englishName: 'Gender Inequality Index (GII)',
     range: 'A4:I32',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['ikg', 'ketimpangan gender', 'gender'],
+    keywords: ['ikg', 'ketimpangan gender', 'gender', 'gii', 'gender inequality index'],
   },
   {
     title: 'PDDK-MISKIN',
     indicator: 'Jumlah Penduduk Miskin, dalam ribu jiwa',
+    englishName: 'Number of People in Poverty',
     range: 'A3:Z32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['jumlah penduduk miskin', 'penduduk miskin', 'kemiskinan', 'miskin'],
+    keywords: ['jumlah penduduk miskin', 'penduduk miskin', 'kemiskinan', 'miskin', 'number of poor people', 'poor population'],
   },
   {
     title: 'PERSEN_MISKIN(P0)',
     indicator: 'Persentase Penduduk Miskin (P0), dalam persen',
+    englishName: 'Poverty Headcount Index (P0)',
     range: 'A3:Z32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['persentase penduduk miskin', 'p0', 'kemiskinan', 'miskin'],
+    keywords: ['persentase penduduk miskin', 'p0', 'kemiskinan', 'miskin', 'poverty headcount index', 'poverty headcount ratio'],
   },
   {
     title: 'KEDALAMAN_MISKIN(P1)',
     indicator: 'Indeks Kedalaman Kemiskinan (P1)',
+    englishName: 'Poverty Gap Index (P1)',
     range: 'A3:W32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['p1', 'kedalaman kemiskinan', 'kemiskinan', 'miskin'],
+    keywords: ['p1', 'kedalaman kemiskinan', 'kemiskinan', 'miskin', 'poverty gap index'],
   },
   {
     title: 'KEPARAHAN_MISKIN (P2)',
     indicator: 'Indeks Keparahan Kemiskinan (P2)',
+    englishName: 'Poverty Severity Index (P2)',
     range: 'A3:W32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['p2', 'keparahan kemiskinan', 'kemiskinan', 'miskin'],
+    keywords: ['p2', 'keparahan kemiskinan', 'kemiskinan', 'miskin', 'poverty severity index'],
   },
   {
     title: 'GK',
     indicator: 'Garis Kemiskinan, rupiah per kapita per bulan',
+    englishName: 'Poverty Line',
     range: 'A3:W32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['garis kemiskinan', 'kemiskinan', 'miskin'],
+    keywords: ['gk', 'garis kemiskinan', 'kemiskinan', 'miskin', 'poverty line'],
   },
   {
     title: 'KEMISKINAN EKSTRI',
     indicator: 'Jumlah Penduduk Miskin Ekstrem, dalam ribu jiwa',
+    englishName: 'Number of People in Extreme Poverty',
     range: 'A1:C33',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['kemiskinan ekstrem', 'miskin ekstrem', 'ekstrem'],
+    keywords: ['kemiskinan ekstrem', 'miskin ekstrem', 'ekstrem', 'number of people in extreme poverty', 'extreme poor population'],
     columnGroups: [
       { start: 1, end: 2, label: 'Jumlah Penduduk Miskin Ekstrem, ribu jiwa' },
     ],
@@ -172,12 +187,13 @@ export const REGIONAL_STATS_SHEETS: RegionalStatsSheetSpec[] = [
   {
     title: '%Ekstrem',
     indicator: 'Persentase Penduduk Miskin Ekstrem, dalam persen',
+    englishName: 'Extreme Poverty Rate',
     range: 'A1:C33',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['persentase penduduk miskin ekstrem', 'kemiskinan ekstrem', 'miskin ekstrem', 'ekstrem'],
+    keywords: ['persentase penduduk miskin ekstrem', 'kemiskinan ekstrem', 'miskin ekstrem', 'ekstrem', 'extreme poverty rate'],
     columnGroups: [
       { start: 1, end: 2, label: 'Persentase Penduduk Miskin Ekstrem, persen' },
     ],
@@ -185,142 +201,156 @@ export const REGIONAL_STATS_SHEETS: RegionalStatsSheetSpec[] = [
   {
     title: 'Gini Ratio',
     indicator: 'Gini Ratio',
+    englishName: 'Gini Coefficient',
     range: 'A3:U32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['gini', 'ketimpangan pendapatan'],
+    keywords: ['gini', 'ketimpangan pendapatan', 'gini coefficient', 'income inequality'],
   },
   {
     title: 'LPE',
     indicator: 'Laju Pertumbuhan Ekonomi (LPE), persen',
+    englishName: 'Economic Growth Rate',
     range: 'A3:P32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['lpe', 'laju pertumbuhan ekonomi', 'pertumbuhan ekonomi', 'ekonomi'],
+    keywords: ['lpe', 'laju pertumbuhan ekonomi', 'pertumbuhan ekonomi', 'ekonomi', 'economic growth rate'],
   },
   {
     title: 'TPT',
     indicator: 'Tingkat Pengangguran Terbuka (TPT), persen',
+    englishName: 'Open Unemployment Rate',
     range: 'A3:J31',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['tpt', 'pengangguran', 'tingkat pengangguran', 'tenaga kerja'],
+    keywords: ['tpt', 'pengangguran', 'tingkat pengangguran', 'tenaga kerja', 'open unemployment rate', 'unemployment rate'],
   },
   {
     title: 'TPAK',
     indicator: 'Tingkat Partisipasi Angkatan Kerja (TPAK), persen',
+    englishName: 'Labor Force Participation Rate (LFPR)',
     range: 'A3:J31',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['tpak', 'angkatan kerja', 'partisipasi angkatan kerja', 'tenaga kerja'],
+    keywords: ['tpak', 'angkatan kerja', 'partisipasi angkatan kerja', 'tenaga kerja', 'lfpr', 'labor force participation rate'],
   },
   {
     title: 'LAJU PDRB',
     indicator: 'Laju PDRB atas dasar harga konstan 2010, persen',
+    englishName: 'Gross Regional Domestic Product (GRDP) Growth at Constant 2010 Prices',
     range: 'A3:N31',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['pdrb', 'laju pdrb', 'pertumbuhan ekonomi', 'ekonomi'],
+    keywords: ['pdrb', 'laju pdrb', 'pertumbuhan ekonomi', 'ekonomi', 'grdp', 'gross regional domestic product', 'grdp growth', 'gross regional domestic product growth'],
   },
   {
     title: 'INFLASI',
     indicator: 'Inflasi Tahunan, persen',
+    englishName: 'Annual Inflation Rate',
     range: 'A2:O10',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['inflasi'],
+    keywords: ['inflasi', 'inflation', 'inflation rate'],
   },
   {
     title: 'APS',
     indicator: 'Angka Partisipasi Sekolah (APS), persen',
+    englishName: 'School Enrollment / Participation Rate',
     range: 'A3:BI32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['aps', 'angka partisipasi sekolah', 'partisipasi sekolah', 'pendidikan'],
+    keywords: ['aps', 'angka partisipasi sekolah', 'partisipasi sekolah', 'pendidikan', 'school enrollment rate', 'school participation rate', 'school attendance rate'],
     fillForwardHeaderRows: [0, 1],
   },
   {
     title: 'APK',
     indicator: 'Angka Partisipasi Kasar (APK), persen',
+    englishName: 'Gross Enrollment Ratio (GER)',
     range: 'A3:BI32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['apk', 'angka partisipasi kasar', 'pendidikan'],
+    keywords: ['apk', 'angka partisipasi kasar', 'pendidikan', 'ger', 'gross enrollment ratio'],
     fillForwardHeaderRows: [0, 1],
   },
   {
     title: 'APM',
     indicator: 'Angka Partisipasi Murni (APM), persen',
+    englishName: 'Net Enrollment Ratio (NER)',
     range: 'A3:BI32',
     dynamicYearColumns: true,
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['apm', 'angka partisipasi murni', 'pendidikan'],
+    keywords: ['apm', 'angka partisipasi murni', 'pendidikan', 'ner', 'net enrollment ratio'],
     fillForwardHeaderRows: [0, 1],
   },
   {
     title: 'TFR-AKB-AKI',
-    indicator: 'Indikator fertilitas dan kematian di Provinsi Jawa Barat',
+    indicator: 'Angka Kelahiran Total (TFR), Angka Kematian Bayi (AKB), dan Angka Kematian Ibu (AKI) di Provinsi Jawa Barat',
+    englishName: 'Total Fertility Rate (TFR), Infant Mortality Rate (IMR), and Maternal Mortality Ratio (MMR)',
     range: 'A5:N11',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0, 1],
     valueStartColumn: 2,
-    keywords: ['tfr', 'akb', 'aki', 'kelahiran', 'kematian bayi', 'kematian ibu', 'fertilitas'],
+    keywords: ['tfr', 'akb', 'aki', 'kelahiran', 'kematian bayi', 'kematian ibu', 'fertilitas', 'total fertility rate', 'imr', 'infant mortality rate', 'mmr', 'maternal mortality ratio'],
   },
   {
     title: 'INDEKS KEBAHAGIAAN',
     indicator: 'Indeks Kebahagiaan',
+    englishName: 'Happiness Index',
     range: 'A3:F40',
     headerRows: 1,
     labelColumns: [1],
     valueStartColumn: 2,
-    keywords: ['indeks kebahagiaan', 'kebahagiaan', 'bahagia'],
+    keywords: ['indeks kebahagiaan', 'kebahagiaan', 'bahagia', 'happiness index'],
   },
   {
     title: 'INDEKS PERILAKU ANTI KORUPSI (IPAK)',
     indicator: 'Indeks Perilaku Anti Korupsi (IPAK), tingkat nasional',
+    englishName: 'Anti-Corruption Behavior Index',
     range: 'A5:I10',
     dynamicYearColumns: true,
     headerRows: 1,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['ipak', 'anti korupsi', 'antikorupsi', 'korupsi'],
+    keywords: ['ipak', 'anti korupsi', 'antikorupsi', 'korupsi', 'anti-corruption behavior index', 'anti corruption behavior index'],
   },
   {
     title: 'AKB',
     indicator: 'Angka Kematian Bayi (AKB/IMR), hasil LF SP2020',
+    englishName: 'Infant Mortality Rate (IMR)',
     range: 'A3:B555',
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['akb', 'angka kematian bayi', 'kematian bayi', 'kesehatan'],
+    keywords: ['akb', 'angka kematian bayi', 'kematian bayi', 'kesehatan', 'imr', 'infant mortality rate'],
   },
   {
     title: 'TFR',
     indicator: 'Angka Kelahiran Total (TFR), hasil LF SP2020',
+    englishName: 'Total Fertility Rate (TFR)',
     range: 'B3:C555',
     headerRows: 2,
     labelColumns: [0],
     valueStartColumn: 1,
-    keywords: ['tfr', 'angka kelahiran total', 'kelahiran', 'fertilitas'],
+    keywords: ['tfr', 'angka kelahiran total', 'kelahiran', 'fertilitas', 'total fertility rate'],
   },
 ];
 
@@ -370,6 +400,30 @@ export function getRelevantRegionalStatsSheets(query: string): RegionalStatsShee
         : queryTokens.has(normalizedKeyword);
     })
   );
+}
+
+export function getMostRelevantRegionalStatsSheets(query: string): RegionalStatsSheetSpec[] {
+  const normalizedQuery = normalizeText(query);
+  const queryTokens = new Set(normalizedQuery.match(/[\p{L}\p{N}]+/gu) ?? []);
+  const matches = getRelevantRegionalStatsSheets(query)
+    .map((sheet) => {
+      const score = Math.max(0, ...sheet.keywords.map((keyword) => {
+        const normalizedKeyword = normalizeText(keyword);
+        const matchesKeyword = normalizedKeyword.includes(' ')
+          ? normalizedQuery.includes(normalizedKeyword)
+          : queryTokens.has(normalizedKeyword);
+        if (!matchesKeyword) return 0;
+        if (/^[a-z]{1,5}\d{0,2}$/i.test(normalizedKeyword)) return 100;
+        const wordCount = normalizedKeyword.split(' ').length;
+        return wordCount > 1 ? 20 + wordCount : 1;
+      }));
+      return { sheet, score };
+    })
+    .filter((match) => match.score > 0);
+  const bestScore = Math.max(0, ...matches.map((match) => match.score));
+  return matches
+    .filter((match) => match.score === bestScore)
+    .map((match) => match.sheet);
 }
 
 export function formatRegionalStatsSheet(
@@ -450,5 +504,6 @@ export function formatRegionalStatsSheet(
     }
   }
 
-  return formattedRows.join('\n');
+  if (!formattedRows.length) return '';
+  return `[Padanan istilah BPS] ${spec.englishName} = ${spec.indicator}\n${formattedRows.join('\n')}`;
 }
