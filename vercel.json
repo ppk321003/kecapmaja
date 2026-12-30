@@ -3,7 +3,7 @@
   "redirects": [
     {
       "source": "/",
-      "has": [{ "type": "host", "value": "kaja-chat.kecapmaja.app" }],
+      "has": [{ "type": "host", "value": "kaja-chat.vercel.app" }],
       "destination": "/kaja-chat/",
       "permanent": false
     }

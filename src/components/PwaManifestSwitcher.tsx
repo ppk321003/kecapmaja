@@ -7,7 +7,10 @@ export function PwaManifestSwitcher() {
   const { pathname } = useLocation();
 
   useEffect(() => {
-    const isKajaChat = pathname === '/kaja-chat' || pathname.startsWith('/kaja-chat/');
+    const isKajaChat =
+      window.location.hostname === 'kaja-chat.vercel.app' ||
+      pathname === '/kaja-chat' ||
+      pathname.startsWith('/kaja-chat/');
     const manifest = document.getElementById('app-manifest') as HTMLLinkElement | null;
     const touchIcon = document.getElementById('app-touch-icon') as HTMLLinkElement | null;
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
