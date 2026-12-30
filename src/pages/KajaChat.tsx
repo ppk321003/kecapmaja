@@ -7,7 +7,7 @@ export default function KajaChat() {
   if (pathname === '/kaja-chat') return <Navigate to="/kaja-chat/" replace />;
 
   return (
-    <main className="min-h-[100dvh] bg-background">
+    <main className="mx-auto h-[100dvh] w-full max-w-[430px] overflow-hidden bg-background shadow-xl">
       <HoloChatWidget standalone />
     </main>
   );
