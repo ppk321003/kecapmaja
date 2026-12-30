@@ -39,6 +39,7 @@ const KILO_CHAT_MODEL = 'upstage/solar-mini-4-5-free';
 const ANYAPI_CHAT_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 const NVIDIA_CHAT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 const COST_BOUND_KNOWLEDGE_CHAR_LIMIT = 8000;
+const MAX_LOADED_KNOWLEDGE_CHAR_LIMIT = 120000;
 const ENABLE_CLOUDFLARE_PROVIDER = true;
 const KNOWLEDGE_PREFIX = 'Basis pengetahuan Google Sheets:\n';
 
@@ -95,37 +96,47 @@ async function fairRotateProviders(providers: AiProvider[]): Promise<AiProvider[
 function selectKnowledgeExcerpt(
   knowledge: string,
   query: string,
-  includeUnmatchedLines: boolean,
+  maxCharacters = COST_BOUND_KNOWLEDGE_CHAR_LIMIT,
   includeBrandTerms = false,
 ): string {
   const stopWords = new Set([
-    'ada', 'apa', 'apakah', 'bagaimana', 'bisa', 'dan', 'dari', 'dengan', 'ini',
-    'itu', 'kaja', 'kecap', 'maja', 'mohon', 'saya', 'tolong', 'untuk', 'yang',
+    'ada', 'apa', 'apakah', 'bagaimana', 'bisa', 'dan', 'dari', 'dengan', 'di',
+    'ini', 'itu', 'kaja', 'ke', 'kecap', 'maja', 'mohon', 'saya', 'tolong',
+    'untuk', 'yang',
   ]);
+  const normalize = (value: string) => value
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase();
+  const tokenize = (value: string) => new Set(
+    normalize(value).match(/[\p{L}\p{N}]{2,}/gu) ?? [],
+  );
+  const brandTerms = new Set(['kaja', 'kecap', 'maja']);
   const keywords = [...new Set(
-    (query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+    [...tokenize(query)]
       .filter((word) => !stopWords.has(word) || (
-        includeBrandTerms && (word === 'kaja' || word === 'kecap' || word === 'maja')
+        includeBrandTerms && brandTerms.has(word)
       )),
   )].slice(0, 12);
-  const knowledgeLines = knowledge.split('\n').map((text, index) => ({
-    text,
-    index,
-    score: keywords.reduce(
-      (score, keyword) => score + (text.toLowerCase().includes(keyword) ? 1 : 0),
-      0,
-    ),
-  }));
+  const knowledgeLines = knowledge.split('\n').map((text, index) => {
+    const terms = tokenize(text);
+    return {
+      text,
+      index,
+      score: keywords.reduce(
+        (score, keyword) => score + (terms.has(keyword) ? 1 : 0),
+        0,
+      ),
+    };
+  });
   const relevantLines = knowledgeLines.filter((line) => line.score > 0);
-  const rankedLines = (relevantLines.length
-    ? relevantLines
-    : includeUnmatchedLines ? knowledgeLines : [])
+  const rankedLines = relevantLines
     .sort((left, right) => right.score - left.score || left.index - right.index);
   const selectedLines: typeof knowledgeLines = [];
   let selectedLength = 0;
   for (const line of rankedLines) {
     const lineLength = line.text.length + (selectedLines.length ? 1 : 0);
-    if (selectedLength + lineLength > COST_BOUND_KNOWLEDGE_CHAR_LIMIT) continue;
+    if (selectedLength + lineLength > maxCharacters) continue;
     selectedLines.push(line);
     selectedLength += lineLength;
   }
@@ -146,6 +157,7 @@ function prepareCostBoundMessages(messages: ChatMessage[]): ChatMessage[] {
   const selectedKnowledge = selectKnowledgeExcerpt(
     knowledge,
     latestUserMessage?.content ?? '',
+    COST_BOUND_KNOWLEDGE_CHAR_LIMIT,
     true,
   );
   const compactSystemMessages = systemMessages.map((message, index) =>
@@ -172,7 +184,7 @@ function preparePilotMessages(messages: ChatMessage[]): ChatMessage[] {
   const relevantKnowledge = selectKnowledgeExcerpt(
     knowledge,
     latestUserMessage.content,
-    false,
+    COST_BOUND_KNOWLEDGE_CHAR_LIMIT,
     true,
   );
 
@@ -182,7 +194,7 @@ function preparePilotMessages(messages: ChatMessage[]): ChatMessage[] {
       role: 'system',
       content: relevantKnowledge
         ? `${KNOWLEDGE_PREFIX}${relevantKnowledge}`
-        : 'Tidak ada baris basis pengetahuan yang cocok dengan pertanyaan ini. Jangan mengarang detail aplikasi.',
+        : 'Basis pengetahuan tidak memuat baris yang cocok untuk detail aplikasi. Jangan mengarang detail aplikasi; pertanyaan umum boleh dijawab berdasarkan pengetahuan umum yang mapan.',
     },
     { role: 'user', content: latestUserMessage.content },
   ];
@@ -835,7 +847,7 @@ async function readSheetTitles(accessToken: string): Promise<string[]> {
     .filter((title: unknown): title is string => typeof title === 'string');
 }
 
-async function loadKnowledge(accessToken: string | null): Promise<string> {
+async function loadKnowledge(accessToken: string | null, query: string): Promise<string | null> {
   let titles: string[] = [];
   try {
     titles = await readPublicSheetTitles();
@@ -876,7 +888,14 @@ async function loadKnowledge(accessToken: string | null): Promise<string> {
     }
   }
 
-  return sections.join('\n\n').slice(0, 120000);
+  const knowledge = sections.join('\n\n');
+  if (!knowledge) return null;
+  return selectKnowledgeExcerpt(
+    knowledge,
+    query,
+    MAX_LOADED_KNOWLEDGE_CHAR_LIMIT,
+    true,
+  );
 }
 
 async function readPublicSheetTitles(): Promise<string[]> {
@@ -991,8 +1010,8 @@ Deno.serve(async (request: Request) => {
     } catch (error) {
       console.warn('Google service account fallback tidak tersedia:', error);
     }
-    const knowledge = await loadKnowledge(accessToken);
-    if (!knowledge) {
+    const knowledge = await loadKnowledge(accessToken, message);
+    if (knowledge === null) {
       return jsonResponse({
         error: 'Basis pengetahuan belum dapat dimuat. Coba lagi nanti atau hubungi pengelola aplikasi.',
       }, 503);
@@ -1011,7 +1030,7 @@ Deno.serve(async (request: Request) => {
           + `Waktu server aktual di zona waktu Asia/Jakarta adalah ${currentDateTime}. Untuk pertanyaan tentang jam atau tanggal saat ini, gunakan nilai ini dan jangan menebak atau menyatakan bahwa Anda tidak memiliki akses waktu. `
           + 'Untuk pertanyaan penggunaan aplikasi, jawab berdasarkan baris basis pengetahuan yang relevan. '
           + 'Tulis ulang fakta tersebut dengan bahasa Indonesia yang alami dan tidak selalu mengikuti struktur atau kalimat template pada sheet. Jangan menyalin jawaban secara persis jika dapat diparafrasekan dengan lebih alami. '
-          + 'Pertahankan seluruh fakta penting, batas kepastian, istilah teknis, nomor, tanggal, nama, dan rute yang tersedia. Jangan menambah detail, asumsi, janji, atau kesimpulan yang tidak ada pada basis pengetahuan. '
+          + 'Untuk detail aplikasi Kecap Maja dan data khusus organisasi, wilayah, atau periode, gunakan hanya basis pengetahuan atau data sumber yang tersedia; jangan menambah atau mengarang fakta. Untuk pertanyaan pengetahuan umum yang tidak meminta data khusus tersebut, jawab dengan pengetahuan umum yang mapan dan jelaskan batas kepastiannya bila perlu. '
           + 'Sesuaikan pembuka, urutan kalimat, dan tingkat detail dengan pertanyaan pengguna. Hindari frasa pengulangan yang selalu sama untuk topik berbeda. '
           + 'Secara default, jawab singkat dan langsung. Berikan penjelasan panjang, daftar langkah, atau rincian hanya jika pengguna meminta jawaban lengkap/rinci/langkah demi langkah atau pertanyaan memang membutuhkan beberapa langkah. '
           + 'Jika pengguna menyapa dengan menyebut nama Kaja, jangan mengulang atau membalas "Halo Kaja". Balas dengan "Halo!" dan langsung lanjutkan atau tawarkan bantuan singkat. '
@@ -1024,16 +1043,14 @@ Deno.serve(async (request: Request) => {
           + 'Jangan meminta nama lengkap, alamat, nomor telepon, nomor identitas, akun, password, atau informasi sensitif lainnya. '
           + 'Jika curhat menyangkut rasa ingin melukai diri sendiri atau orang lain, bunuh diri, atau bahaya segera, jawab dengan tenang dan serius. Dorong pengguna untuk menjauh dari alat/bahaya, menghubungi orang tepercaya yang sedang dekat, serta menghubungi layanan darurat atau tenaga profesional setempat. '
           + 'Untuk situasi krisis, jangan menggantikan bantuan profesional, jangan memberi diagnosis, dan jangan menjanjikan rahasia. Jika memungkinkan, tanyakan apakah pengguna berada dalam bahaya segera dan apakah ada orang yang bisa menemani sekarang. '
-          + 'Curhat tidak harus dijawab dengan fakta aplikasi atau basis pengetahuan. Gunakan basis pengetahuan hanya jika pengguna memang bertanya tentang aplikasi atau informasi yang tercantum di sana. '
+          + 'Untuk curhat dan percakapan umum, gunakan basis pengetahuan hanya bila relevan. Untuk fakta umum, jawablah dengan pengetahuan umum yang mapan; untuk data aplikasi atau statistik khusus, gunakan sumber yang tersedia dan jangan menyatakan datanya tidak ada hanya karena tidak menemukan kutipan yang cocok. '
           + 'Jangan menebak langkah, izin, status, atau URL. Jika tersedia, sertakan rute dari kolom Menu/tautan terkait sebagai petunjuk navigasi. '
           + 'Jangan menjalankan kode, mengubah file, mengubah database, mengirim pesan, atau mengungkap secret. '
           + 'Gunakan bahasa Indonesia yang ringkas dan profesional.',
       },
       {
         role: 'system',
-        content: knowledge
-          ? `Basis pengetahuan Google Sheets:\n${knowledge}`
-          : 'Tidak ada data basis pengetahuan yang dapat dibaca.',
+        content: `${KNOWLEDGE_PREFIX}${knowledge}`,
       },
       ...history
         .filter((item) => item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string')
