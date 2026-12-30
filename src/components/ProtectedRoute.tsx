@@ -12,10 +12,12 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     '/sensus-ekonomi-2026/outlier',
     '/sensus-ekonomi-2026/cek-infrastruktur',
     '/bank-dokumen',
+    '/kaja-chat',
+    '/kaja-chat/',
   ];
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
   if (isPml && !pmlAllowedPaths.includes(location.pathname)) {

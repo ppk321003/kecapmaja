@@ -10,6 +10,7 @@ import { NotificationsProvider } from "./contexts/NotificationsContext";
 import { KuitansiProvider } from "./contexts/KuitansiContext";
 import { KuitansiStoreProvider } from "./contexts/KuitansiStoreContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import { PwaManifestSwitcher } from "./components/PwaManifestSwitcher";
 import { Layout } from "./components/Layout";
 import Login from "./pages/Login";
 import Home from "./pages/Home";
@@ -87,6 +88,7 @@ import KarierSaya from "./pages/KarierSaya";
 import BankDokumen from "./pages/BankDokumen";
 import AiMonitoring from "./pages/AiMonitoring";
 import DashboardAnnouncements from "./pages/DashboardAnnouncements";
+import KajaChat from "./pages/KajaChat";
 import { isPpkOrAdministrator } from '@/lib/roleAccess';
 
 const queryClient = new QueryClient();
@@ -116,6 +118,7 @@ const App = () => (
     <ThemeProvider>
       <AuthProvider>
         <BrowserRouter>
+        <PwaManifestSwitcher />
         <SatkerConfigProvider>
           <KuitansiStoreProvider>
             <KuitansiProvider>
@@ -125,6 +128,7 @@ const App = () => (
               <Sonner />
             <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/kaja-chat/*" element={<ProtectedRoute><KajaChat /></ProtectedRoute>} />
             <Route path="/portal-mitra" element={<PortalMitra />} />
             <Route path="/tugas-saya" element={<ProtectedRoute><TugasSaya /></ProtectedRoute>} />
             <Route path="/dokumenku" element={<ProtectedRoute><Dokumenku /></ProtectedRoute>} />

@@ -178,7 +178,7 @@ async function getChatErrorMessage(error: unknown): Promise<string> {
   return error instanceof Error ? error.message : 'Layanan chatbot sedang tidak tersedia.';
 }
 
-export function HoloChatWidget() {
+export function HoloChatWidget({ standalone = false }: { standalone?: boolean }) {
   const { user } = useAuth();
   const userRef = useRef(user);
   userRef.current = user;
@@ -186,7 +186,7 @@ export function HoloChatWidget() {
   const displayName = masterProfile?.name?.trim() || user?.username?.trim() || '';
   const chatStorageKey = `simaja_kaja_chat_${encodeURIComponent(user?.username ?? 'anonymous')}`;
   const [initialChat] = useState(() => loadPersistedChatState(chatStorageKey));
-  const [open, setOpen] = useState(initialChat.state.open);
+  const [open, setOpen] = useState(standalone || initialChat.state.open);
   const [messages, setMessages] = useState<Message[]>(initialChat.state.messages);
   const [input, setInput] = useState(initialChat.state.input);
   const [busy, setBusy] = useState(false);
@@ -340,7 +340,11 @@ export function HoloChatWidget() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(chatStorageKey, JSON.stringify({ messages, input, open }));
+      localStorage.setItem(chatStorageKey, JSON.stringify({
+        messages,
+        input,
+        open: standalone ? initialChat.state.open : open,
+      }));
       persistenceWarningShownRef.current = false;
     } catch (error) {
       console.error('[Kaja] Gagal menyimpan riwayat chat di browser:', error);
@@ -349,7 +353,7 @@ export function HoloChatWidget() {
         persistenceWarningShownRef.current = true;
       }
     }
-  }, [chatStorageKey, messages, input, open]);
+  }, [chatStorageKey, messages, input, open, standalone, initialChat.state.open]);
 
   useEffect(() => {
     if (open && !busy) inputRef.current?.focus();
@@ -588,28 +592,32 @@ export function HoloChatWidget() {
 
   return (
     <section
-      className="fixed z-[70] flex h-[520px] max-h-[calc(100vh-40px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border bg-card shadow-2xl"
-      style={getChatPanelPosition()}
+      className={standalone
+        ? 'flex h-[100dvh] w-full flex-col overflow-hidden bg-card'
+        : 'fixed z-[70] flex h-[520px] max-h-[calc(100vh-40px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border bg-card shadow-2xl'}
+      style={standalone ? undefined : getChatPanelPosition()}
       aria-label="Chat Si Kaja"
     >
       <header className="flex items-center gap-3 bg-primary px-4 py-3 text-primary-foreground">
         <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-sky-50/95">
           <img
-            src="/icons/icon-192.png"
+            src="/icons/kaja-robot.svg"
             alt="Si Kaja"
-            className="h-full w-full scale-[1.9] translate-y-[2px] object-cover object-center"
+            className="h-full w-full object-contain"
           />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">Si Kaja</p>
+          <p className="font-semibold">{standalone ? 'Kaja Chat' : 'Si Kaja'}</p>
           <p className="text-xs opacity-90">Asisten virtual Kecap Maja</p>
         </div>
         <Button type="button" variant="ghost" size="icon" onClick={reset} disabled={busy} aria-label="Reset percakapan">
           <RotateCcw className="h-4 w-4" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" onClick={() => setOpen(false)} aria-label="Tutup chat">
-          <X className="h-5 w-5" />
-        </Button>
+        {!standalone && (
+          <Button type="button" variant="ghost" size="icon" onClick={() => setOpen(false)} aria-label="Tutup chat">
+            <X className="h-5 w-5" />
+          </Button>
+        )}
       </header>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">

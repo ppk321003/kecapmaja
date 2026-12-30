@@ -1,0 +1,19 @@
+{
+  "id": "/kaja-chat/",
+  "name": "Kaja Chat",
+  "short_name": "Kaja Chat",
+  "description": "Chat dengan Kaja, asisten virtual Kecap Maja.",
+  "start_url": "/kaja-chat/",
+  "scope": "/kaja-chat/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0b5aa7",
+  "icons": [
+    {
+      "src": "/icons/kaja-robot.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
