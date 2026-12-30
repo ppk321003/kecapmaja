@@ -1,4 +1,10 @@
 import { getAccessToken, readGoogleSheetValues } from '../_shared/portalGoogleSheets.ts';
+import {
+  formatRegionalStatsSheet,
+  getRegionalStatsReadRange,
+  getRelevantRegionalStatsSheets,
+  REGIONAL_STATS_SPREADSHEET_ID,
+} from './regionalStats.ts';
 
 declare const Deno: {
   env: {
@@ -913,10 +919,63 @@ async function readPublicSheetTitles(): Promise<string[]> {
   return ['Sheet1'];
 }
 
-async function readPublicSheetValues(title: string): Promise<string[][]> {
-  const params = new URLSearchParams({ tqx: 'out:json', headers: '0', tq: 'select *', sheet: title });
+async function loadRegionalStatisticsKnowledge(
+  accessToken: string | null,
+  query: string,
+): Promise<string | null> {
+  const sheets = getRelevantRegionalStatsSheets(query);
+  if (!sheets.length) return null;
+
+  const sections = await Promise.all(sheets.map(async (sheet) => {
+    try {
+      const range = getRegionalStatsReadRange(sheet);
+      let rows: string[][];
+      try {
+        rows = await readPublicSheetValues(
+          sheet.title,
+          REGIONAL_STATS_SPREADSHEET_ID,
+          range,
+          true,
+        );
+      } catch (error) {
+        if (!accessToken) throw error;
+        rows = await readGoogleSheetValues(
+          REGIONAL_STATS_SPREADSHEET_ID,
+          `${sheet.title}!${range}`,
+          accessToken,
+        );
+      }
+      return formatRegionalStatsSheet(sheet, rows);
+    } catch (error) {
+      console.warn(`[ai-chat] Tab statistik ${sheet.title} tidak dapat dibaca:`, error);
+      return '';
+    }
+  }));
+  const knowledge = sections.filter(Boolean).join('\n');
+  if (!knowledge) return null;
+  return selectKnowledgeExcerpt(
+    knowledge,
+    query,
+    MAX_LOADED_KNOWLEDGE_CHAR_LIMIT,
+    true,
+  );
+}
+
+async function readPublicSheetValues(
+  title: string,
+  spreadsheetId = KNOWLEDGE_SPREADSHEET_ID,
+  range?: string,
+  preferRawValues = false,
+): Promise<string[][]> {
+  const params = new URLSearchParams({
+    tqx: 'out:json',
+    headers: '0',
+    tq: 'select *',
+    sheet: title,
+  });
+  if (range) params.set('range', range);
   const response = await fetch(
-    `https://docs.google.com/spreadsheets/d/${KNOWLEDGE_SPREADSHEET_ID}/gviz/tq?${params.toString()}`,
+    `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?${params.toString()}`,
   );
   if (!response.ok) throw new Error(`Google Sheet read failed (${response.status}).`);
   const text = await response.text();
@@ -928,7 +987,7 @@ async function readPublicSheetValues(title: string): Promise<string[][]> {
   return (parsed?.table?.rows ?? []).map((row: { c?: Array<{ v?: unknown; f?: unknown } | null> }) =>
     Array.from({ length: colCount }, (_, index) => {
       const cell = row.c?.[index];
-      const value = cell?.f ?? cell?.v;
+      const value = preferRawValues ? cell?.v ?? cell?.f : cell?.f ?? cell?.v;
       return value === null || value === undefined ? '' : String(value);
     }),
   );
@@ -1016,6 +1075,18 @@ Deno.serve(async (request: Request) => {
         error: 'Basis pengetahuan belum dapat dimuat. Coba lagi nanti atau hubungi pengelola aplikasi.',
       }, 503);
     }
+    let regionalStatisticsKnowledge: string | null = null;
+    try {
+      regionalStatisticsKnowledge = await loadRegionalStatisticsKnowledge(accessToken, message);
+    } catch (error) {
+      console.error('[ai-chat] Basis statistik BPS gagal dimuat:', error);
+    }
+    const combinedKnowledge = selectKnowledgeExcerpt(
+      [knowledge, regionalStatisticsKnowledge].filter(Boolean).join('\n\n'),
+      message,
+      MAX_LOADED_KNOWLEDGE_CHAR_LIMIT,
+      true,
+    );
 
     const currentDateTime = getCurrentDateTimeInJakarta();
     const messages: ChatMessage[] = [
@@ -1029,6 +1100,7 @@ Deno.serve(async (request: Request) => {
           + 'Gunakan sudut pandang asisten pertama: "Saya dapat membantu", bukan "seolah-olah pengguna berbicara kepada Kaja". '
           + `Waktu server aktual di zona waktu Asia/Jakarta adalah ${currentDateTime}. Untuk pertanyaan tentang jam atau tanggal saat ini, gunakan nilai ini dan jangan menebak atau menyatakan bahwa Anda tidak memiliki akses waktu. `
           + 'Untuk pertanyaan penggunaan aplikasi, jawab berdasarkan baris basis pengetahuan yang relevan. '
+          + 'Untuk statistik, sebutkan indikator, wilayah, tahun, dan satuan yang tersedia; jangan mencampur seri dengan basis sensus berbeda. '
           + 'Tulis ulang fakta tersebut dengan bahasa Indonesia yang alami dan tidak selalu mengikuti struktur atau kalimat template pada sheet. Jangan menyalin jawaban secara persis jika dapat diparafrasekan dengan lebih alami. '
           + 'Untuk detail aplikasi Kecap Maja dan data khusus organisasi, wilayah, atau periode, gunakan hanya basis pengetahuan atau data sumber yang tersedia; jangan menambah atau mengarang fakta. Untuk pertanyaan pengetahuan umum yang tidak meminta data khusus tersebut, jawab dengan pengetahuan umum yang mapan dan jelaskan batas kepastiannya bila perlu. '
           + 'Sesuaikan pembuka, urutan kalimat, dan tingkat detail dengan pertanyaan pengguna. Hindari frasa pengulangan yang selalu sama untuk topik berbeda. '
@@ -1050,7 +1122,7 @@ Deno.serve(async (request: Request) => {
       },
       {
         role: 'system',
-        content: `${KNOWLEDGE_PREFIX}${knowledge}`,
+        content: `${KNOWLEDGE_PREFIX}${combinedKnowledge}`,
       },
       ...history
         .filter((item) => item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string')
