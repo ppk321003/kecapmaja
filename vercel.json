@@ -1,5 +1,13 @@
 
 {
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "kaja-chat.kecapmaja.app" }],
+      "destination": "/kaja-chat/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     { "source": "/kaja-chat", "destination": "/kaja-chat/index.html" },
     { "source": "/kaja-chat/", "destination": "/kaja-chat/index.html" },
