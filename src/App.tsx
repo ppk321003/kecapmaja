@@ -128,6 +128,7 @@ const App = () => (
               <Sonner />
             <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/kaja-chat/login" element={<Login />} />
             <Route path="/kaja-chat/*" element={<ProtectedRoute><KajaChat /></ProtectedRoute>} />
             <Route path="/portal-mitra" element={<PortalMitra />} />
             <Route path="/tugas-saya" element={<ProtectedRoute><TugasSaya /></ProtectedRoute>} />

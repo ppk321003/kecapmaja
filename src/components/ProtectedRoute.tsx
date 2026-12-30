@@ -17,7 +17,10 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   ];
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    const isKajaChatPath =
+      location.pathname === '/kaja-chat' || location.pathname.startsWith('/kaja-chat/');
+    const loginPath = isKajaChatPath ? '/kaja-chat/login' : '/login';
+    return <Navigate to={loginPath} state={{ from: location }} replace />;
   }
 
   if (isPml && !pmlAllowedPaths.includes(location.pathname)) {

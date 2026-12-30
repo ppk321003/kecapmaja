@@ -28,7 +28,8 @@ export default function Login() {
         description: "Selamat datang di aplikasi KECAP MAJA"
       });
       const from = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
-      navigate(from?.pathname ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}` : '/');
+      const defaultPath = window.location.hostname === 'kaja-chat.vercel.app' ? '/kaja-chat/' : '/';
+      navigate(from?.pathname ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}` : defaultPath);
     } else {
       toast({
         title: "Login gagal",
