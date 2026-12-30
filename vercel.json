@@ -1,6 +1,8 @@
 
 {
   "rewrites": [
+    { "source": "/kaja-chat", "destination": "/kaja-chat/index.html" },
+    { "source": "/kaja-chat/", "destination": "/kaja-chat/index.html" },
     { "source": "/(.*)", "destination": "/" }
   ]
 }
