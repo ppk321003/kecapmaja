@@ -657,7 +657,7 @@ const KuitansiTransportLokal = () => {
         spreadsheetId: CONSTANTS.SPREADSHEET.TARGET_ID,
         module: "kuitranport",
         operation: "append",
-        range: `${CONSTANTS.SHEET_NAMES.KUITANSI}!A:W`,
+        range: `${CONSTANTS.SHEET_NAMES.KUITANSI}!A:X`,
         values: [data],
       });
 

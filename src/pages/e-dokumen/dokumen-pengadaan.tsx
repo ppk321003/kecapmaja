@@ -15,8 +15,6 @@ import { format } from "date-fns";
 import { CalendarIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSatkerConfigContext } from "@/contexts/SatkerConfigContext";
-import { useAuth } from "@/contexts/AuthContext";
-import { useMasterOrganikProfile } from "@/hooks/use-master-organik-profile";
 import { formatNumberWithSeparator, parseFormattedNumber } from "@/lib/formatNumber";
 import { readEDocumentSheetValues, writeEDocumentSheetValues } from "@/lib/e-dokumen-sheets";
 
@@ -112,9 +110,6 @@ const BASE_HEADERS = [
   "Bank Penyedia", "No Rek Penyedia", "Atas Nama Rekening", "NPWP Penyedia",
   "Nomor Surat Penawaran", "Nomor Surat Permohonan Pembayaran", "Nomor Invoice Pembayaran"
 ] as const;
-const CREATOR_HEADERS = ["Pembuat Daftar", "Username Pembuat"] as const;
-const ALL_HEADERS = [...BASE_HEADERS, ...CREATOR_HEADERS];
-
 const getTargetSheetId = (dynamicId: string | null) => dynamicId || DEFAULT_TARGET_SPREADSHEET_ID;
 
 // Custom hook untuk submit data
@@ -130,7 +125,7 @@ const useSubmitPengadaanToSheets = (targetSheetId: string) => {
         spreadsheetId: targetSheetId,
         module: "dokpengadaan",
         operation: "append",
-        range: `${SHEET_NAME}!A:AO`,
+        range: `${SHEET_NAME}!A:AM`,
         values: [data],
       });
 
@@ -152,7 +147,7 @@ const ensureSheetHeaders = async (targetSheetId: string): Promise<void> => {
   const { values } = await readEDocumentSheetValues({
     spreadsheetId: targetSheetId,
     module: "dokpengadaan",
-    range: `${SHEET_NAME}!A1:AO1`,
+    range: `${SHEET_NAME}!A1:AM1`,
   });
 
   const existingHeaders = [...(values?.[0] ?? [])];
@@ -165,25 +160,17 @@ const ensureSheetHeaders = async (targetSheetId: string): Promise<void> => {
       spreadsheetId: targetSheetId,
       module: "dokpengadaan",
       operation: "update",
-      range: `${SHEET_NAME}!A1:AO1`,
-      values: [ALL_HEADERS],
+      range: `${SHEET_NAME}!A1:AM1`,
+      values: [BASE_HEADERS],
     });
     return;
   }
 
-  const currentCreatorHeaders = existingHeaders.slice(BASE_HEADERS.length, ALL_HEADERS.length);
-  if (CREATOR_HEADERS.every((header, index) => currentCreatorHeaders[index] === header)) return;
-  if (currentCreatorHeaders.some((header) => String(header ?? "").trim())) {
-    throw new Error("Kolom metadata pembuat DokumenPengadaan sudah digunakan dengan header lain.");
+  const headersMatch = existingHeaders.length === BASE_HEADERS.length
+    && BASE_HEADERS.every((header, index) => existingHeaders[index] === header);
+  if (!headersMatch) {
+    throw new Error("Header DokumenPengadaan!A:AM tidak sesuai. Periksa header sebelum menyimpan agar kolom lain tidak tertimpa.");
   }
-
-  await writeEDocumentSheetValues({
-    spreadsheetId: targetSheetId,
-    module: "dokpengadaan",
-    operation: "update",
-    range: `${SHEET_NAME}!AN1:AO1`,
-    values: [[...CREATOR_HEADERS]],
-  });
 };
 
 // Nomor urut berikutnya (terpusat, selalu melanjutkan data yang sudah ada)
@@ -214,8 +201,6 @@ const formatTanggalIndonesia = (date: Date | null): string => {
 
 const DokumenPengadaan = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const { data: masterProfile } = useMasterOrganikProfile();
   const satkerContext = useSatkerConfigContext();
   const targetSheetId = getTargetSheetId(satkerContext?.getUserSatkerSheetId('dokpengadaan'));
   const [formValues, setFormValues] = useState(defaultValues);
@@ -338,8 +323,6 @@ const DokumenPengadaan = () => {
         formValues.nomorSuratPenawaranHarga, // Kolom 36: Nomor Surat Penawaran
         formValues.nomorSuratPermintaanPembayaran, // Kolom 37: Nomor Surat Permohonan Pembayaran
         formValues.nomorInvoice, // Kolom 39: Nomor Invoice Pembayaran
-        masterProfile?.name || "", // Kolom AN: Pembuat Daftar
-        user?.username || "" // Kolom AO: Username Pembuat
       ];
 
       console.log('📋 Final pengadaan data array:', rowData);

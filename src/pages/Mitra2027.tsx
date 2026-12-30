@@ -93,7 +93,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   dawuan: 19,
   bantarujeg: 19,
   jatitujuh: 16,
-  kadipaten: 20,
+  kadipaten: 19,
   lemahsugih: 25,
   maja: 25,
   ligung: 28,
@@ -109,7 +109,7 @@ const IDEAL_TARGET_BY_KECAMATAN: Record<string, number> = {
   cigasong: 14,
   malausma: 17,
   talaga: 31,
-  majalengka: 43,
+  majalengka: 44,
   sukahaji: 20,
 };
 

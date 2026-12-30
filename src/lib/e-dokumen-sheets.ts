@@ -20,6 +20,35 @@ export type EDocumentSheetModule =
   | "uh"
   | "generatespj";
 
+export interface EDocumentPackageDraft {
+  id: string;
+  satker_id: string;
+  owner_username: string;
+  status: "draft" | "submitting" | "partial" | "completed";
+  payload: Record<string, unknown>;
+  result_refs: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EDocumentPackageResultRef {
+  status: "pending" | "saved" | "failed";
+  documentId?: string;
+  sequenceNumber?: number;
+  metadata?: Record<string, unknown>;
+  message?: string;
+  updatedAt: string;
+}
+
+export type EDocumentPackageResultRefs = Record<string, EDocumentPackageResultRef>;
+
+export type EDocumentPackageAction =
+  | "draft-list"
+  | "draft-get"
+  | "draft-create"
+  | "draft-save"
+  | "draft-results";
+
 interface EDocumentSheetRequest {
   spreadsheetId: string;
   range: string;
@@ -81,6 +110,55 @@ export async function invokeSiapMeetingAppsScript<T>(request: {
   const response = data as { error?: unknown } | null;
   if (response && typeof response.error === "string") throw new Error(response.error);
   return data as T;
+}
+
+export async function invokeEDocumentPackage<T>(request: {
+  action: EDocumentPackageAction;
+  sessionToken: string;
+  payload?: Record<string, unknown>;
+}): Promise<T> {
+  const { data, error } = await supabase.functions.invoke<T>("google-sheets", {
+    body: {
+      operation: "edokumen-package",
+      spreadsheetId: "",
+      action: request.action,
+      sessionToken: request.sessionToken,
+      payload: request.payload || {},
+    },
+  });
+  if (error instanceof FunctionsHttpError) {
+    const responseText = await error.context.text();
+    let responseError = "";
+    try {
+      const response = JSON.parse(responseText) as { error?: unknown };
+      if (typeof response.error === "string") responseError = response.error;
+    } catch {
+      responseError = "";
+    }
+    throw new Error(responseError || responseText || error.message);
+  }
+  if (error) throw error;
+
+  const response = data as { error?: unknown } | null;
+  if (response && typeof response.error === "string") throw new Error(response.error);
+  return data as T;
+}
+
+export async function updateEDocumentPackageResults(request: {
+  packageId: string;
+  sessionToken: string;
+  resultRefs: EDocumentPackageResultRefs;
+  status: EDocumentPackageDraft["status"];
+}): Promise<{ draft: EDocumentPackageDraft }> {
+  return invokeEDocumentPackage({
+    action: "draft-results",
+    sessionToken: request.sessionToken,
+    payload: {
+      packageId: request.packageId,
+      resultRefs: request.resultRefs,
+      status: request.status,
+    },
+  });
 }
 
 export async function fetchBappBastBapTemplate(): Promise<Blob> {

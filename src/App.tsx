@@ -22,6 +22,7 @@ import LaporSupervisi from "./pages/LaporSupervisi";
 import Pengadaan from "./pages/Pengadaan";
 import SPKBast from "./pages/SPKBast";
 import BuatEDokumen from "./pages/e-dokumen/BuatEDokumen";
+import PaketEDokumen from "./pages/e-dokumen/PaketEDokumen";
 import DownloadEDokumen from "./pages/e-dokumen/DownloadEDokumen";
 import PlaceholderEDokumen from "./pages/e-dokumen/PlaceholderEDokumen";
 import KerangkaAcuanKerja from "./pages/e-dokumen/kak";
@@ -145,6 +146,7 @@ const App = () => (
             <Route path="/Pengadaan" element={<ProtectedRoute><Layout><Pengadaan /></Layout></ProtectedRoute>} />
             <Route path="/spk-bast" element={<ProtectedRoute><Layout><SPKBast /></Layout></ProtectedRoute>} />
             <Route path="/e-dokumen/buat" element={<ProtectedRoute><Layout><BuatEDokumen /></Layout></ProtectedRoute>} />
+            <Route path="/e-dokumen/paket" element={<ProtectedRoute><Layout><PaketEDokumen /></Layout></ProtectedRoute>} />
             <Route path="/e-dokumen/download" element={<ProtectedRoute><Layout><DownloadEDokumen /></Layout></ProtectedRoute>} />
             <Route path="/e-dokumen/daftar-hadir" element={<ProtectedRoute><DaftarHadir /></ProtectedRoute>} />
             <Route path="/e-dokumen/dokumen-pengadaan" element={<ProtectedRoute><DokumenPengadaan /></ProtectedRoute>} />

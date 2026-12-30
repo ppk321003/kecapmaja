@@ -254,6 +254,18 @@ function deleteSiapMeeting_(spreadsheetId, satker, id, rowNumber) {
 }
 
 function generateSiapMeeting_(meeting) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    return generateSiapMeetingLocked_(meeting);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function generateSiapMeetingLocked_(meeting) {
+  var meetingId = String(meeting.id || '').trim();
+  if (!meetingId) throw new Error('ID meeting wajib diisi untuk membuat dokumen.');
   var properties = PropertiesService.getScriptProperties();
   var folderId = String(properties.getProperty('SIAP_MEETING_OUTPUT_FOLDER_ID') || SIAP_MEETING_OUTPUT_FOLDER_ID).trim();
   if (!folderId) throw new Error('Folder output Siap Meeting belum dikonfigurasi.');
@@ -282,10 +294,26 @@ function generateSiapMeeting_(meeting) {
     .slice(0, 180);
   var dateLabel = String(meeting.start || '').trim();
   var outputName = safeName + (dateLabel ? ' - ' + dateLabel : '');
-  var spreadsheet = SpreadsheetApp.create(outputName);
+  var markerName = outputName + ' [SIM-' + meetingId + ']';
+  var propertyKey = 'SIAP_MEETING_FILE_' + meetingId.replace(/[^A-Za-z0-9_-]/g, '_');
+  var spreadsheetId = String(properties.getProperty(propertyKey) || meeting.generatedFileId || '').trim();
+  var spreadsheet;
+  if (spreadsheetId) {
+    spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+  } else {
+    var matchingFiles = folder.getFilesByName(markerName);
+    if (matchingFiles.hasNext()) {
+      var matchingFile = matchingFiles.next();
+      spreadsheet = SpreadsheetApp.openById(matchingFile.getId());
+    } else {
+      spreadsheet = SpreadsheetApp.create(markerName);
+      var newFile = DriveApp.getFileById(spreadsheet.getId());
+      folder.addFile(newFile);
+      DriveApp.getRootFolder().removeFile(newFile);
+    }
+    properties.setProperty(propertyKey, spreadsheet.getId());
+  }
   var copied = DriveApp.getFileById(spreadsheet.getId());
-  folder.addFile(copied);
-  DriveApp.getRootFolder().removeFile(copied);
 
   var sheet1 = spreadsheet.getSheets()[0];
   sheet1.setName('DAFTAR HADIR');
@@ -321,6 +349,7 @@ function generateSiapMeeting_(meeting) {
   }
 
   SpreadsheetApp.flush();
+  copied.setName(outputName);
   return {
     ok: true,
     id: copied.getId(),

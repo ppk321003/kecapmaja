@@ -13,7 +13,7 @@ const corsHeaders = {
 
 interface SheetOperation {
   spreadsheetId: string;
-  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'karierku-authenticate' | 'karierku-pak-monthly' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc' | 'sitatan-upcoming-birthdays' | 'siap-meeting';
+  operation: 'read' | 'append' | 'update' | 'batch-update' | 'delete' | 'update-sisa-anggaran' | 'health' | 'metadata' | 'sitatan-authenticate' | 'karierku-authenticate' | 'karierku-pak-monthly' | 'sitatan-reserve-number' | 'sitatan-download-template' | 'sitatan-ensure-bast-columns' | 'bapp-bast-bap-reserve-number' | 'bapp-bast-bap-download-template' | 'bapp-bast-bap-create-google-doc' | 'sitatan-upcoming-birthdays' | 'siap-meeting' | 'edokumen-package';
   range?: string;
   values?: any[][];
   rowIndex?: number;
@@ -37,7 +37,7 @@ interface SheetOperation {
   updates?: Array<{ range: string; values: any[][] }>;
   module?: 'sitatan';
   satker?: string;
-  action?: 'list' | 'save' | 'delete' | 'backfill-save' | 'generate' | 'ensure-database';
+  action?: 'list' | 'save' | 'delete' | 'backfill-save' | 'generate' | 'ensure-database' | 'draft-list' | 'draft-get' | 'draft-create' | 'draft-save' | 'draft-results';
   payload?: Record<string, unknown>;
   nip?: string;
   sourceRowIndex?: number;
@@ -1193,6 +1193,150 @@ function getKarierkuPakAnalysis(
   return { statusKenaikan, jenisKenaikan, rekomendasi, pertimbanganKhusus };
 }
 
+const EDOKUMEN_PACKAGE_MAX_JSON_BYTES = 1024 * 1024;
+const EDOKUMEN_PACKAGE_STATUSES = new Set(['draft', 'submitting', 'partial', 'completed']);
+
+function edokumenPackageResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function isAdministratorSession(session: { role: string }): boolean {
+  return session.role.trim().toLocaleLowerCase('id') === 'administrator';
+}
+
+function isValidPackageId(value: unknown): value is string {
+  return typeof value === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+async function invokeEDocumentPackageStore(
+  sessionToken: string,
+  action: string | undefined,
+  payload: Record<string, unknown> | undefined,
+): Promise<Response> {
+  const session = await verifySitatanSession(sessionToken);
+  if (!session) {
+    return edokumenPackageResponse({ error: 'Sesi aplikasi tidak valid atau telah berakhir. Silakan masuk kembali.' }, 401);
+  }
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.replace(/\/+$/, '') ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error('Penyimpanan draft Paket e-Dokumen belum dikonfigurasi.');
+  }
+
+  const isAdministrator = isAdministratorSession(session);
+  const restUrl = `${supabaseUrl}/rest/v1/edokumen_package_drafts`;
+  const headers = {
+    apikey: serviceRoleKey,
+    Authorization: `Bearer ${serviceRoleKey}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=representation',
+  };
+  const packageId = payload?.packageId;
+  const requestJson = async (url: string, init: RequestInit = {}) => {
+    const response = await fetch(url, {
+      ...init,
+      headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      console.error('[Paket e-Dokumen] Penyimpanan draft gagal:', response.status);
+      throw new Error(`Supabase gagal menyimpan draft Paket e-Dokumen (HTTP ${response.status}).`);
+    }
+    return text ? JSON.parse(text) as unknown : null;
+  };
+  const validateObjectSize = (value: unknown): value is Record<string, unknown> =>
+    isRecord(value)
+    && new TextEncoder().encode(JSON.stringify(value)).length <= EDOKUMEN_PACKAGE_MAX_JSON_BYTES;
+
+  if (action === 'draft-list') {
+    const query = new URLSearchParams({
+      select: 'id,satker_id,owner_username,status,payload,result_refs,created_at,updated_at',
+      order: 'updated_at.desc',
+      limit: '500',
+    });
+    if (!isAdministrator) query.set('satker_id', `eq.${session.satker}`);
+    const rows = await requestJson(`${restUrl}?${query.toString()}`);
+    return edokumenPackageResponse({ drafts: rows });
+  }
+
+  if (action === 'draft-create') {
+    const draft = payload?.draft;
+    if (!validateObjectSize(draft)) {
+      return edokumenPackageResponse({ error: 'Isi draft tidak valid atau melebihi batas 1 MB.' }, 400);
+    }
+    const rows = await requestJson(restUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        satker_id: session.satker,
+        owner_username: session.username,
+        status: 'draft',
+        payload: draft,
+        result_refs: {},
+      }),
+    });
+    const created = Array.isArray(rows) ? rows[0] : null;
+    if (!isRecord(created) || typeof created.id !== 'string') {
+      throw new Error('Supabase tidak mengembalikan ID draft Paket e-Dokumen.');
+    }
+    return edokumenPackageResponse({ draft: created }, 201);
+  }
+
+  if (!isValidPackageId(packageId)) {
+    return edokumenPackageResponse({ error: 'ID draft Paket e-Dokumen tidak valid.' }, 400);
+  }
+
+  const query = new URLSearchParams({
+    id: `eq.${packageId}`,
+    select: 'id,satker_id,owner_username,status,payload,result_refs,created_at,updated_at',
+    limit: '1',
+  });
+  if (!isAdministrator) query.set('satker_id', `eq.${session.satker}`);
+
+  if (action === 'draft-get') {
+    const rows = await requestJson(`${restUrl}?${query.toString()}`);
+    const draft = Array.isArray(rows) ? rows[0] : null;
+    return draft
+      ? edokumenPackageResponse({ draft })
+      : edokumenPackageResponse({ error: 'Draft tidak ditemukan atau bukan milik Satker yang dapat Anda lihat.' }, 404);
+  }
+
+  if (action === 'draft-save' || action === 'draft-results') {
+    const ownerQuery = new URLSearchParams(query);
+    ownerQuery.set('owner_username', `eq.${session.username}`);
+    const isResultsUpdate = action === 'draft-results';
+    const updateValue = isResultsUpdate ? payload?.resultRefs : payload?.draft;
+    if (!validateObjectSize(updateValue)) {
+      return edokumenPackageResponse({ error: 'Data draft atau referensi hasil tidak valid atau melebihi batas 1 MB.' }, 400);
+    }
+
+    const status = isResultsUpdate ? payload?.status : undefined;
+    if (isResultsUpdate && (typeof status !== 'string' || !EDOKUMEN_PACKAGE_STATUSES.has(status))) {
+      return edokumenPackageResponse({ error: 'Status Paket e-Dokumen tidak valid.' }, 400);
+    }
+
+    const rows = await requestJson(`${restUrl}?${ownerQuery.toString()}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        ...(isResultsUpdate
+          ? { result_refs: updateValue, status }
+          : { payload: updateValue }),
+        updated_at: new Date().toISOString(),
+      }),
+    });
+    const updated = Array.isArray(rows) ? rows[0] : null;
+    return updated
+      ? edokumenPackageResponse({ draft: updated })
+      : edokumenPackageResponse({ error: 'Hanya pemilik draft yang dapat mengubah atau melanjutkannya.' }, 403);
+  }
+
+  return edokumenPackageResponse({ error: 'Aksi Paket e-Dokumen tidak dikenal.' }, 400);
+}
+
 serve(async (req: Request) => {
   console.log('Google Sheets function invoked');
   
@@ -1258,6 +1402,13 @@ serve(async (req: Request) => {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
+    }
+
+    if (operation === 'edokumen-package') {
+      if (req.method !== 'POST') {
+        return edokumenPackageResponse({ error: 'Metode permintaan Paket e-Dokumen tidak didukung.' }, 405);
+      }
+      return await invokeEDocumentPackageStore(sessionToken || '', action, payload);
     }
     
     if (!spreadsheetId

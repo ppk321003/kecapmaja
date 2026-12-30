@@ -91,7 +91,7 @@ const useSubmitLemburToSheets = (targetSheetId: string) => {
         spreadsheetId: targetSheetId,
         module: "lembur",
         operation: "append",
-        range: `${SHEET_NAME}!A:J`,
+        range: `${SHEET_NAME}!A:L`,
         values: [data],
       });
 
