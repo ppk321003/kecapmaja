@@ -19,6 +19,8 @@ interface ChatRequest {
   message?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   sessionToken?: string;
+  activityId?: string;
+  username?: string;
   userMessage?: string;
   assistantAnswer?: string;
 }
@@ -399,6 +401,7 @@ async function recordChatActivity(
   username: string,
   userMessage = '',
   assistantAnswer = '',
+  activityId = crypto.randomUUID(),
 ): Promise<void> {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
@@ -412,9 +415,10 @@ async function recordChatActivity(
       apikey: serviceRoleKey,
       Authorization: `Bearer ${serviceRoleKey}`,
       'Content-Type': 'application/json',
-      Prefer: 'return=minimal',
+      Prefer: 'resolution=ignore-duplicates,return=minimal',
     },
     body: JSON.stringify({
+      id: activityId,
       username,
       user_message: userMessage,
       assistant_answer: assistantAnswer,
@@ -423,6 +427,11 @@ async function recordChatActivity(
   if (!response.ok) {
     throw new Error(`Supabase menolak pencatatan aktivitas Kaja (HTTP ${response.status}).`);
   }
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
 async function trackedProviderFetch(
@@ -795,20 +804,11 @@ async function rotatingProviderResponse(
   openRouterApiKey2: string,
   anyApiApiKey: string,
   nvidiaApiKey: string,
-  verifiedUsername: string | null,
 ): Promise<Response> {
   const orderedProviders = await fairRotateProviders(providers);
   for (const [index, provider] of orderedProviders.entries()) {
     try {
       const answer = await getProviderAnswer(provider, messages, openRouterApiKey, openRouterApiKey2, anyApiApiKey, nvidiaApiKey);
-      if (verifiedUsername) {
-        const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
-        try {
-          await recordChatActivity(verifiedUsername, latestUserMessage, answer);
-        } catch (error) {
-          console.error('[ai-chat] Aktivitas Kaja dengan isi percakapan tidak dapat dicatat:', error);
-        }
-      }
       if (index > 0) {
         console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
       }
@@ -933,11 +933,21 @@ Deno.serve(async (request: Request) => {
   if (body.action === 'record-activity') {
     const username = await getVerifiedChatUsername(body.sessionToken);
     if (!username) return jsonResponse({ error: 'Sesi pengguna tidak valid untuk pencatatan aktivitas.' }, 401);
+    if (
+      typeof body.username === 'string'
+      && body.username.trim().toLowerCase() !== username.toLowerCase()
+    ) {
+      return jsonResponse({ error: 'Sesi pengguna tidak sesuai dengan aktivitas yang akan dicatat.' }, 403);
+    }
+    if (body.activityId !== undefined && !isUuid(body.activityId)) {
+      return jsonResponse({ error: 'ID aktivitas tidak valid.' }, 400);
+    }
     try {
       await recordChatActivity(
         username,
         typeof body.userMessage === 'string' ? body.userMessage : '',
         typeof body.assistantAnswer === 'string' ? body.assistantAnswer : '',
+        body.activityId,
       );
       return jsonResponse({ recorded: true });
     } catch (error) {
@@ -973,8 +983,6 @@ Deno.serve(async (request: Request) => {
   if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
   }
-
-  const verifiedUsername = await getVerifiedChatUsername(body.sessionToken);
 
   try {
     let accessToken: string | null = null;
@@ -1040,7 +1048,6 @@ Deno.serve(async (request: Request) => {
       apiKey2,
       anyApiApiKey,
       nvidiaApiKey,
-      verifiedUsername,
     );
   } catch (error) {
     console.error(error);

@@ -23,6 +23,15 @@ interface UpcomingBirthdaysResponse {
   rangeLabel: string;
 }
 
+interface PendingChatActivity {
+  id: string;
+  username: string;
+  userMessage: string;
+  assistantAnswer: string;
+  attempts: number;
+  warningShown: boolean;
+}
+
 interface PersistedChatState {
   messages: Message[];
   input: string;
@@ -171,6 +180,8 @@ async function getChatErrorMessage(error: unknown): Promise<string> {
 
 export function HoloChatWidget() {
   const { user } = useAuth();
+  const userRef = useRef(user);
+  userRef.current = user;
   const { data: masterProfile } = useMasterOrganikProfile();
   const displayName = masterProfile?.name?.trim() || user?.username?.trim() || '';
   const chatStorageKey = `simaja_kaja_chat_${encodeURIComponent(user?.username ?? 'anonymous')}`;
@@ -193,10 +204,133 @@ export function HoloChatWidget() {
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const persistenceWarningShownRef = useRef(false);
+  const pendingChatActivitiesRef = useRef<PendingChatActivity[]>([]);
+  const flushingChatActivitiesRef = useRef(false);
+  const chatActivityRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatActivityWarningShownRef = useRef(false);
+  const flushChatActivitiesRef = useRef<() => void>(() => undefined);
+
+  const flushPendingChatActivities = async () => {
+    if (flushingChatActivitiesRef.current) return;
+
+    flushingChatActivitiesRef.current = true;
+    let activeActivity: PendingChatActivity | null = null;
+    try {
+      while (pendingChatActivitiesRef.current.length > 0) {
+        const currentUser = userRef.current;
+        const sessionToken = currentUser?.sitatanEdgeSessionToken;
+        const username = currentUser?.username.trim();
+        if (!sessionToken || !username) break;
+        const activityIndex = pendingChatActivitiesRef.current.findIndex(
+          (item) => item.username.toLowerCase() === username.toLowerCase(),
+        );
+        if (activityIndex < 0) break;
+        const activity = pendingChatActivitiesRef.current[activityIndex];
+        activeActivity = activity;
+
+        const { data, error } = await supabase.functions.invoke<{ recorded?: boolean }>('ai-chat', {
+          body: {
+            action: 'record-activity',
+            activityId: activity.id,
+            username: activity.username,
+            sessionToken,
+            userMessage: activity.userMessage,
+            assistantAnswer: activity.assistantAnswer,
+          },
+        });
+        if (error) throw new Error(await getChatErrorMessage(error));
+        if (data?.recorded !== true) {
+          throw new Error('Layanan belum mengonfirmasi penyimpanan aktivitas Kaja.');
+        }
+        pendingChatActivitiesRef.current.splice(
+          pendingChatActivitiesRef.current.indexOf(activity),
+          1,
+        );
+        activeActivity = null;
+      }
+      chatActivityWarningShownRef.current = false;
+    } catch (error) {
+      console.error('[Kaja] Aktivitas chat belum dapat dicatat:', error);
+      const activity = activeActivity;
+      if (!activity) return;
+      activity.attempts += 1;
+      if (activity.attempts <= 3) {
+        if (chatActivityRetryTimerRef.current === null) {
+          const delay = 1000 * (2 ** (activity.attempts - 1));
+          chatActivityRetryTimerRef.current = setTimeout(() => {
+            chatActivityRetryTimerRef.current = null;
+            flushChatActivitiesRef.current();
+          }, delay);
+        }
+      } else if (!activity.warningShown) {
+        activity.warningShown = true;
+        toast.error('Jawaban Kaja terkirim, tetapi aktivitas belum dapat dicatat. Hubungi Admin jika masalah berlanjut.');
+      }
+    } finally {
+      flushingChatActivitiesRef.current = false;
+    }
+  };
+  flushChatActivitiesRef.current = () => {
+    void flushPendingChatActivities();
+  };
+
+  const queueChatActivity = (userMessage: string, assistantAnswer: string) => {
+    const username = userRef.current?.username.trim();
+    if (!username) {
+      console.error('[Kaja] Aktivitas chat tidak dapat diantrekan tanpa identitas pengguna.');
+      return;
+    }
+
+    let id: string;
+    try {
+      id = crypto.randomUUID();
+    } catch (error) {
+      console.error('[Kaja] ID aktivitas tidak dapat dibuat:', error);
+      toast.error('Jawaban Kaja terkirim, tetapi aktivitas belum dapat dicatat.');
+      return;
+    }
+
+    pendingChatActivitiesRef.current.push({
+      id,
+      username,
+      userMessage,
+      assistantAnswer,
+      attempts: 0,
+      warningShown: false,
+    });
+
+    const currentUser = userRef.current;
+    if (
+      !currentUser?.sitatanEdgeSessionToken
+      && !currentUser?.sitatanEdgeSessionPending
+      && !chatActivityWarningShownRef.current
+    ) {
+      chatActivityWarningShownRef.current = true;
+      toast.error('Jawaban Kaja terkirim, tetapi sesi pencatatan belum siap. Coba masuk kembali atau hubungi Admin.');
+    }
+    flushChatActivitiesRef.current();
+  };
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, open]);
+
+  useEffect(() => {
+    if (user?.sitatanEdgeSessionToken) {
+      chatActivityWarningShownRef.current = false;
+      pendingChatActivitiesRef.current.forEach((activity) => {
+        activity.attempts = 0;
+        activity.warningShown = false;
+      });
+      flushChatActivitiesRef.current();
+    }
+  }, [user?.username, user?.sitatanEdgeSessionToken]);
+
+  useEffect(() => () => {
+    if (chatActivityRetryTimerRef.current !== null) {
+      clearTimeout(chatActivityRetryTimerRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     if (initialChat.error) {
@@ -314,25 +448,14 @@ export function HoloChatWidget() {
         const answer = upcomingBirthdays.length
           ? `Tiga ulang tahun terdekat di Master Organik Satker Anda dalam 12 bulan ke depan (${data.rangeLabel}):\n${upcomingBirthdays.map((birthday) => `• ${birthday.name}: ${birthday.date}`).join('\n')}`
           : `Tidak ada pegawai di Master Organik Satker Anda yang berulang tahun dalam 12 bulan ke depan (${data.rangeLabel}).`;
-        const { error: activityError } = await supabase.functions.invoke('ai-chat', {
-          body: {
-            action: 'record-activity',
-            sessionToken,
-            userMessage: message,
-            assistantAnswer: answer,
-          },
-        });
-        if (activityError) {
-          console.warn('[Kaja] Aktivitas chat tidak dapat dicatat:', activityError);
-        }
         setMessages((current) => [...current, { role: 'assistant', content: answer }]);
+        queueChatActivity(message, answer);
         return;
       }
 
-      const { data, error } = await supabase.functions.invoke('ai-chat', {
+      const { data, error } = await supabase.functions.invoke<{ answer?: string; error?: string }>('ai-chat', {
         body: {
           message,
-          sessionToken: user?.sitatanEdgeSessionToken,
           history: messages.filter((item) => !item.isWelcome),
         },
       });
@@ -341,6 +464,7 @@ export function HoloChatWidget() {
         throw new Error(typeof data?.error === 'string' ? data.error : 'Chatbot belum dapat dijalankan.');
       }
       setMessages((current) => [...current, { role: 'assistant', content: data.answer }]);
+      queueChatActivity(message, data.answer);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '';
       const displayMessage = errorMessage.includes('Failed to send a request to the Edge Function')
