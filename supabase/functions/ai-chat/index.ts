@@ -41,7 +41,7 @@ type ChatMessage = {
   content: string;
 };
 
-type AiProvider = 'openrouter' | 'openrouter2' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi' | 'nvidia';
+type AiProvider = 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi' | 'nvidia' | 'openrouter' | 'openrouter2';
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
@@ -76,32 +76,19 @@ function removeKnowledgeSourceIds(answer: string): string {
   return answer.replace(/\s*\(KM-\d+\)/gi, '').trim();
 }
 
-async function fairRotateProviders(providers: AiProvider[]): Promise<AiProvider[]> {
-  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
-  let startIndex = 0;
+function getContextualQuery(
+  message: string,
+  history: ChatRequest['history'],
+): string {
+  const followUpPattern = /^(?:di|untuk|pada|tahun|wilayah|kabupaten|kota|terus|lalu|selanjutnya)\b|\b(?:itu|tersebut|tadi|sebelumnya|yang sama|lanjut(?:kan)?|bagaimana dengan|kalau|jika|bandingkan juga|buatkan grafik(?:nya)?|grafik(?:nya)?|data tadi|wilayah lain|tahun berikutnya|tahun sebelumnya|angka tersebut)\b/i;
+  if (!followUpPattern.test(message)) return message;
 
-  if (supabaseUrl && serviceRoleKey) {
-    try {
-      const response = await fetch(`${supabaseUrl}/rest/v1/rpc/ai_provider_next_rotation`, {
-        method: 'POST',
-        headers: {
-          apikey: serviceRoleKey,
-          Authorization: `Bearer ${serviceRoleKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ p_provider_count: providers.length }),
-      });
-      if (response.ok) {
-        const value = await response.json();
-        if (Number.isInteger(value)) startIndex = Number(value) % providers.length;
-      }
-    } catch (error) {
-      console.warn('[ai-chat] Rotasi adil tidak tersedia, memakai urutan awal:', error);
-    }
-  }
-
-  return providers.map((_, index) => providers[(startIndex + index) % providers.length]);
+  const previousUserMessages = (history ?? [])
+    .filter((item) => item?.role === 'user' && typeof item.content === 'string')
+    .slice(-3)
+    .map((item) => item.content.trim())
+    .filter(Boolean);
+  return [...previousUserMessages, message].join('\n');
 }
 
 function selectKnowledgeExcerpt(
@@ -795,16 +782,12 @@ async function getOpenRouterAnswer(
 async function getProviderAnswer(
   provider: AiProvider,
   messages: ChatMessage[],
-  openRouterApiKey: string,
-  openRouterApiKey2: string,
   anyApiApiKey: string,
   nvidiaApiKey: string,
+  openRouterApiKey: string,
+  openRouterApiKey2: string,
 ): Promise<string> {
   switch (provider) {
-    case 'openrouter':
-      return await getOpenRouterAnswer('openrouter', messages, openRouterApiKey);
-    case 'openrouter2':
-      return await getOpenRouterAnswer('openrouter2', messages, openRouterApiKey2);
     case 'cloudflare':
       return await getCloudflareAnswer(messages);
     case 'gemini':
@@ -817,21 +800,31 @@ async function getProviderAnswer(
       return await getAnyApiAnswer(messages, anyApiApiKey);
     case 'nvidia':
       return await getNvidiaAnswer(messages, nvidiaApiKey);
+    case 'openrouter':
+      return await getOpenRouterAnswer('openrouter', messages, openRouterApiKey);
+    case 'openrouter2':
+      return await getOpenRouterAnswer('openrouter2', messages, openRouterApiKey2);
   }
 }
 
-async function rotatingProviderResponse(
+async function fallbackProviderResponse(
   messages: ChatMessage[],
   providers: AiProvider[],
-  openRouterApiKey: string,
-  openRouterApiKey2: string,
   anyApiApiKey: string,
   nvidiaApiKey: string,
+  openRouterApiKey: string,
+  openRouterApiKey2: string,
 ): Promise<Response> {
-  const orderedProviders = await fairRotateProviders(providers);
-  for (const [index, provider] of orderedProviders.entries()) {
+  for (const [index, provider] of providers.entries()) {
     try {
-      const answer = await getProviderAnswer(provider, messages, openRouterApiKey, openRouterApiKey2, anyApiApiKey, nvidiaApiKey);
+      const answer = await getProviderAnswer(
+        provider,
+        messages,
+        anyApiApiKey,
+        nvidiaApiKey,
+        openRouterApiKey,
+        openRouterApiKey2,
+      );
       if (index > 0) {
         console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
       }
@@ -1073,31 +1066,35 @@ Deno.serve(async (request: Request) => {
   if (!message) return jsonResponse({ error: 'Pesan wajib diisi.' }, 400);
   const history = Array.isArray(body.history) ? body.history : [];
 
-  const apiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim() ?? '';
-  const apiKey2 = Deno.env.get('OPENROUTER_API_KEY_2')?.trim() ?? '';
   const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
   const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
   const anyApiApiKey = Deno.env.get('ANYAPI_API_KEY')?.trim() ?? '';
   const nvidiaApiKey = Deno.env.get('NVIDIA_API_KEY')?.trim() ?? '';
+  const openRouterApiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim() ?? '';
+  const openRouterApiKey2 = Deno.env.get('OPENROUTER_API_KEY_2')?.trim() ?? '';
+  if (!geminiApiKey) {
+    return jsonResponse({ error: 'Model utama Kaja belum dikonfigurasi. Hubungi pengelola aplikasi.' }, 503);
+  }
   const providers: AiProvider[] = [
-    ...(apiKey ? ['openrouter' as const] : []),
-    ...(apiKey2 ? ['openrouter2' as const] : []),
+    'gemini',
+    ...(nvidiaApiKey ? ['nvidia' as const] : []),
     ...(ENABLE_CLOUDFLARE_PROVIDER && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken
       ? ['cloudflare' as const]
       : []),
-    ...(geminiApiKey ? ['gemini' as const] : []),
     ...(groqApiKey ? ['groq' as const] : []),
     'kilo',
     ...(anyApiApiKey ? ['anyapi' as const] : []),
-    ...(nvidiaApiKey ? ['nvidia' as const] : []),
+    ...(openRouterApiKey ? ['openrouter' as const] : []),
+    ...(openRouterApiKey2 ? ['openrouter2' as const] : []),
   ];
   if (!providers.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
   }
 
   try {
+    const knowledgeQuery = getContextualQuery(message, history);
     let accessToken: string | null = null;
     try {
       accessToken = await getAccessToken();
@@ -1105,9 +1102,9 @@ Deno.serve(async (request: Request) => {
       console.warn('Google service account fallback tidak tersedia:', error);
     }
     if (isRegionalStatsChartRequest(message)) {
-      return jsonResponse(await loadRegionalStatisticsChart(accessToken, message));
+      return jsonResponse(await loadRegionalStatisticsChart(accessToken, knowledgeQuery));
     }
-    const knowledge = await loadKnowledge(accessToken, message);
+    const knowledge = await loadKnowledge(accessToken, knowledgeQuery);
     if (knowledge === null) {
       return jsonResponse({
         error: 'Basis pengetahuan belum dapat dimuat. Coba lagi nanti atau hubungi pengelola aplikasi.',
@@ -1115,13 +1112,13 @@ Deno.serve(async (request: Request) => {
     }
     let regionalStatisticsKnowledge: string | null = null;
     try {
-      regionalStatisticsKnowledge = await loadRegionalStatisticsKnowledge(accessToken, message);
+      regionalStatisticsKnowledge = await loadRegionalStatisticsKnowledge(accessToken, knowledgeQuery);
     } catch (error) {
       console.error('[ai-chat] Basis statistik BPS gagal dimuat:', error);
     }
     const combinedKnowledge = selectKnowledgeExcerpt(
       [knowledge, regionalStatisticsKnowledge].filter(Boolean).join('\n\n'),
-      message,
+      knowledgeQuery,
       MAX_LOADED_KNOWLEDGE_CHAR_LIMIT,
       true,
     );
@@ -1138,6 +1135,7 @@ Deno.serve(async (request: Request) => {
           + 'Gunakan sudut pandang asisten pertama: "Saya dapat membantu", bukan "seolah-olah pengguna berbicara kepada Kaja". '
           + `Waktu server aktual di zona waktu Asia/Jakarta adalah ${currentDateTime}. Untuk pertanyaan tentang jam atau tanggal saat ini, gunakan nilai ini dan jangan menebak atau menyatakan bahwa Anda tidak memiliki akses waktu. `
           + 'Untuk pertanyaan penggunaan aplikasi, jawab berdasarkan baris basis pengetahuan yang relevan. '
+          + 'Untuk pertanyaan lanjutan, gunakan riwayat percakapan untuk memahami rujukan seperti "itu", "yang tadi", wilayah, indikator, atau periode yang sudah disebut; jangan meminta pengguna mengulang informasi yang sudah jelas dari konteks. '
           + 'Untuk statistik, sebutkan indikator, wilayah, tahun, dan satuan yang tersedia; jangan mencampur seri dengan basis sensus berbeda. '
           + 'Tulis ulang fakta tersebut dengan bahasa Indonesia yang alami dan tidak selalu mengikuti struktur atau kalimat template pada sheet. Jangan menyalin jawaban secara persis jika dapat diparafrasekan dengan lebih alami. '
           + 'Untuk detail aplikasi Kecap Maja dan data khusus organisasi, wilayah, atau periode, gunakan hanya basis pengetahuan atau data sumber yang tersedia; jangan menambah atau mengarang fakta. Untuk pertanyaan pengetahuan umum yang tidak meminta data khusus tersebut, jawab dengan pengetahuan umum yang mapan dan jelaskan batas kepastiannya bila perlu. '
@@ -1168,13 +1166,13 @@ Deno.serve(async (request: Request) => {
       { role: 'user', content: message },
     ];
 
-    return await rotatingProviderResponse(
+    return await fallbackProviderResponse(
       messages,
       providers,
-      apiKey,
-      apiKey2,
       anyApiApiKey,
       nvidiaApiKey,
+      openRouterApiKey,
+      openRouterApiKey2,
     );
   } catch (error) {
     console.error(error);
