@@ -41,7 +41,30 @@ type ChatMessage = {
   content: string;
 };
 
-type AiProvider = 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi' | 'nvidia' | 'openrouter' | 'openrouter2';
+const GEMINI_API_KEY_ENV_NAMES = [
+  'GEMINI_API_KEY',
+  'GEMINI_API_KEY_2',
+  'GEMINI_API_KEY_3',
+  'GEMINI_API_KEY_4',
+  'GEMINI_API_KEY_5',
+  'GEMINI_API_KEY_6',
+  'GEMINI_API_KEY_7',
+  'GEMINI_API_KEY_8',
+] as const;
+
+const GEMINI_PROVIDER_NAMES = [
+  'gemini',
+  'gemini2',
+  'gemini3',
+  'gemini4',
+  'gemini5',
+  'gemini6',
+  'gemini7',
+  'gemini8',
+] as const;
+
+type GeminiProvider = typeof GEMINI_PROVIDER_NAMES[number];
+type AiProvider = 'cloudflare' | GeminiProvider | 'groq' | 'kilo' | 'anyapi' | 'nvidia' | 'openrouter' | 'openrouter2';
 
 const CLOUDFLARE_CHAT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
@@ -532,16 +555,17 @@ function prepareGeminiContents(messages: ChatMessage[]): Array<{
   return contents;
 }
 
-async function getGeminiAnswer(messages: ChatMessage[]): Promise<string> {
-  const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
-  if (!apiKey) throw new Error('Secret GEMINI_API_KEY belum dikonfigurasi.');
-
+async function getGeminiAnswer(
+  messages: ChatMessage[],
+  apiKey: string,
+  provider: GeminiProvider,
+): Promise<string> {
   const systemInstruction = messages
     .filter((message) => message.role === 'system')
     .map((message) => message.content)
     .join('\n\n');
   const response = await trackedProviderFetch(
-    'gemini',
+    provider,
     GEMINI_CHAT_MODEL,
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_CHAT_MODEL}:generateContent`,
     {
@@ -782,16 +806,22 @@ async function getOpenRouterAnswer(
 async function getProviderAnswer(
   provider: AiProvider,
   messages: ChatMessage[],
+  geminiApiKeys: string[],
   anyApiApiKey: string,
   nvidiaApiKey: string,
   openRouterApiKey: string,
   openRouterApiKey2: string,
 ): Promise<string> {
+  const geminiIndex = GEMINI_PROVIDER_NAMES.findIndex((name) => name === provider);
+  if (geminiIndex >= 0) {
+    const apiKey = geminiApiKeys[geminiIndex];
+    if (!apiKey) throw new Error(`Secret ${GEMINI_API_KEY_ENV_NAMES[geminiIndex]} belum dikonfigurasi.`);
+    return await getGeminiAnswer(messages, apiKey, GEMINI_PROVIDER_NAMES[geminiIndex]);
+  }
+
   switch (provider) {
     case 'cloudflare':
       return await getCloudflareAnswer(messages);
-    case 'gemini':
-      return await getGeminiAnswer(messages);
     case 'groq':
       return await getGroqAnswer(messages);
     case 'kilo':
@@ -804,12 +834,15 @@ async function getProviderAnswer(
       return await getOpenRouterAnswer('openrouter', messages, openRouterApiKey);
     case 'openrouter2':
       return await getOpenRouterAnswer('openrouter2', messages, openRouterApiKey2);
+    default:
+      throw new Error(`Penyedia AI tidak didukung: ${provider}.`);
   }
 }
 
 async function fallbackProviderResponse(
   messages: ChatMessage[],
   providers: AiProvider[],
+  geminiApiKeys: string[],
   anyApiApiKey: string,
   nvidiaApiKey: string,
   openRouterApiKey: string,
@@ -820,6 +853,7 @@ async function fallbackProviderResponse(
       const answer = await getProviderAnswer(
         provider,
         messages,
+        geminiApiKeys,
         anyApiApiKey,
         nvidiaApiKey,
         openRouterApiKey,
@@ -1068,17 +1102,19 @@ Deno.serve(async (request: Request) => {
 
   const cloudflareAccountId = Deno.env.get('CLOUDFLARE_ACCOUNT_ID')?.trim() ?? '';
   const cloudflareApiToken = Deno.env.get('CLOUDFLARE_API_TOKEN')?.trim() ?? '';
-  const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
+  const geminiApiKeys = GEMINI_API_KEY_ENV_NAMES.map(
+    (name) => Deno.env.get(name)?.trim() ?? '',
+  );
   const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim() ?? '';
   const anyApiApiKey = Deno.env.get('ANYAPI_API_KEY')?.trim() ?? '';
   const nvidiaApiKey = Deno.env.get('NVIDIA_API_KEY')?.trim() ?? '';
   const openRouterApiKey = Deno.env.get('OPENROUTER_API_KEY')?.trim() ?? '';
   const openRouterApiKey2 = Deno.env.get('OPENROUTER_API_KEY_2')?.trim() ?? '';
-  if (!geminiApiKey) {
+  if (!geminiApiKeys[0]) {
     return jsonResponse({ error: 'Model utama Kaja belum dikonfigurasi. Hubungi pengelola aplikasi.' }, 503);
   }
   const providers: AiProvider[] = [
-    'gemini',
+    ...GEMINI_PROVIDER_NAMES.filter((_, index) => Boolean(geminiApiKeys[index])),
     ...(nvidiaApiKey ? ['nvidia' as const] : []),
     ...(ENABLE_CLOUDFLARE_PROVIDER && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken
       ? ['cloudflare' as const]
@@ -1169,6 +1205,7 @@ Deno.serve(async (request: Request) => {
     return await fallbackProviderResponse(
       messages,
       providers,
+      geminiApiKeys,
       anyApiApiKey,
       nvidiaApiKey,
       openRouterApiKey,
