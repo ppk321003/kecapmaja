@@ -34,6 +34,12 @@ import {
 type ProviderName =
   | 'gemini'
   | 'gemini2'
+  | 'gemini3'
+  | 'gemini4'
+  | 'gemini5'
+  | 'gemini6'
+  | 'gemini7'
+  | 'gemini8'
   | 'nvidia'
   | 'cloudflare'
   | 'groq'
@@ -114,8 +120,14 @@ interface MonitoringData {
 }
 
 const providerLabels: Record<ProviderName, string> = {
-  gemini: 'Gemini 1 (utama)',
-  gemini2: 'Gemini 2 (cadangan)',
+  gemini: 'Gemini 1',
+  gemini2: 'Gemini 2',
+  gemini3: 'Gemini 3',
+  gemini4: 'Gemini 4',
+  gemini5: 'Gemini 5',
+  gemini6: 'Gemini 6',
+  gemini7: 'Gemini 7',
+  gemini8: 'Gemini 8',
   nvidia: 'NVIDIA NIM',
   cloudflare: 'Cloudflare Workers AI',
   groq: 'Groq',
@@ -344,7 +356,7 @@ export default function AiMonitoring() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Monitoring AI</h1>
           <p className="text-sm text-muted-foreground">
-            Pemakaian provider Si Kaja. Data hanya dimuat saat diminta, tanpa polling berkala.
+            Percakapan Kaja dibagi bergiliran di antara Gemini yang dikonfigurasi; jika terkena limit, Gemini berikutnya dicoba sebelum provider lain.
           </p>
         </div>
       </div>

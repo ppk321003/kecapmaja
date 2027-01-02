@@ -15,9 +15,28 @@ const corsHeaders = {
 };
 
 const USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
-const PROVIDERS = [
+const GEMINI_API_KEY_ENV_NAMES = [
+  'GEMINI_API_KEY',
+  'GEMINI_API_KEY_2',
+  'GEMINI_API_KEY_3',
+  'GEMINI_API_KEY_4',
+  'GEMINI_API_KEY_5',
+  'GEMINI_API_KEY_6',
+  'GEMINI_API_KEY_7',
+  'GEMINI_API_KEY_8',
+] as const;
+const GEMINI_PROVIDER_NAMES = [
   'gemini',
   'gemini2',
+  'gemini3',
+  'gemini4',
+  'gemini5',
+  'gemini6',
+  'gemini7',
+  'gemini8',
+] as const;
+type GeminiProvider = typeof GEMINI_PROVIDER_NAMES[number];
+const OTHER_PROVIDERS = [
   'nvidia',
   'cloudflare',
   'groq',
@@ -26,8 +45,16 @@ const PROVIDERS = [
   'openrouter',
   'openrouter2',
 ] as const;
-type Provider = typeof PROVIDERS[number];
+type OtherProvider = typeof OTHER_PROVIDERS[number];
+type Provider = GeminiProvider | OtherProvider;
 type HistoricalProvider = Provider | 'sambanova';
+
+function getConfiguredProviders(): Provider[] {
+  return [
+    ...GEMINI_PROVIDER_NAMES.filter((_, index) => Boolean(Deno.env.get(GEMINI_API_KEY_ENV_NAMES[index])?.trim())),
+    ...OTHER_PROVIDERS,
+  ];
+}
 
 interface MonitoringRequest {
   username?: string;
@@ -286,6 +313,36 @@ async function loadMonitoringData(rangeDays: number) {
       status: 'not_available',
       message: 'Kuota proyek Gemini 2 cadangan hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
     },
+    gemini3: {
+      source: 'kaja_logs',
+      status: 'not_available',
+      message: 'Kuota proyek Gemini 3 hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
+    },
+    gemini4: {
+      source: 'kaja_logs',
+      status: 'not_available',
+      message: 'Kuota proyek Gemini 4 hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
+    },
+    gemini5: {
+      source: 'kaja_logs',
+      status: 'not_available',
+      message: 'Kuota proyek Gemini 5 hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
+    },
+    gemini6: {
+      source: 'kaja_logs',
+      status: 'not_available',
+      message: 'Kuota proyek Gemini 6 hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
+    },
+    gemini7: {
+      source: 'kaja_logs',
+      status: 'not_available',
+      message: 'Kuota proyek Gemini 7 hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
+    },
+    gemini8: {
+      source: 'kaja_logs',
+      status: 'not_available',
+      message: 'Kuota proyek Gemini 8 hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
+    },
     groq: {
       source: 'last_provider_response',
       status: rows.some((row) => row.provider === 'groq' && (
@@ -314,7 +371,7 @@ async function loadMonitoringData(rangeDays: number) {
     rangeDays,
     loadedAt: new Date().toISOString(),
     limitedRows: rows.length === 5000,
-    providers: PROVIDERS.map((provider) => summarizeProvider(
+    providers: getConfiguredProviders().map((provider) => summarizeProvider(
       provider,
       rows,
       quotaByProvider[provider],

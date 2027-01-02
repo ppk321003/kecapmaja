@@ -17,6 +17,16 @@ interface Message {
   isWelcome?: boolean;
 }
 
+type GeminiProviderName =
+  | 'gemini'
+  | 'gemini2'
+  | 'gemini3'
+  | 'gemini4'
+  | 'gemini5'
+  | 'gemini6'
+  | 'gemini7'
+  | 'gemini8';
+
 interface UpcomingBirthday {
   name: string;
   date: string;
@@ -40,6 +50,7 @@ interface PersistedChatState {
   messages: Message[];
   input: string;
   open: boolean;
+  geminiProvider?: GeminiProviderName | null;
 }
 
 interface KajaPosition {
@@ -50,6 +61,11 @@ interface KajaPosition {
 const KAJA_POSITION_STORAGE_KEY = 'simaja_kaja_position';
 const KAJA_FAB_SIZE = 60;
 const KAJA_EDGE_MARGIN = 20;
+
+function isGeminiProviderName(value: unknown): value is GeminiProviderName {
+  return typeof value === 'string'
+    && /^gemini(?:[2-8])?$/.test(value);
+}
 
 function isPersistedMessage(value: unknown): value is Message {
   return typeof value === 'object'
@@ -71,7 +87,10 @@ function isPersistedChatState(value: unknown): value is PersistedChatState {
     && 'input' in value
     && typeof value.input === 'string'
     && 'open' in value
-    && typeof value.open === 'boolean';
+    && typeof value.open === 'boolean'
+    && (!('geminiProvider' in value)
+      || value.geminiProvider === null
+      || isGeminiProviderName(value.geminiProvider));
 }
 
 function isEmployeeBirthdayQuery(message: string): boolean {
@@ -108,6 +127,7 @@ function loadPersistedChatState(storageKey: string): {
     messages: [createWelcomeMessage()],
     input: '',
     open: false,
+    geminiProvider: null,
   };
 
   try {
@@ -194,6 +214,7 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
   const [open, setOpen] = useState(standalone || initialChat.state.open);
   const [messages, setMessages] = useState<Message[]>(initialChat.state.messages);
   const [input, setInput] = useState(initialChat.state.input);
+  const geminiProviderRef = useRef<GeminiProviderName | null>(initialChat.state.geminiProvider ?? null);
   const [busy, setBusy] = useState(false);
   const [kajaPosition, setKajaPosition] = useState<KajaPosition | null>(() => loadKajaPosition());
   const kajaDragRef = useRef<{
@@ -349,6 +370,7 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
         messages,
         input,
         open: standalone ? initialChat.state.open : open,
+        geminiProvider: geminiProviderRef.current,
       }));
       persistenceWarningShownRef.current = false;
     } catch (error) {
@@ -466,9 +488,11 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
         answer?: string;
         error?: string;
         chart?: unknown;
+        geminiProvider?: string;
       }>('ai-chat', {
         body: {
           message,
+          geminiProvider: geminiProviderRef.current,
           history: messages
             .filter((item) => !item.isWelcome)
             .map(({ role, content }) => ({ role, content })),
@@ -477,6 +501,12 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
       if (error) throw new Error(await getChatErrorMessage(error));
       if (!data || typeof data.answer !== 'string') {
         throw new Error(typeof data?.error === 'string' ? data.error : 'Chatbot belum dapat dijalankan.');
+      }
+      if (data.geminiProvider !== undefined && !isGeminiProviderName(data.geminiProvider)) {
+        throw new Error('Penyedia Gemini untuk percakapan ini tidak valid.');
+      }
+      if (isGeminiProviderName(data.geminiProvider)) {
+        geminiProviderRef.current = data.geminiProvider;
       }
       if (data.chart !== undefined && data.chart !== null && !isKajaStatsChartPayload(data.chart)) {
         throw new Error('Data grafik dari Kaja tidak valid.');
@@ -508,6 +538,7 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
   };
 
   const reset = () => {
+    geminiProviderRef.current = null;
     setMessages([createWelcomeMessage()]);
     setInput('');
   };

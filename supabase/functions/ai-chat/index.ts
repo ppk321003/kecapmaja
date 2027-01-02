@@ -29,6 +29,7 @@ interface ChatRequest {
   action?: 'record-activity';
   message?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  geminiProvider?: string | null;
   sessionToken?: string;
   activityId?: string;
   username?: string;
@@ -324,6 +325,43 @@ function finiteInteger(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, Math.floor(value))
     : null;
+}
+
+async function getNextGeminiProvider(providers: readonly GeminiProvider[]): Promise<GeminiProvider> {
+  if (!providers.length) throw new Error('Tidak ada provider Gemini yang dikonfigurasi.');
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? '';
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error('Rotasi Gemini tidak dapat dijalankan karena konfigurasi Supabase belum tersedia.');
+  }
+
+  const response = await fetch(`${supabaseUrl}/rest/v1/rpc/ai_provider_next_rotation`, {
+    method: 'POST',
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ p_provider_count: providers.length }),
+  });
+  const index: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(`Rotasi Gemini ditolak oleh Supabase (HTTP ${response.status}).`);
+  }
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= providers.length) {
+    throw new Error('Supabase mengembalikan indeks rotasi Gemini yang tidak valid.');
+  }
+  return providers[index];
+}
+
+function rotateGeminiProviders(
+  providers: readonly GeminiProvider[],
+  firstProvider: GeminiProvider,
+): GeminiProvider[] {
+  const firstIndex = providers.indexOf(firstProvider);
+  if (firstIndex < 0) throw new Error(`Provider Gemini ${firstProvider} tidak aktif.`);
+  return [...providers.slice(firstIndex), ...providers.slice(0, firstIndex)];
 }
 
 function headerInteger(headers: Headers, name: string): number | null {
@@ -842,6 +880,7 @@ async function getProviderAnswer(
 async function fallbackProviderResponse(
   messages: ChatMessage[],
   providers: AiProvider[],
+  assignedGeminiProvider: GeminiProvider,
   geminiApiKeys: string[],
   anyApiApiKey: string,
   nvidiaApiKey: string,
@@ -862,7 +901,7 @@ async function fallbackProviderResponse(
       if (index > 0) {
         console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
       }
-      return jsonResponse({ answer });
+      return jsonResponse({ answer, geminiProvider: assignedGeminiProvider });
     } catch (error) {
       console.error(`[ai-chat] Provider ${provider} gagal:`, error);
     }
@@ -870,6 +909,7 @@ async function fallbackProviderResponse(
 
   return jsonResponse({
     error: 'Waduh, Kaja lagi istirahat dulu nih! 😴 Coba ngobrol lagi besok, ya. Kalau butuh bantuan sekarang, langsung hubungi pengembang Kecap Maja',
+    geminiProvider: assignedGeminiProvider,
   }, 503);
 }
 
@@ -1113,8 +1153,10 @@ Deno.serve(async (request: Request) => {
   if (!geminiApiKeys[0]) {
     return jsonResponse({ error: 'Model utama Kaja belum dikonfigurasi. Hubungi pengelola aplikasi.' }, 503);
   }
-  const providers: AiProvider[] = [
-    ...GEMINI_PROVIDER_NAMES.filter((_, index) => Boolean(geminiApiKeys[index])),
+  const configuredGeminiProviders = GEMINI_PROVIDER_NAMES.filter(
+    (_, index) => Boolean(geminiApiKeys[index]),
+  );
+  const otherProviders: AiProvider[] = [
     ...(nvidiaApiKey ? ['nvidia' as const] : []),
     ...(ENABLE_CLOUDFLARE_PROVIDER && /^[a-f0-9]{32}$/i.test(cloudflareAccountId) && cloudflareApiToken
       ? ['cloudflare' as const]
@@ -1125,7 +1167,7 @@ Deno.serve(async (request: Request) => {
     ...(openRouterApiKey ? ['openrouter' as const] : []),
     ...(openRouterApiKey2 ? ['openrouter2' as const] : []),
   ];
-  if (!providers.length) {
+  if (!configuredGeminiProviders.length && !otherProviders.length) {
     return jsonResponse({ error: 'Penyedia layanan AI belum dikonfigurasi.' }, 503);
   }
 
@@ -1202,9 +1244,18 @@ Deno.serve(async (request: Request) => {
       { role: 'user', content: message },
     ];
 
+    const assignedGeminiProvider = configuredGeminiProviders.find(
+      (provider) => provider === body.geminiProvider,
+    ) ?? await getNextGeminiProvider(configuredGeminiProviders);
+    const rotatedGeminiProviders = rotateGeminiProviders(
+      configuredGeminiProviders,
+      assignedGeminiProvider,
+    );
+
     return await fallbackProviderResponse(
       messages,
-      providers,
+      [...rotatedGeminiProviders, ...otherProviders],
+      assignedGeminiProvider,
       geminiApiKeys,
       anyApiApiKey,
       nvidiaApiKey,
