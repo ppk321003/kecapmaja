@@ -43,7 +43,6 @@ interface PendingChatActivity {
   userMessage: string;
   assistantAnswer: string;
   attempts: number;
-  warningShown: boolean;
 }
 
 interface PersistedChatState {
@@ -233,7 +232,6 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
   const pendingChatActivitiesRef = useRef<PendingChatActivity[]>([]);
   const flushingChatActivitiesRef = useRef(false);
   const chatActivityRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const chatActivityWarningShownRef = useRef(false);
   const flushChatActivitiesRef = useRef<() => void>(() => undefined);
 
   const flushPendingChatActivities = async () => {
@@ -274,7 +272,6 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
         );
         activeActivity = null;
       }
-      chatActivityWarningShownRef.current = false;
     } catch (error) {
       console.error('[Kaja] Aktivitas chat belum dapat dicatat:', error);
       const activity = activeActivity;
@@ -288,9 +285,6 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
             flushChatActivitiesRef.current();
           }, delay);
         }
-      } else if (!activity.warningShown) {
-        activity.warningShown = true;
-        toast.error('Jawaban Kaja terkirim, tetapi aktivitas belum dapat dicatat. Hubungi Admin jika masalah berlanjut.');
       }
     } finally {
       flushingChatActivitiesRef.current = false;
@@ -312,7 +306,6 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
       id = crypto.randomUUID();
     } catch (error) {
       console.error('[Kaja] ID aktivitas tidak dapat dibuat:', error);
-      toast.error('Jawaban Kaja terkirim, tetapi aktivitas belum dapat dicatat.');
       return;
     }
 
@@ -322,18 +315,8 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
       userMessage,
       assistantAnswer,
       attempts: 0,
-      warningShown: false,
     });
 
-    const currentUser = userRef.current;
-    if (
-      !currentUser?.sitatanEdgeSessionToken
-      && !currentUser?.sitatanEdgeSessionPending
-      && !chatActivityWarningShownRef.current
-    ) {
-      chatActivityWarningShownRef.current = true;
-      toast.error('Jawaban Kaja terkirim, tetapi sesi pencatatan belum siap. Coba masuk kembali atau hubungi Admin.');
-    }
     flushChatActivitiesRef.current();
   };
 
@@ -343,10 +326,8 @@ export function HoloChatWidget({ standalone = false }: { standalone?: boolean })
 
   useEffect(() => {
     if (user?.sitatanEdgeSessionToken) {
-      chatActivityWarningShownRef.current = false;
       pendingChatActivitiesRef.current.forEach((activity) => {
         activity.attempts = 0;
-        activity.warningShown = false;
       });
       flushChatActivitiesRef.current();
     }
