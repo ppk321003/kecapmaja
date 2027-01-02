@@ -15,7 +15,17 @@ const corsHeaders = {
 };
 
 const USERS_SPREADSHEET_ID = '1kVxQHL3TPfDKJ1ZnZ_fxJECGctc1UBjU_8E--9UK938';
-const PROVIDERS = ['openrouter', 'openrouter2', 'cloudflare', 'gemini', 'groq', 'kilo', 'anyapi', 'nvidia'] as const;
+const PROVIDERS = [
+  'gemini',
+  'gemini2',
+  'nvidia',
+  'cloudflare',
+  'groq',
+  'kilo',
+  'anyapi',
+  'openrouter',
+  'openrouter2',
+] as const;
 type Provider = typeof PROVIDERS[number];
 type HistoricalProvider = Provider | 'sambanova';
 
@@ -270,6 +280,11 @@ async function loadMonitoringData(rangeDays: number) {
       source: 'kaja_logs',
       status: 'not_available',
       message: 'Kuota proyek Gemini hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
+    },
+    gemini2: {
+      source: 'kaja_logs',
+      status: 'not_available',
+      message: 'Kuota proyek Gemini 2 cadangan hanya ditampilkan sebagai error limit dari pemakaian Kaja.',
     },
     groq: {
       source: 'last_provider_response',

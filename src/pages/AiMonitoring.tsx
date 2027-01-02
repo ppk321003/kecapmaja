@@ -31,7 +31,16 @@ import {
   PaginationPrevious,
 } from '@/components/ui/pagination';
 
-type ProviderName = 'openrouter' | 'openrouter2' | 'cloudflare' | 'gemini' | 'groq' | 'kilo' | 'anyapi' | 'nvidia';
+type ProviderName =
+  | 'gemini'
+  | 'gemini2'
+  | 'nvidia'
+  | 'cloudflare'
+  | 'groq'
+  | 'kilo'
+  | 'anyapi'
+  | 'openrouter'
+  | 'openrouter2';
 type HistoricalProviderName = ProviderName | 'sambanova';
 type ProviderStatus = 'available' | 'limit' | 'error' | 'no_data';
 
@@ -105,14 +114,15 @@ interface MonitoringData {
 }
 
 const providerLabels: Record<ProviderName, string> = {
-  openrouter: 'OpenRouter',
-  openrouter2: 'OpenRouter Cadangan',
+  gemini: 'Gemini 1 (utama)',
+  gemini2: 'Gemini 2 (cadangan)',
+  nvidia: 'NVIDIA NIM',
   cloudflare: 'Cloudflare Workers AI',
-  gemini: 'Gemini',
   groq: 'Groq',
   kilo: 'Kilo AI (pilot)',
   anyapi: 'AnyAPI Nemotron (pilot)',
-  nvidia: 'NVIDIA NIM',
+  openrouter: 'OpenRouter',
+  openrouter2: 'OpenRouter Cadangan',
 };
 const historicalProviderLabels: Record<HistoricalProviderName, string> = {
   ...providerLabels,
