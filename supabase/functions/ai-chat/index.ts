@@ -77,6 +77,8 @@ const COST_BOUND_KNOWLEDGE_CHAR_LIMIT = 8000;
 const MAX_LOADED_KNOWLEDGE_CHAR_LIMIT = 120000;
 const ENABLE_CLOUDFLARE_PROVIDER = true;
 const KNOWLEDGE_PREFIX = 'Basis pengetahuan Google Sheets:\n';
+const KAJA_REFERENCE_KNOWLEDGE =
+  '[Wilayah] Ciayumajakuning adalah kawasan yang mencakup Kabupaten Cirebon, Kota Cirebon, Kabupaten Indramayu, Kabupaten Majalengka, dan Kabupaten Kuningan.';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -1195,7 +1197,7 @@ Deno.serve(async (request: Request) => {
       console.error('[ai-chat] Basis statistik BPS gagal dimuat:', error);
     }
     const combinedKnowledge = selectKnowledgeExcerpt(
-      [knowledge, regionalStatisticsKnowledge].filter(Boolean).join('\n\n'),
+      [knowledge, regionalStatisticsKnowledge, KAJA_REFERENCE_KNOWLEDGE].filter(Boolean).join('\n\n'),
       knowledgeQuery,
       MAX_LOADED_KNOWLEDGE_CHAR_LIMIT,
       true,
