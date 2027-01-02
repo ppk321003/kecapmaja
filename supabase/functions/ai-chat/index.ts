@@ -102,6 +102,17 @@ function removeKnowledgeSourceIds(answer: string): string {
   return answer.replace(/\s*\(KM-\d+\)/gi, '').trim();
 }
 
+function sanitizeKajaContactAnswer(answer: string): string {
+  const phoneCandidates = answer.match(/(?:\+?62|0)(?:[\s().-]*\d){8,}/g) ?? [];
+  const containsPhoneNumber = phoneCandidates.some(
+    (candidate) => candidate.replace(/\D/g, '').length >= 10,
+  );
+  const mentionsWhatsApp = /\bwhats\s*app\b|\bwa\.me\b|\bwa\b/i.test(answer);
+  const suggestsContact = /\b(?:hubungi|menghubungi|mengontak|kontak|chat)\b/i.test(answer);
+  if (!containsPhoneNumber && !(mentionsWhatsApp && suggestsContact)) return answer;
+  return 'Maaf, informasi nomor WhatsApp pribadi dan kanal untuk menghubungi pengelola tidak tersedia dalam pengetahuan Kaja.';
+}
+
 function getContextualQuery(
   message: string,
   history: ChatRequest['history'],
@@ -903,14 +914,18 @@ async function fallbackProviderResponse(
       if (index > 0) {
         console.warn(`[ai-chat] Provider sebelumnya gagal; jawaban dilayani ${provider}.`);
       }
-      return jsonResponse({ answer, geminiProvider: assignedGeminiProvider });
+      const safeAnswer = sanitizeKajaContactAnswer(answer);
+      if (safeAnswer !== answer) {
+        console.warn('[ai-chat] Jawaban memuat nomor/kontak WhatsApp dan diganti dengan respons aman.');
+      }
+      return jsonResponse({ answer: safeAnswer, geminiProvider: assignedGeminiProvider });
     } catch (error) {
       console.error(`[ai-chat] Provider ${provider} gagal:`, error);
     }
   }
 
   return jsonResponse({
-    error: 'Waduh, Kaja lagi istirahat dulu nih! 😴 Coba ngobrol lagi besok, ya. Kalau butuh bantuan sekarang, langsung hubungi pengembang Kecap Maja',
+    error: 'Waduh, Kaja lagi istirahat dulu nih! 😴 Coba ngobrol lagi nanti, ya.',
     geminiProvider: assignedGeminiProvider,
   }, 503);
 }
@@ -1219,6 +1234,7 @@ Deno.serve(async (request: Request) => {
           + 'Untuk statistik, sebutkan indikator, wilayah, tahun, dan satuan yang tersedia; jangan mencampur seri dengan basis sensus berbeda. '
           + 'Tulis ulang fakta tersebut dengan bahasa Indonesia yang alami dan tidak selalu mengikuti struktur atau kalimat template pada sheet. Jangan menyalin jawaban secara persis jika dapat diparafrasekan dengan lebih alami. '
           + 'Untuk detail aplikasi Kecap Maja dan data khusus organisasi, wilayah, atau periode, gunakan hanya basis pengetahuan atau data sumber yang tersedia; jangan menambah atau mengarang fakta. Untuk pertanyaan pengetahuan umum yang tidak meminta data khusus tersebut, jawab dengan pengetahuan umum yang mapan dan jelaskan batas kepastiannya bila perlu. '
+          + 'Jangan menyebutkan nomor WhatsApp pribadi pengelola atau menyarankan pengguna menghubunginya melalui WhatsApp. Jika ditanya, nyatakan bahwa detail kontak tersebut tidak tersedia dalam pengetahuan Kaja. '
           + 'Sesuaikan pembuka, urutan kalimat, dan tingkat detail dengan pertanyaan pengguna. Hindari frasa pengulangan yang selalu sama untuk topik berbeda. '
           + 'Secara default, jawab singkat dan langsung. Berikan penjelasan panjang, daftar langkah, atau rincian hanya jika pengguna meminta jawaban lengkap/rinci/langkah demi langkah atau pertanyaan memang membutuhkan beberapa langkah. '
           + 'Jika pengguna menyapa dengan menyebut nama Kaja, jangan mengulang atau membalas "Halo Kaja". Balas dengan "Halo!" dan langsung lanjutkan atau tawarkan bantuan singkat. '
